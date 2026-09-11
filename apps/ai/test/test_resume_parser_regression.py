@@ -3,6 +3,11 @@ from unittest import TestCase
 
 from app.parsers.resume_education import extract_resume_educations
 from app.parsers.resume_experience import extract_resume_experiences
+from app.parsers.resume_intelligence import (
+    calculate_unique_experience_months,
+    detect_resume_language,
+    segment_resume_sections,
+)
 from app.parsers.skill_dictionary import (
     SkillAliasEntry,
     SkillDictionaryEntry,
@@ -144,3 +149,34 @@ class ResumeParserRegressionTests(TestCase):
             with self.subTest(text=text):
                 skills = extract_skill_dictionary_matches(text, SKILLS, ALIASES)
                 self.assertEqual({skill.skill_id for skill in skills}, expected)
+
+    def test_v2_sections_language_and_experience_evidence(self):
+        text = "PROFILE\nBackend engineer\n\nKINH NGHIỆM LÀM VIỆC\nBackend Developer\nCompany A\nJan 2023 - Present\n- Built APIs.\n- Tối ưu PostgreSQL.\n\nSKILLS\nTypeScript"
+        sections = segment_resume_sections(text)
+        experience = extract_resume_experiences(text, date(2026, 8, 18))
+
+        self.assertEqual(
+            [section.code for section in sections], ["summary", "experience", "skills"]
+        )
+        self.assertEqual(detect_resume_language(text), "mixed")
+        self.assertEqual(detect_resume_language(CASES[0][1]), "en")
+        self.assertEqual(detect_resume_language(CASES[1][1]), "vi")
+        self.assertEqual(
+            experience.experiences[0].responsibilities,
+            ["Built APIs.", "Tối ưu PostgreSQL."],
+        )
+        self.assertEqual(experience.experiences[0].raw_date_range, "Jan 2023 - Present")
+
+    def test_unique_experience_months_merges_overlap(self):
+        text = "EXPERIENCE\nSoftware Engineer\nCompany A\nJan 2020 - Dec 2021\nBackend Developer\nCompany B\nJul 2021 - Jun 2022\n"
+        experience = extract_resume_experiences(text, date(2026, 8, 18))
+
+        self.assertEqual(
+            sum(item.experience_months for item in experience.experiences), 36
+        )
+        self.assertEqual(
+            calculate_unique_experience_months(
+                experience.experiences, date(2026, 8, 18)
+            ),
+            30,
+        )

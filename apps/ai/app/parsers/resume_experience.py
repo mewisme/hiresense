@@ -2,72 +2,78 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import date
-from app.parsers.resume_date import DATE_RANGE_PATTERN, ParsedDateRange, parse_date_range
+
+from app.parsers.resume_date import (
+    DATE_RANGE_PATTERN,
+    ParsedDateRange,
+    parse_date_range,
+)
 
 EXPERIENCE_HEADERS = {
-    'experience',
-    'work experience',
-    'professional experience',
-    'employment history',
-    'work history',
-    'career history',
-    'kinh nghiệm',
-    'kinh nghiệm làm việc',
-    'quá trình công tác',
+    "experience",
+    "work experience",
+    "professional experience",
+    "employment history",
+    "work history",
+    "career history",
+    "kinh nghiệm",
+    "kinh nghiệm làm việc",
+    "quá trình công tác",
 }
 
 STOP_HEADERS = {
-    'education',
-    'academic background',
-    'học vấn',
-    'skills',
-    'technical skills',
-    'kỹ năng',
-    'projects',
-    'personal projects',
-    'dự án',
-    'certifications',
-    'certificates',
-    'chứng chỉ',
-    'languages',
-    'ngôn ngữ',
-    'awards',
-    'achievements',
-    'summary',
-    'objective',
+    "education",
+    "academic background",
+    "học vấn",
+    "skills",
+    "technical skills",
+    "kỹ năng",
+    "projects",
+    "personal projects",
+    "dự án",
+    "certifications",
+    "certificates",
+    "chứng chỉ",
+    "languages",
+    "ngôn ngữ",
+    "awards",
+    "achievements",
+    "summary",
+    "objective",
 }
 
 JOB_TITLE_KEYWORDS = (
-    'engineer',
-    'developer',
-    'intern',
-    'manager',
-    'lead',
-    'architect',
-    'analyst',
-    'consultant',
-    'specialist',
-    'designer',
-    'administrator',
-    'director',
-    'officer',
-    'scientist',
-    'researcher',
-    'tester',
-    'qa',
-    'devops',
-    'backend',
-    'frontend',
-    'full stack',
-    'fullstack',
-    'software',
-    'kỹ sư',
-    'lập trình',
-    'thực tập',
-    'quản lý',
-    'trưởng',
-    'chuyên viên',
+    "engineer",
+    "developer",
+    "intern",
+    "manager",
+    "lead",
+    "architect",
+    "analyst",
+    "consultant",
+    "specialist",
+    "designer",
+    "administrator",
+    "director",
+    "officer",
+    "scientist",
+    "researcher",
+    "tester",
+    "qa",
+    "devops",
+    "backend",
+    "frontend",
+    "full stack",
+    "fullstack",
+    "software",
+    "kỹ sư",
+    "lập trình",
+    "thực tập",
+    "quản lý",
+    "trưởng",
+    "chuyên viên",
 )
+
 
 @dataclass(frozen=True, slots=True)
 class ParsedExperience:
@@ -77,19 +83,27 @@ class ParsedExperience:
     end_date: date | None
     is_current: bool
     description: str | None
+    responsibilities: list[str]
+    raw_date_range: str
     experience_months: int
     ordinal: int
     confidence: float
+
 
 @dataclass(frozen=True, slots=True)
 class ExperienceExtractionResult:
     experiences: list[ParsedExperience]
     warnings: list[str]
 
-def extract_resume_experiences(text: str, reference_date: date) -> ExperienceExtractionResult:
+
+def extract_resume_experiences(
+    text: str, reference_date: date
+) -> ExperienceExtractionResult:
     section = extract_experience_section(text)
     if section is None:
-        return ExperienceExtractionResult(experiences=[], warnings=['EXPERIENCE_SECTION_NOT_FOUND'])
+        return ExperienceExtractionResult(
+            experiences=[], warnings=["EXPERIENCE_SECTION_NOT_FOUND"]
+        )
 
     markers: list[tuple[int, ParsedDateRange]] = []
     warnings: list[str] = []
@@ -100,13 +114,17 @@ def extract_resume_experiences(text: str, reference_date: date) -> ExperienceExt
             markers.append((index, date_range))
 
     if not markers:
-        return ExperienceExtractionResult(experiences=[], warnings=['EXPERIENCE_DATE_RANGE_NOT_FOUND'])
+        return ExperienceExtractionResult(
+            experiences=[], warnings=["EXPERIENCE_DATE_RANGE_NOT_FOUND"]
+        )
 
     experiences: list[ParsedExperience] = []
 
     for ordinal, (index, date_range) in enumerate(markers):
         previous_marker = markers[ordinal - 1][0] if ordinal > 0 else -1
-        next_marker = markers[ordinal + 1][0] if ordinal + 1 < len(markers) else len(section)
+        next_marker = (
+            markers[ordinal + 1][0] if ordinal + 1 < len(markers) else len(section)
+        )
 
         job_title, company_name = extract_identity(
             section,
@@ -115,31 +133,39 @@ def extract_resume_experiences(text: str, reference_date: date) -> ExperienceExt
             date_range,
         )
 
-        description = extract_description(section, index + 1, next_marker)
+        responsibilities = extract_responsibilities(section, index + 1, next_marker)
+        description = "\n".join(responsibilities)[:4000] if responsibilities else None
 
         effective_end = reference_date if date_range.is_current else date_range.end_date
         if effective_end is None or effective_end < date_range.start_date:
-            warnings.append(f'EXPERIENCE_{ordinal + 1}_INVALID_DATE_RANGE')
+            warnings.append(f"EXPERIENCE_{ordinal + 1}_INVALID_DATE_RANGE")
             continue
 
         confidence = calculate_confidence(job_title, company_name)
 
         if not job_title and not company_name:
-            warnings.append(f'EXPERIENCE_{ordinal + 1}_IDENTITY_NOT_FOUND')
+            warnings.append(f"EXPERIENCE_{ordinal + 1}_IDENTITY_NOT_FOUND")
 
-        experiences.append(ParsedExperience(
-            company_name=company_name,
-            job_title=job_title,
-            start_date=date_range.start_date,
-            end_date=date_range.end_date,
-            is_current=date_range.is_current,
-            description=description,
-            experience_months=calculate_experience_months(date_range.start_date, effective_end),
-            ordinal=len(experiences),
-            confidence=confidence,
-        ))
+        experiences.append(
+            ParsedExperience(
+                company_name=company_name,
+                job_title=job_title,
+                start_date=date_range.start_date,
+                end_date=date_range.end_date,
+                is_current=date_range.is_current,
+                description=description,
+                responsibilities=responsibilities,
+                raw_date_range=date_range.raw_text,
+                experience_months=calculate_experience_months(
+                    date_range.start_date, effective_end
+                ),
+                ordinal=len(experiences),
+                confidence=confidence,
+            )
+        )
 
     return ExperienceExtractionResult(experiences=experiences[:50], warnings=warnings)
+
 
 def extract_experience_section(text: str) -> list[str] | None:
     lines = text.splitlines()
@@ -162,13 +188,14 @@ def extract_experience_section(text: str) -> list[str] | None:
 
     return lines[start:end]
 
+
 def extract_identity(
     lines: list[str],
     marker_index: int,
     previous_marker: int,
     date_range: ParsedDateRange,
 ) -> tuple[str | None, str | None]:
-    inline_prefix = clean_identity_value(lines[marker_index][:date_range.span_start])
+    inline_prefix = clean_identity_value(lines[marker_index][: date_range.span_start])
 
     if inline_prefix:
         inline_parts = split_identity(inline_prefix)
@@ -197,9 +224,11 @@ def extract_identity(
     candidates.reverse()
     return assign_identity(candidates)
 
+
 def split_identity(value: str) -> list[str]:
-    parts = re.split(r'\s*[|]\s*|\s+@\s+|\s+at\s+|\s+-\s+', value, flags=re.IGNORECASE)
+    parts = re.split(r"\s*[|]\s*|\s+@\s+|\s+at\s+|\s+-\s+", value, flags=re.IGNORECASE)
     return [clean_identity_value(part) for part in parts if clean_identity_value(part)]
+
 
 def assign_identity(parts: list[str]) -> tuple[str | None, str | None]:
     if not parts:
@@ -221,7 +250,8 @@ def assign_identity(parts: list[str]) -> tuple[str | None, str | None]:
 
     return first, second
 
-def extract_description(lines: list[str], start: int, end: int) -> str | None:
+
+def extract_responsibilities(lines: list[str], start: int, end: int) -> list[str]:
     values: list[str] = []
 
     for line in lines[start:end]:
@@ -230,37 +260,39 @@ def extract_description(lines: list[str], start: int, end: int) -> str | None:
             continue
 
         if is_description_line(stripped):
-            value = re.sub(r'^[\s•●▪◦‣\-–—*]+', '', stripped).strip()
+            value = re.sub(r"^[\s•●▪◦‣\-–—*]+", "", stripped).strip()
             if value:
                 values.append(value)
 
-    if not values:
-        return None
+    return values[:50]
 
-    return '\n'.join(values)[:4000]
 
 def is_description_line(value: str) -> bool:
-    if re.match(r'^[•●▪◦‣\-–—*]', value):
+    if re.match(r"^[•●▪◦‣\-–—*]", value):
         return True
     if len(value) >= 80:
         return True
-    return len(value) >= 40 and value.endswith(('.', ';'))
+    return len(value) >= 40 and value.endswith((".", ";"))
+
 
 def is_identity_candidate(value: str) -> bool:
     if len(value) > 120:
         return False
-    if re.match(r'^[•●▪◦‣\-–—*]', value):
+    if re.match(r"^[•●▪◦‣\-–—*]", value):
         return False
     if DATE_RANGE_PATTERN.search(value):
         return False
     return normalize_heading(value) not in STOP_HEADERS
 
+
 def looks_like_job_title(value: str) -> bool:
     normalized = normalize_text(value)
     return any(keyword in normalized for keyword in JOB_TITLE_KEYWORDS)
 
+
 def calculate_experience_months(start: date, end: date) -> int:
     return max(0, (end.year - start.year) * 12 + end.month - start.month + 1)
+
 
 def calculate_confidence(job_title: str | None, company_name: str | None) -> float:
     if job_title and company_name:
@@ -269,12 +301,15 @@ def calculate_confidence(job_title: str | None, company_name: str | None) -> flo
         return 0.85
     return 0.75
 
+
 def clean_identity_value(value: str) -> str:
-    return re.sub(r'\s+', ' ', value).strip(' \t-|,@')
+    return re.sub(r"\s+", " ", value).strip(" \t-|,@")
+
 
 def normalize_text(value: str) -> str:
-    return re.sub(r'\s+', ' ', unicodedata.normalize('NFKC', value).strip().lower())
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value).strip().lower())
+
 
 def normalize_heading(value: str) -> str:
-    normalized = unicodedata.normalize('NFKC', value).strip().lower()
-    return re.sub(r'[_\W]+', ' ', normalized, flags=re.UNICODE).strip()
+    normalized = unicodedata.normalize("NFKC", value).strip().lower()
+    return re.sub(r"[_\W]+", " ", normalized, flags=re.UNICODE).strip()

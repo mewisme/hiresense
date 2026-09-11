@@ -40,10 +40,69 @@ export interface ResumeIntelligenceSection {
   evidence: AiEvidenceSpan[];
 }
 
+export interface ResumeIntelligenceSkillDictionaryItem {
+  id: string;
+  name: string;
+  normalizedName: string;
+}
+
+export interface ResumeIntelligenceSkillAliasItem {
+  skillId: string;
+  alias: string;
+}
+
+export interface ResumeIntelligenceV2Request {
+  text: string;
+  referenceDate: string;
+  skills: ResumeIntelligenceSkillDictionaryItem[];
+  aliases: ResumeIntelligenceSkillAliasItem[];
+}
+
+export interface ResumeIntelligenceSkill {
+  skillId: string;
+  matchedText: string;
+  evidenceText: string;
+  confidence: number;
+}
+
+export interface ResumeIntelligenceExperience {
+  companyName: string | null;
+  jobTitle: string | null;
+  startDate: string;
+  endDate: string | null;
+  isCurrent: boolean;
+  description: string | null;
+  responsibilities: string[];
+  rawDateRange: string;
+  experienceMonths: number;
+  ordinal: number;
+  confidence: number;
+}
+
+export interface ResumeIntelligenceEducation {
+  institutionName: string | null;
+  degree: string | null;
+  fieldOfStudy: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  description: string | null;
+  ordinal: number;
+  confidence: number;
+}
+
+export interface ResumeExperienceSummary {
+  summedMonths: number;
+  uniqueMonths: number;
+}
+
 export interface ResumeIntelligenceV2Response {
   version: '2';
   detectedLanguage: string | null;
   sections: ResumeIntelligenceSection[];
+  skills: ResumeIntelligenceSkill[];
+  experiences: ResumeIntelligenceExperience[];
+  educations: ResumeIntelligenceEducation[];
+  experienceSummary: ResumeExperienceSummary;
   warnings: string[];
 }
 
