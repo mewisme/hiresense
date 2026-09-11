@@ -180,3 +180,19 @@ class ResumeParserRegressionTests(TestCase):
             ),
             30,
         )
+
+    def test_unique_experience_months_merges_concurrent_current_jobs(self):
+        text = "EXPERIENCE\nBackend Engineer\nCompany A\nJan 2024 - Present\nPlatform Engineer\nCompany B\nJul 2025 - Present\n"
+        reference_date = date(2026, 8, 18)
+        experience = extract_resume_experiences(text, reference_date)
+
+        self.assertEqual(len(experience.experiences), 2)
+        self.assertTrue(all(item.is_current for item in experience.experiences))
+        self.assertGreater(
+            sum(item.experience_months for item in experience.experiences),
+            calculate_unique_experience_months(experience.experiences, reference_date),
+        )
+        self.assertEqual(
+            calculate_unique_experience_months(experience.experiences, reference_date),
+            32,
+        )
