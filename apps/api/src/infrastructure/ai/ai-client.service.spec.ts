@@ -150,7 +150,7 @@ describe('AiClientService', () => {
           matchedText: 'TypeScript',
           priority: 'REQUIRED',
           evidence: {
-            sourceField: 'DESCRIPTION',
+            sourceField: 'REQUIREMENTS',
             text: 'Must have TypeScript',
           },
           confidence: 1,
@@ -199,6 +199,7 @@ describe('AiClientService', () => {
       service.extractJobIntelligence({
         title: 'Backend Engineer',
         description: 'Must have TypeScript and 2+ years of experience.',
+        requirements: 'Must have TypeScript.',
         skills: [
           {
             id: 'typescript',

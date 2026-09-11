@@ -35,6 +35,7 @@ Responsibilities
 - Review production incidents
 """,
             None,
+            None,
             SKILLS,
             ALIASES,
         )
@@ -78,6 +79,7 @@ TRÁCH NHIỆM
 - Xây dựng API và xử lý sự cố sản xuất
 """,
             None,
+            None,
             SKILLS,
             ALIASES,
         )
@@ -99,10 +101,34 @@ TRÁCH NHIỆM
             None,
             "Requirements\n- Must have TypeScript\n- Ưu tiên Docker\nTrách nhiệm\n- Xây dựng backend services",
             None,
+            None,
             SKILLS,
             ALIASES,
         )
         self.assertEqual(result.detected_language, "mixed")
+
+    def test_dedicated_requirements_source_preserves_unmapped_evidence(self):
+        result = extract_job_intelligence(
+            "Backend Engineer",
+            None,
+            "Build backend systems.",
+            "TypeScript\nQuantumFoobar orchestration",
+            None,
+            SKILLS,
+            ALIASES,
+        )
+
+        skill = next(item for item in result.skills if item.skill_id == "typescript")
+        self.assertEqual(skill.evidence.source_field, "REQUIREMENTS")
+        self.assertEqual(skill.priority, "UNSPECIFIED")
+        self.assertTrue(
+            any(
+                item.kind == "UNMAPPED"
+                and item.text == "QuantumFoobar orchestration"
+                and item.evidence.source_field == "REQUIREMENTS"
+                for item in result.text_requirements
+            )
+        )
 
     def test_v2_endpoint_uses_camel_case_contract(self):
         self.assertTrue(
@@ -116,6 +142,7 @@ TRÁCH NHIỆM
                 {
                     "title": "Backend Engineer",
                     "description": "Must have TypeScript. 2+ years of experience.",
+                    "requirements": "TypeScript",
                     "skills": [
                         {
                             "id": "typescript",

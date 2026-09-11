@@ -114,7 +114,8 @@ export interface ResumeIntelligenceV2Response {
 }
 
 export type JobRequirementPriority = 'REQUIRED' | 'PREFERRED' | 'UNSPECIFIED';
-export type JobIntelligenceSourceField = 'TITLE' | 'SUMMARY' | 'DESCRIPTION' | 'RESPONSIBILITIES';
+export type JobIntelligenceSourceField =
+  'TITLE' | 'SUMMARY' | 'DESCRIPTION' | 'REQUIREMENTS' | 'RESPONSIBILITIES';
 export type JobIntelligenceDegree =
   'HIGH_SCHOOL' | 'ASSOCIATE' | 'BACHELOR' | 'MASTER' | 'DOCTORATE';
 export type JobTextRequirementKind = 'RESPONSIBILITY' | 'DOMAIN' | 'UNMAPPED';
@@ -134,6 +135,7 @@ export interface JobIntelligenceV1Request {
   title: string;
   summary?: string | null;
   description: string;
+  requirements?: string | null;
   responsibilities?: string | null;
   skills: JobIntelligenceSkillDictionaryItem[];
   aliases: JobIntelligenceSkillAliasItem[];

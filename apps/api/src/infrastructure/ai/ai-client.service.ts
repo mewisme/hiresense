@@ -533,7 +533,13 @@ export class AiClientService {
     if (!value || typeof value !== 'object') return false;
     const evidence = value as Record<string, unknown>;
     return (
-      ['TITLE', 'SUMMARY', 'DESCRIPTION', 'RESPONSIBILITIES'].includes(
+      [
+        'TITLE',
+        'SUMMARY',
+        'DESCRIPTION',
+        'REQUIREMENTS',
+        'RESPONSIBILITIES',
+      ].includes(
         typeof evidence.sourceField === 'string' ? evidence.sourceField : '',
       ) && typeof evidence.text === 'string'
     );

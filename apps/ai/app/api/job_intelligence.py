@@ -21,6 +21,7 @@ def extract_intelligence(payload: JobIntelligenceRequest) -> JobIntelligenceResp
         payload.title,
         payload.summary,
         payload.description,
+        payload.requirements,
         payload.responsibilities,
         [
             SkillDictionaryEntry(

@@ -11,7 +11,13 @@ from app.parsers.skill_dictionary import (
 )
 
 JobPriority = Literal["REQUIRED", "PREFERRED", "UNSPECIFIED"]
-JobSourceField = Literal["TITLE", "SUMMARY", "DESCRIPTION", "RESPONSIBILITIES"]
+JobSourceField = Literal[
+    "TITLE",
+    "SUMMARY",
+    "DESCRIPTION",
+    "REQUIREMENTS",
+    "RESPONSIBILITIES",
+]
 JobDegree = Literal["HIGH_SCHOOL", "ASSOCIATE", "BACHELOR", "MASTER", "DOCTORATE"]
 JobTextKind = Literal["RESPONSIBILITY", "DOMAIN", "UNMAPPED"]
 
@@ -153,6 +159,7 @@ def extract_job_intelligence(
     title: str,
     summary: str | None,
     description: str,
+    requirements: str | None,
     responsibilities: str | None,
     skills: list[SkillDictionaryEntry],
     aliases: list[SkillAliasEntry],
@@ -161,6 +168,7 @@ def extract_job_intelligence(
         ("TITLE", title),
         ("SUMMARY", summary or ""),
         ("DESCRIPTION", description),
+        ("REQUIREMENTS", requirements or ""),
         ("RESPONSIBILITIES", responsibilities or ""),
     ]
     combined_text = "\n".join(value for _, value in sources if value.strip())
@@ -334,7 +342,7 @@ def extract_text_requirements(
                 )
                 continue
             priority = detect_priority(line)
-            if priority == "UNSPECIFIED":
+            if priority == "UNSPECIFIED" and source_field != "REQUIREMENTS":
                 continue
             if EXPERIENCE_RANGE_PATTERN.search(
                 line

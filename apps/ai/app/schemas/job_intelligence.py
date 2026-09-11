@@ -11,7 +11,13 @@ class CamelModel(BaseModel):
 
 
 JobRequirementPriority = Literal["REQUIRED", "PREFERRED", "UNSPECIFIED"]
-JobSourceField = Literal["TITLE", "SUMMARY", "DESCRIPTION", "RESPONSIBILITIES"]
+JobSourceField = Literal[
+    "TITLE",
+    "SUMMARY",
+    "DESCRIPTION",
+    "REQUIREMENTS",
+    "RESPONSIBILITIES",
+]
 JobDegree = Literal["HIGH_SCHOOL", "ASSOCIATE", "BACHELOR", "MASTER", "DOCTORATE"]
 JobTextRequirementKind = Literal["RESPONSIBILITY", "DOMAIN", "UNMAPPED"]
 
@@ -20,6 +26,7 @@ class JobIntelligenceRequest(CamelModel):
     title: str = Field(min_length=1, max_length=200)
     summary: str | None = Field(default=None, max_length=2_000)
     description: str = Field(min_length=1, max_length=100_000)
+    requirements: str | None = Field(default=None, max_length=50_000)
     responsibilities: str | None = Field(default=None, max_length=50_000)
     skills: list[SkillDictionaryItem] = Field(default_factory=list, max_length=5_000)
     aliases: list[SkillAliasDictionaryItem] = Field(
