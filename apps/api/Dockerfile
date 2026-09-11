@@ -1,0 +1,32 @@
+FROM node:24-bookworm-slim AS base
+ENV PNPM_HOME=/pnpm
+ENV PATH=$PNPM_HOME:$PATH
+RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/* \
+  && corepack enable && corepack prepare pnpm@12.3.4 --activate
+WORKDIR /app
+
+FROM base AS deps
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/api/package.json apps/api/package.json
+COPY packages/types/package.json packages/types/package.json
+COPY packages/eslint-config/package.json packages/eslint-config/package.json
+COPY packages/tsconfig/package.json packages/tsconfig/package.json
+RUN pnpm install --frozen-lockfile --filter @hiresense/api...
+
+FROM base AS builder
+COPY --from=deps /app /app
+COPY apps/api apps/api
+COPY packages/types packages/types
+COPY packages/eslint-config packages/eslint-config
+COPY packages/tsconfig packages/tsconfig
+ENV DATABASE_URL=postgresql://postgres:postgres@postgres:5432/hiresense
+RUN pnpm --filter @hiresense/types build && pnpm --filter @hiresense/api prisma:generate && pnpm --filter @hiresense/api build
+RUN pnpm --filter @hiresense/api deploy --prod /prod/api
+
+FROM node:24-bookworm-slim AS runner
+ENV NODE_ENV=production
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /prod/api ./
+EXPOSE 4000
+CMD ["node", "dist/main.js"]
