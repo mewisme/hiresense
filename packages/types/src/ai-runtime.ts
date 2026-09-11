@@ -113,6 +113,79 @@ export interface ResumeIntelligenceV2Response {
   warnings: string[];
 }
 
+export type JobRequirementPriority = 'REQUIRED' | 'PREFERRED' | 'UNSPECIFIED';
+export type JobIntelligenceSourceField = 'TITLE' | 'SUMMARY' | 'DESCRIPTION' | 'RESPONSIBILITIES';
+export type JobIntelligenceDegree =
+  'HIGH_SCHOOL' | 'ASSOCIATE' | 'BACHELOR' | 'MASTER' | 'DOCTORATE';
+export type JobTextRequirementKind = 'RESPONSIBILITY' | 'DOMAIN' | 'UNMAPPED';
+
+export interface JobIntelligenceSkillDictionaryItem {
+  id: string;
+  name: string;
+  normalizedName: string;
+}
+
+export interface JobIntelligenceSkillAliasItem {
+  skillId: string;
+  alias: string;
+}
+
+export interface JobIntelligenceV1Request {
+  title: string;
+  summary?: string | null;
+  description: string;
+  responsibilities?: string | null;
+  skills: JobIntelligenceSkillDictionaryItem[];
+  aliases: JobIntelligenceSkillAliasItem[];
+}
+
+export interface JobRequirementEvidence {
+  sourceField: JobIntelligenceSourceField;
+  text: string;
+}
+
+export interface JobIntelligenceSkillRequirement {
+  skillId: string;
+  matchedText: string;
+  priority: JobRequirementPriority;
+  evidence: JobRequirementEvidence;
+  confidence: number;
+}
+
+export interface JobIntelligenceExperienceRequirement {
+  minMonths: number;
+  maxMonths: number | null;
+  priority: JobRequirementPriority;
+  evidence: JobRequirementEvidence;
+  confidence: number;
+}
+
+export interface JobIntelligenceEducationRequirement {
+  minimumDegree: JobIntelligenceDegree;
+  rawDegree: string;
+  priority: JobRequirementPriority;
+  evidence: JobRequirementEvidence;
+  confidence: number;
+}
+
+export interface JobIntelligenceTextRequirement {
+  kind: JobTextRequirementKind;
+  text: string;
+  priority: JobRequirementPriority;
+  evidence: JobRequirementEvidence;
+  confidence: number;
+}
+
+export interface JobIntelligenceV1Response {
+  version: '1';
+  detectedLanguage: string | null;
+  skills: JobIntelligenceSkillRequirement[];
+  experience: JobIntelligenceExperienceRequirement | null;
+  education: JobIntelligenceEducationRequirement | null;
+  textRequirements: JobIntelligenceTextRequirement[];
+  warnings: string[];
+}
+
 export interface EmbeddingInput {
   id: string;
   text: string;

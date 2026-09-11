@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from app.api.job_intelligence import router as job_intelligence_router
 from app.api.resume_educations import router as resume_educations_router
 from app.api.resume_experiences import router as resume_experiences_router
 from app.api.resume_intelligence import router as resume_intelligence_router
@@ -14,3 +15,4 @@ router.include_router(resume_educations_router)
 
 v2_router = APIRouter(prefix="/v2")
 v2_router.include_router(resume_intelligence_router)
+v2_router.include_router(job_intelligence_router)

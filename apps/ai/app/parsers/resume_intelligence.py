@@ -61,6 +61,12 @@ VIETNAMESE_MARKERS = (
     "hiện tại",
     "tháng",
     "tốt nghiệp",
+    "yêu cầu",
+    "bắt buộc",
+    "ưu tiên",
+    "trách nhiệm",
+    "mô tả công việc",
+    "tối thiểu",
 )
 ENGLISH_MARKERS = (
     "experience",
@@ -73,6 +79,12 @@ ENGLISH_MARKERS = (
     "graduation",
     "developer",
     "engineer",
+    "requirements",
+    "required",
+    "preferred",
+    "responsibilities",
+    "job description",
+    "minimum",
 )
 VIETNAMESE_CHARS = frozenset(
     "ăâđêôơưáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ"
