@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ResumeParseRunsRepository } from '../../resume-parsing/repositories/resume-parse-runs.repository';
+import { readResumeExperienceSummary } from '../../resume-parsing/utils/resume-intelligence-output.util';
 import {
   MATCHING_BASELINE_PIPELINE_CODE,
   MATCHING_PIPELINE_TYPE,
@@ -75,6 +76,10 @@ export class ApplicationBaselineMatchingService {
                   preferredMaxMonths: result.experienceScore.preferredMaxMonths,
                   knownExperienceMonths:
                     result.experienceScore.knownExperienceMonths,
+                  summedExperienceMonths:
+                    result.experienceScore.summedExperienceMonths,
+                  experienceMonthsSource:
+                    result.experienceScore.experienceMonthsSource,
                   quantifiedEntryCount:
                     result.experienceScore.quantifiedEntryCount,
                   unknownEntryCount: result.experienceScore.unknownEntryCount,
@@ -182,6 +187,7 @@ export class ApplicationBaselineMatchingService {
       requirements.experienceMinMonths,
       requirements.experienceMaxMonths,
       parseRun.experiences,
+      readResumeExperienceSummary(parseRun.rawOutput),
     );
     const educationScore = this.baselineEducationMatchingService.score(
       requirements.educationMinDegree,

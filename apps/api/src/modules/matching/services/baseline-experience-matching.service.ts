@@ -7,6 +7,13 @@ export interface ResumeExperienceForMatching {
   experienceMonths: number | null;
 }
 
+export interface ResumeExperienceSummaryForMatching {
+  summedMonths: number;
+  uniqueMonths: number;
+}
+
+export type BaselineExperienceMonthsSource = 'ENTRY_SUM' | 'UNIQUE_INTERVALS';
+
 export type BaselineExperienceMatchStatus =
   'NOT_REQUIRED' | 'UNKNOWN' | 'MISSING' | 'PARTIAL' | 'MET';
 
@@ -17,6 +24,8 @@ export interface BaselineExperienceMatchScore {
   requiredMinMonths: number | null;
   preferredMaxMonths: number | null;
   knownExperienceMonths: number;
+  summedExperienceMonths: number;
+  experienceMonthsSource: BaselineExperienceMonthsSource;
   quantifiedEntryCount: number;
   unknownEntryCount: number;
 }
@@ -27,21 +36,29 @@ export class BaselineExperienceMatchingService {
     requiredMinMonths: number | null,
     preferredMaxMonths: number | null,
     experiences: readonly ResumeExperienceForMatching[],
+    summary?: ResumeExperienceSummaryForMatching | null,
   ): BaselineExperienceMatchScore {
     const quantified = experiences.filter(
       (experience): experience is { experienceMonths: number } =>
         experience.experienceMonths != null,
     );
-    const knownExperienceMonths = quantified.reduce(
+    const entrySumMonths = quantified.reduce(
       (total, experience) => total + Math.max(0, experience.experienceMonths),
       0,
     );
+    const knownExperienceMonths = summary?.uniqueMonths ?? entrySumMonths;
+    const summedExperienceMonths = summary?.summedMonths ?? entrySumMonths;
+    const experienceMonthsSource: BaselineExperienceMonthsSource = summary
+      ? 'UNIQUE_INTERVALS'
+      : 'ENTRY_SUM';
     const unknownEntryCount = experiences.length - quantified.length;
     const base = {
       formulaVersion: BASELINE_EXPERIENCE_MATCH_FORMULA_VERSION,
       requiredMinMonths,
       preferredMaxMonths,
       knownExperienceMonths,
+      summedExperienceMonths,
+      experienceMonthsSource,
       quantifiedEntryCount: quantified.length,
       unknownEntryCount,
     } as const;

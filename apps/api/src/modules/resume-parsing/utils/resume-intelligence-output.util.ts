@@ -4,7 +4,29 @@ import type {
   ResumeIntelligenceExperience,
   ResumeIntelligenceProductView,
   ResumeIntelligenceSection,
+  ResumeExperienceSummary,
 } from '@hiresense/types';
+
+export function readResumeExperienceSummary(
+  rawOutput: unknown,
+): ResumeExperienceSummary | null {
+  if (!isRecord(rawOutput) || !isRecord(rawOutput.intelligence)) return null;
+  const value = rawOutput.intelligence;
+  if (value.version !== '2' || !isRecord(value.experienceSummary)) return null;
+  const summedMonths = readNonNegativeInteger(
+    value.experienceSummary.summedMonths,
+  );
+  const uniqueMonths = readNonNegativeInteger(
+    value.experienceSummary.uniqueMonths,
+  );
+  if (
+    summedMonths === null ||
+    uniqueMonths === null ||
+    uniqueMonths > summedMonths
+  )
+    return null;
+  return { summedMonths, uniqueMonths };
+}
 
 export function readResumeIntelligenceProductView(
   rawOutput: unknown,
@@ -18,14 +40,8 @@ export function readResumeIntelligenceProductView(
     !Array.isArray(value.educations)
   )
     return null;
-  if (!isRecord(value.experienceSummary)) return null;
-  const summedMonths = readNonNegativeInteger(
-    value.experienceSummary.summedMonths,
-  );
-  const uniqueMonths = readNonNegativeInteger(
-    value.experienceSummary.uniqueMonths,
-  );
-  if (summedMonths === null || uniqueMonths === null) return null;
+  const experienceSummary = readResumeExperienceSummary(rawOutput);
+  if (!experienceSummary) return null;
 
   const sections = value.sections.map(readSection);
   const experiences = value.experiences.map(readExperience);
@@ -41,7 +57,7 @@ export function readResumeIntelligenceProductView(
     sections: sections as ResumeIntelligenceSection[],
     experiences: experiences as ResumeIntelligenceExperience[],
     educations: educations as ResumeIntelligenceEducation[],
-    experienceSummary: { summedMonths, uniqueMonths },
+    experienceSummary,
   };
 }
 

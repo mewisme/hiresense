@@ -1,5 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
-import { readResumeIntelligenceProductView } from './resume-intelligence-output.util';
+import {
+  readResumeExperienceSummary,
+  readResumeIntelligenceProductView,
+} from './resume-intelligence-output.util';
 
 describe('readResumeIntelligenceProductView', () => {
   it('returns the product-safe V2 view', () => {
@@ -49,6 +52,26 @@ describe('readResumeIntelligenceProductView', () => {
     expect(
       readResumeIntelligenceProductView({
         intelligence: { version: '2', sections: [] },
+      }),
+    ).toBeNull();
+  });
+
+  it('reads the overlap-safe experience summary independently of product-view fields', () => {
+    expect(
+      readResumeExperienceSummary({
+        intelligence: {
+          version: '2',
+          sections: 'malformed-but-irrelevant-here',
+          experienceSummary: { summedMonths: 48, uniqueMonths: 30 },
+        },
+      }),
+    ).toEqual({ summedMonths: 48, uniqueMonths: 30 });
+    expect(
+      readResumeExperienceSummary({
+        intelligence: {
+          version: '2',
+          experienceSummary: { summedMonths: 24, uniqueMonths: 30 },
+        },
       }),
     ).toBeNull();
   });

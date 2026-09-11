@@ -24,6 +24,7 @@ interface MockApplicationSource {
 }
 interface MockParseRun {
   id: string;
+  rawOutput?: unknown;
   skills: Array<{ id: string; skillId: string; evidenceText: string | null }>;
   experiences: Array<{ experienceMonths: number | null }>;
   educations: Array<{
@@ -229,6 +230,7 @@ describe('ApplicationBaselineMatchingService', () => {
         score: 50,
         status: 'PARTIAL',
         knownExperienceMonths: 12,
+        experienceMonthsSource: 'ENTRY_SUM',
       },
       educationScore: {
         score: 100,
@@ -251,6 +253,34 @@ describe('ApplicationBaselineMatchingService', () => {
       'matching-baseline-v1',
       'MATCHING',
     );
+  });
+
+  it('uses V2 unique experience months when employment periods overlap', async () => {
+    const overlapping = parseRun();
+    overlapping.experiences = [
+      { experienceMonths: 24 },
+      { experienceMonths: 24 },
+    ];
+    overlapping.rawOutput = {
+      intelligence: {
+        version: '2',
+        experienceSummary: { summedMonths: 48, uniqueMonths: 30 },
+      },
+    };
+    const { service } = createService({
+      requirements: { ...requirements(), experienceMinMonths: 36 },
+      parseRun: overlapping,
+    });
+
+    const result = await service.preview(application().id);
+
+    expect(result.experienceScore).toMatchObject({
+      score: 83.33,
+      status: 'PARTIAL',
+      knownExperienceMonths: 30,
+      summedExperienceMonths: 48,
+      experienceMonthsSource: 'UNIQUE_INTERVALS',
+    });
   });
 
   it('excludes unknown experience from the weighted score instead of treating it as zero', async () => {
@@ -331,6 +361,11 @@ describe('ApplicationBaselineMatchingService', () => {
           rawScore: 50,
           weight: '0.25',
           weightedScore: 12.5,
+          details: expect.objectContaining({
+            knownExperienceMonths: 12,
+            summedExperienceMonths: 12,
+            experienceMonthsSource: 'ENTRY_SUM',
+          }),
         }),
         expect.objectContaining({
           componentCode: 'EDUCATION',

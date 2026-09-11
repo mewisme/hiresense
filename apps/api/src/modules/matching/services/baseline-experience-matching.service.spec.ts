@@ -67,6 +67,8 @@ describe('BaselineExperienceMatchingService', () => {
       requiredMinMonths: 24,
       preferredMaxMonths: 60,
       knownExperienceMonths: 30,
+      summedExperienceMonths: 30,
+      experienceMonthsSource: 'ENTRY_SUM',
       quantifiedEntryCount: 1,
       unknownEntryCount: 1,
     });
@@ -77,6 +79,24 @@ describe('BaselineExperienceMatchingService', () => {
       score: 100,
       status: 'MET',
       preferredMaxMonths: 60,
+    });
+  });
+
+  it('uses overlap-safe V2 unique months instead of summing concurrent jobs', () => {
+    expect(
+      service.score(
+        36,
+        null,
+        [{ experienceMonths: 24 }, { experienceMonths: 24 }],
+        { summedMonths: 48, uniqueMonths: 30 },
+      ),
+    ).toMatchObject({
+      score: 83.33,
+      status: 'PARTIAL',
+      knownExperienceMonths: 30,
+      summedExperienceMonths: 48,
+      experienceMonthsSource: 'UNIQUE_INTERVALS',
+      quantifiedEntryCount: 2,
     });
   });
 });
