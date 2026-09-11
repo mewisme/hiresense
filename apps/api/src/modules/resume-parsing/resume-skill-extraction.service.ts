@@ -1,19 +1,20 @@
+import type { ResumeIntelligenceSkill } from '@hiresense/types';
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
-import { AiClientService } from '../../infrastructure/ai/ai-client.service';
 import { SkillsRepository } from '../skills/repositories/skills.repository';
 import { readResumeSkillAliases } from './utils/resume-skill-alias.util';
 
+interface CanonicalSkill {
+  id: string;
+  name: string;
+  normalizedName: string;
+}
+
 @Injectable()
 export class ResumeSkillExtractionService {
-  constructor(
-    private readonly aiClientService: AiClientService,
-    private readonly skillsRepository: SkillsRepository,
-  ) {}
+  constructor(private readonly skillsRepository: SkillsRepository) {}
 
-  async extract(rawText: string, pipelineConfig: unknown) {
+  async prepareDictionary(pipelineConfig: unknown) {
     const dictionary = await this.skillsRepository.findActiveDictionary();
-    if (dictionary.length === 0) return [];
-
     const canonicalById = new Map(dictionary.map((skill) => [skill.id, skill]));
     const canonicalByNormalizedName = new Map(
       dictionary.map((skill) => [skill.normalizedName, skill]),
@@ -41,17 +42,22 @@ export class ResumeSkillExtractionService {
       ];
     });
 
-    const result = await this.aiClientService.extractResumeSkills({
-      text: rawText,
+    return {
       skills: dictionary.map((skill) => ({
         id: skill.id,
         name: skill.name,
         normalizedName: skill.normalizedName,
       })),
       aliases,
-    });
+      canonicalById,
+    };
+  }
 
-    return result.skills.map((match) => {
+  resolveMatches(
+    matches: ResumeIntelligenceSkill[],
+    canonicalById: ReadonlyMap<string, CanonicalSkill>,
+  ) {
+    return matches.map((match) => {
       const skill = canonicalById.get(match.skillId);
       if (!skill)
         throw new InternalServerErrorException(

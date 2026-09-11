@@ -13,8 +13,6 @@ import { ResumeParsingController } from './resume-parsing.controller';
 import { ResumeParsingService } from './resume-parsing.service';
 import { SkillsModule } from '../skills/skills.module';
 import { ResumeSkillExtractionService } from './resume-skill-extraction.service';
-import { ResumeExperienceExtractionService } from './resume-experience-extraction.service';
-import { ResumeEducationExtractionService } from './resume-education-extraction.service';
 
 @Module({
   imports: [
@@ -28,8 +26,6 @@ import { ResumeEducationExtractionService } from './resume-education-extraction.
   providers: [
     ResumeParsingService,
     ResumeSkillExtractionService,
-    ResumeExperienceExtractionService,
-    ResumeEducationExtractionService,
     AiPipelineVersionsRepository,
     ResumeParsingSourceRepository,
     ResumeParseRunsRepository,
@@ -40,8 +36,6 @@ import { ResumeEducationExtractionService } from './resume-education-extraction.
   exports: [
     ResumeParsingService,
     ResumeSkillExtractionService,
-    ResumeExperienceExtractionService,
-    ResumeEducationExtractionService,
     ResumeParseRunsRepository,
     ResumeSkillsRepository,
     ResumeExperiencesRepository,

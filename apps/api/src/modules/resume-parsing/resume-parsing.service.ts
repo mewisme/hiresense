@@ -1,4 +1,5 @@
 import type { Readable } from 'node:stream';
+import type { Prisma } from '../../generated/prisma/client';
 import {
   Injectable,
   InternalServerErrorException,
@@ -22,8 +23,6 @@ import {
   type LockedResumeParsingSource,
 } from './repositories/resume-parsing-source.repository';
 import { ResumeSkillsRepository } from './repositories/resume-skills.repository';
-import { ResumeEducationExtractionService } from './resume-education-extraction.service';
-import { ResumeExperienceExtractionService } from './resume-experience-extraction.service';
 import { ResumeSkillExtractionService } from './resume-skill-extraction.service';
 
 @Injectable()
@@ -36,8 +35,6 @@ export class ResumeParsingService {
     private readonly resumeParsingSourceRepository: ResumeParsingSourceRepository,
     private readonly resumeParseRunsRepository: ResumeParseRunsRepository,
     private readonly resumeSkillExtractionService: ResumeSkillExtractionService,
-    private readonly resumeExperienceExtractionService: ResumeExperienceExtractionService,
-    private readonly resumeEducationExtractionService: ResumeEducationExtractionService,
     private readonly resumeSkillsRepository: ResumeSkillsRepository,
     private readonly resumeExperiencesRepository: ResumeExperiencesRepository,
     private readonly resumeEducationsRepository: ResumeEducationsRepository,
@@ -209,26 +206,24 @@ export class ResumeParsingService {
         filename: source.originalFilename,
         contentType: source.mimeType,
       });
-
-      const [skills, experienceExtraction, educationExtraction] =
-        await Promise.all([
-          this.resumeSkillExtractionService.extract(
-            textExtraction.text,
-            pipelineConfig,
-          ),
-          this.resumeExperienceExtractionService.extract(
-            textExtraction.text,
-            startedAt,
-          ),
-          this.resumeEducationExtractionService.extract(textExtraction.text),
-        ]);
-
+      const dictionary =
+        await this.resumeSkillExtractionService.prepareDictionary(
+          pipelineConfig,
+        );
+      const intelligence = await this.aiClientService.extractResumeIntelligence(
+        {
+          text: textExtraction.text,
+          referenceDate: startedAt.toISOString().slice(0, 10),
+          skills: dictionary.skills,
+          aliases: dictionary.aliases,
+        },
+      );
+      const skills = this.resumeSkillExtractionService.resolveMatches(
+        intelligence.skills,
+        dictionary.canonicalById,
+      );
       const warnings = [
-        ...new Set([
-          ...textExtraction.warnings,
-          ...experienceExtraction.warnings,
-          ...educationExtraction.warnings,
-        ]),
+        ...new Set([...textExtraction.warnings, ...intelligence.warnings]),
       ];
 
       await this.prisma.$transaction(async (tx) => {
@@ -244,7 +239,7 @@ export class ResumeParsingService {
 
         await this.resumeExperiencesRepository.createMany(
           parseRunId,
-          experienceExtraction.experiences.map((experience) => ({
+          intelligence.experiences.map((experience) => ({
             companyName: experience.companyName,
             jobTitle: experience.jobTitle,
             startDate: this.toDateOnly(experience.startDate),
@@ -260,7 +255,7 @@ export class ResumeParsingService {
 
         await this.resumeEducationsRepository.createMany(
           parseRunId,
-          educationExtraction.educations.map((education) => ({
+          intelligence.educations.map((education) => ({
             institutionName: education.institutionName,
             degree: education.degree,
             fieldOfStudy: education.fieldOfStudy,
@@ -282,13 +277,9 @@ export class ResumeParsingService {
                 pageCount: textExtraction.pageCount,
                 textLength: textExtraction.textLength,
               },
-              parsing: {
-                referenceDate: startedAt.toISOString().slice(0, 10),
-                skillCount: skills.length,
-                experienceCount: experienceExtraction.experiences.length,
-                educationCount: educationExtraction.educations.length,
-              },
+              intelligence: intelligence as unknown as Prisma.InputJsonValue,
             },
+            detectedLanguage: intelligence.detectedLanguage,
             warnings,
           },
           tx,
