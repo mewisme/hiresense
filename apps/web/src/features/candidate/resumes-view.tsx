@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { FileText, Upload } from 'lucide-react';
+import { FileText, RefreshCw, Upload } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import {
   Attachment,
@@ -50,6 +50,7 @@ export function ResumesView() {
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [parsing, setParsing] = useState(false);
+  const [reparsingResumeId, setReparsingResumeId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function reload() {
@@ -128,6 +129,28 @@ export function ResumesView() {
     } finally {
       setUploading(false);
       setParsing(false);
+    }
+  }
+
+  async function reparse(resume: ResumeListItem) {
+    if (!resume.currentVersionId) return;
+    setReparsingResumeId(resume.id);
+    setError(null);
+    try {
+      const parseRun = await apiRequest<ResumeParseRunItem>(
+        `/api/resumes/${resume.id}/versions/${resume.currentVersionId}/parse-runs/reparse`,
+        { method: 'POST' },
+      );
+      setParseRuns((current) => ({ ...current, [resume.id]: parseRun }));
+      toast.add({
+        type: 'success',
+        title: 'Resume intelligence refreshed',
+        description: `Parser ${parseRun.pipeline.semanticVersion} created a new parse result.`,
+      });
+    } catch (reparseError) {
+      setError(reparseError instanceof Error ? reparseError.message : 'Unable to reparse resume.');
+    } finally {
+      setReparsingResumeId(null);
     }
   }
 
@@ -235,12 +258,23 @@ export function ResumesView() {
                         ? `Current v${resume.currentVersion.versionNo} · ${resume.currentVersion.file.originalFilename}`
                         : 'No current version'}
                     </CardDescription>
-                    <CardAction>
+                    <CardAction className="flex items-center gap-2">
                       {resume.isDefault ? (
                         <Badge variant="secondary">Default</Badge>
                       ) : (
                         <Badge variant="outline">Resume</Badge>
                       )}
+                      {resume.currentVersionId ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={reparsingResumeId === resume.id}
+                          onClick={() => void reparse(resume)}
+                        >
+                          {reparsingResumeId === resume.id ? <Spinner /> : <RefreshCw />}
+                          {parseRun ? 'Reparse' : 'Parse'}
+                        </Button>
+                      ) : null}
                     </CardAction>
                   </CardHeader>
                   {resume.currentVersion ? (

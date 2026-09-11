@@ -44,11 +44,13 @@ export class ResumeParsingService {
     resumeId: string,
     resumeVersionId: string,
     candidateProfileId: string,
+    options: { force?: boolean } = {},
   ) {
     const prepared = await this.prepareCandidateRun(
       resumeId,
       resumeVersionId,
       candidateProfileId,
+      options.force ?? false,
     );
 
     if (!prepared.shouldProcess) {
@@ -111,6 +113,7 @@ export class ResumeParsingService {
     resumeId: string,
     resumeVersionId: string,
     candidateProfileId: string,
+    force: boolean,
   ) {
     return this.prisma.$transaction(async (tx) => {
       const source =
@@ -146,7 +149,8 @@ export class ResumeParsingService {
 
       if (
         latest &&
-        ['PENDING', 'PROCESSING', 'SUCCEEDED'].includes(latest.status)
+        (['PENDING', 'PROCESSING'].includes(latest.status) ||
+          (!force && latest.status === 'SUCCEEDED'))
       ) {
         return {
           parseRun: latest,
