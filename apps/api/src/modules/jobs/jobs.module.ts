@@ -5,6 +5,7 @@ import { JobsService } from './jobs.service';
 import { PublicJobsController } from './public-jobs.controller';
 import { PublicJobsService } from './public-jobs.service';
 import { JobCompanyMembershipsRepository } from './repositories/job-company-memberships.repository';
+import { JobVersionLocationsRepository } from './repositories/job-version-locations.repository';
 import { JobVersionSkillsRepository } from './repositories/job-version-skills.repository';
 import { JobVersionsRepository } from './repositories/job-versions.repository';
 import { JobsRepository } from './repositories/jobs.repository';
@@ -17,6 +18,7 @@ import { JobsRepository } from './repositories/jobs.repository';
     PublicJobsService,
     JobsRepository,
     JobVersionsRepository,
+    JobVersionLocationsRepository,
     JobVersionSkillsRepository,
     JobCompanyMembershipsRepository,
   ],
@@ -25,6 +27,7 @@ import { JobsRepository } from './repositories/jobs.repository';
     PublicJobsService,
     JobsRepository,
     JobVersionsRepository,
+    JobVersionLocationsRepository,
     JobVersionSkillsRepository,
   ],
 })

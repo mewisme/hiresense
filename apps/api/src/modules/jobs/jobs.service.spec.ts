@@ -7,6 +7,7 @@ import {
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { JobCompanyMembershipsRepository } from './repositories/job-company-memberships.repository';
+import { JobVersionLocationsRepository } from './repositories/job-version-locations.repository';
 import { JobVersionSkillsRepository } from './repositories/job-version-skills.repository';
 import { JobVersionsRepository } from './repositories/job-versions.repository';
 import { JobsRepository } from './repositories/jobs.repository';
@@ -43,6 +44,7 @@ interface MockJobVersion {
   summary: string | null;
   description: string;
   responsibilities: string | null;
+  requirements: string | null;
   benefits: string | null;
   employmentType: string | null;
   workplaceType: string | null;
@@ -52,6 +54,7 @@ interface MockJobVersion {
   salaryMin: Prisma.Decimal | null;
   salaryMax: Prisma.Decimal | null;
   salaryCurrency: string | null;
+  applicationDeadline: Date | null;
   createdByUserId: string;
   publishedAt: Date | null;
   createdAt: Date;
@@ -69,6 +72,16 @@ interface MockSkill {
     id: string;
     name: string;
   };
+}
+
+interface MockLocation {
+  id: string;
+  jobVersionId: string;
+  displayName: string;
+  city: string | null;
+  region: string | null;
+  countryCode: string | null;
+  ordinal: number;
 }
 
 function membership(overrides: Partial<MockMembership> = {}): MockMembership {
@@ -109,6 +122,7 @@ function version(overrides: Partial<MockJobVersion> = {}): MockJobVersion {
     summary: 'Backend position',
     description: 'Develop backend services.',
     responsibilities: null,
+    requirements: null,
     benefits: null,
     employmentType: 'FULL_TIME',
     workplaceType: 'HYBRID',
@@ -118,6 +132,7 @@ function version(overrides: Partial<MockJobVersion> = {}): MockJobVersion {
     salaryMin: new Prisma.Decimal('15000000'),
     salaryMax: new Prisma.Decimal('30000000'),
     salaryCurrency: 'VND',
+    applicationDeadline: null,
     createdByUserId: '0198c8e8-0000-7000-8000-000000000002',
     publishedAt: null,
     createdAt: new Date('2026-08-16T00:00:00.000Z'),
@@ -138,6 +153,19 @@ function skill(overrides: Partial<MockSkill> = {}): MockSkill {
       id: '0198c8e8-0000-7000-8000-000000000031',
       name: 'NestJS',
     },
+    ...overrides,
+  };
+}
+
+function location(overrides: Partial<MockLocation> = {}): MockLocation {
+  return {
+    id: '0198c8e8-0000-7000-8000-000000000040',
+    jobVersionId: '0198c8e8-0000-7000-8000-000000000020',
+    displayName: 'Ho Chi Minh City',
+    city: 'Ho Chi Minh City',
+    region: null,
+    countryCode: 'VN',
+    ordinal: 0,
     ...overrides,
   };
 }
@@ -231,6 +259,29 @@ function createMocks() {
       (jobVersionId: string, db?: unknown) => Promise<{ count: number }>
     >();
 
+  const createManyLocations =
+    jest.fn<(inputs: unknown[], db?: unknown) => Promise<{ count: number }>>();
+  const findLocationsByVersionId = jest.fn<
+    (
+      jobVersionId: string,
+      db?: unknown,
+    ) => Promise<
+      Array<{
+        id: string;
+        jobVersionId: string;
+        displayName: string;
+        city: string | null;
+        region: string | null;
+        countryCode: string | null;
+        ordinal: number;
+      }>
+    >
+  >();
+  const deleteLocationsByVersionId =
+    jest.fn<
+      (jobVersionId: string, db?: unknown) => Promise<{ count: number }>
+    >();
+
   findMembership.mockImplementation(async () => membership());
   createJob.mockImplementation(async () => job());
   lockActiveOwnedById.mockImplementation(async () => true);
@@ -242,6 +293,11 @@ function createMocks() {
   }));
   findSkillsByVersionId.mockImplementation(async () => [skill()]);
   deleteSkillsByVersionId.mockImplementation(async () => ({ count: 1 }));
+  createManyLocations.mockImplementation(async (inputs) => ({
+    count: inputs.length,
+  }));
+  findLocationsByVersionId.mockImplementation(async () => []);
+  deleteLocationsByVersionId.mockImplementation(async () => ({ count: 1 }));
   updateDraft.mockImplementation(async () => ({ count: 1 }));
   publishDraft.mockImplementation(async () => ({ count: 1 }));
   pausePublished.mockImplementation(async () => ({ count: 1 }));
@@ -283,6 +339,12 @@ function createMocks() {
     deleteByJobVersionId: deleteSkillsByVersionId,
   } as unknown as JobVersionSkillsRepository;
 
+  const jobVersionLocationsRepository = {
+    createMany: createManyLocations,
+    findByJobVersionId: findLocationsByVersionId,
+    deleteByJobVersionId: deleteLocationsByVersionId,
+  } as unknown as JobVersionLocationsRepository;
+
   const membershipsRepository = {
     findByCompanyAndUser: findMembership,
   } as unknown as JobCompanyMembershipsRepository;
@@ -291,6 +353,7 @@ function createMocks() {
     prisma,
     jobsRepository,
     jobVersionsRepository,
+    jobVersionLocationsRepository,
     jobVersionSkillsRepository,
     membershipsRepository,
   );
@@ -321,6 +384,9 @@ function createMocks() {
       createManySkills,
       findSkillsByVersionId,
       deleteSkillsByVersionId,
+      createManyLocations,
+      findLocationsByVersionId,
+      deleteLocationsByVersionId,
     },
   };
 }
@@ -338,6 +404,7 @@ describe('JobsService', () => {
       const result = await service.create(companyId, userId, {
         title: 'Backend Developer',
         description: 'Develop backend services.',
+        requirements: 'TypeScript is required.',
         employmentType: 'FULL_TIME',
         workplaceType: 'HYBRID',
         experienceMinMonths: 12,
@@ -345,6 +412,14 @@ describe('JobsService', () => {
         salaryMin: '15000000',
         salaryMax: '30000000',
         salaryCurrency: 'VND',
+        applicationDeadline: '2027-01-31T17:00:00.000Z',
+        locations: [
+          {
+            displayName: 'Ho Chi Minh City',
+            city: 'Ho Chi Minh City',
+            countryCode: 'VN',
+          },
+        ],
         skills: [
           {
             skillId,
@@ -375,6 +450,8 @@ describe('JobsService', () => {
           versionNo: 1,
           title: 'Backend Developer',
           description: 'Develop backend services.',
+          requirements: 'TypeScript is required.',
+          applicationDeadline: new Date('2027-01-31T17:00:00.000Z'),
           createdByUserId: userId,
         }),
         tx,
@@ -389,6 +466,19 @@ describe('JobsService', () => {
             isRequired: true,
             minExperienceMonths: 12,
           }),
+        ],
+        tx,
+      );
+      expect(mocks.createManyLocations).toHaveBeenCalledWith(
+        [
+          {
+            jobVersionId: version().id,
+            displayName: 'Ho Chi Minh City',
+            city: 'Ho Chi Minh City',
+            region: null,
+            countryCode: 'VN',
+            ordinal: 0,
+          },
         ],
         tx,
       );
@@ -445,6 +535,23 @@ describe('JobsService', () => {
 
       expect(mocks.transaction).not.toHaveBeenCalled();
       expect(mocks.createJob).not.toHaveBeenCalled();
+    });
+
+    it('rejects duplicate job locations before opening a transaction', async () => {
+      const { service, mocks } = createMocks();
+
+      await expect(
+        service.create(companyId, userId, {
+          title: 'Backend Developer',
+          description: 'Description',
+          locations: [
+            { displayName: 'Ho Chi Minh City' },
+            { displayName: '  ho chi minh city  ' },
+          ],
+        }),
+      ).rejects.toThrow('Duplicate job locations are not allowed');
+
+      expect(mocks.transaction).not.toHaveBeenCalled();
     });
 
     it('rejects inactive or missing skills', async () => {
@@ -567,6 +674,9 @@ describe('JobsService', () => {
       mocks.findLatestByJobId.mockImplementation(async () => published);
       mocks.getNextVersionNo.mockImplementation(async () => 2);
       mocks.createVersion.mockImplementation(async () => v2);
+      mocks.findLocationsByVersionId.mockImplementation(async () => [
+        location({ jobVersionId: published.id }),
+      ]);
       mocks.findByIdWithSkills.mockImplementation(async () => ({
         ...v2,
         skills: [skill({ jobVersionId: v2.id })],
@@ -592,6 +702,21 @@ describe('JobsService', () => {
         tx,
       );
       expect(mocks.createManySkills).toHaveBeenCalled();
+      expect(mocks.findLocationsByVersionId).toHaveBeenCalledWith(
+        published.id,
+        tx,
+      );
+      expect(mocks.createManyLocations).toHaveBeenCalledWith(
+        [
+          expect.objectContaining({
+            jobVersionId: v2.id,
+            displayName: 'Ho Chi Minh City',
+            countryCode: 'VN',
+            ordinal: 0,
+          }),
+        ],
+        tx,
+      );
       expect(mocks.updateDraft).not.toHaveBeenCalled();
       expect(result.createdNewVersion).toBe(true);
       expect(result.version.versionNo).toBe(2);
@@ -629,6 +754,47 @@ describe('JobsService', () => {
             importance: 4,
             isRequired: false,
           }),
+        ],
+        tx,
+      );
+    });
+
+    it('replaces draft locations when locations are explicitly provided', async () => {
+      const { tx, service, mocks } = createMocks();
+      const draft = version();
+
+      mocks.findActiveOwnedById.mockImplementation(async () => job());
+      mocks.findLatestByJobId.mockImplementation(async () => draft);
+      mocks.findByIdWithSkills.mockImplementation(async () => ({
+        ...draft,
+        locations: [location()],
+        skills: [],
+      }));
+
+      await service.update(companyId, jobId, userId, {
+        locations: [
+          {
+            displayName: 'Da Nang',
+            city: 'Da Nang',
+            countryCode: 'VN',
+          },
+        ],
+      });
+
+      expect(mocks.deleteLocationsByVersionId).toHaveBeenCalledWith(
+        draft.id,
+        tx,
+      );
+      expect(mocks.createManyLocations).toHaveBeenCalledWith(
+        [
+          {
+            jobVersionId: draft.id,
+            displayName: 'Da Nang',
+            city: 'Da Nang',
+            region: null,
+            countryCode: 'VN',
+            ordinal: 0,
+          },
         ],
         tx,
       );
@@ -771,6 +937,24 @@ describe('JobsService', () => {
 
       await expect(service.publish(companyId, jobId, userId)).rejects.toThrow(
         'Job has no draft version to publish',
+      );
+
+      expect(mocks.publishDraft).not.toHaveBeenCalled();
+      expect(mocks.publishJob).not.toHaveBeenCalled();
+    });
+
+    it('rejects publishing a draft with an expired application deadline', async () => {
+      const { service, mocks } = createMocks();
+      const draft = version({
+        applicationDeadline: new Date('2020-01-01T00:00:00.000Z'),
+      });
+
+      mocks.findActiveOwnedById.mockImplementation(async () => job());
+      mocks.findLatestDraftByJobId.mockImplementation(async () => draft);
+      mocks.findLatestByJobId.mockImplementation(async () => draft);
+
+      await expect(service.publish(companyId, jobId, userId)).rejects.toThrow(
+        'applicationDeadline must be in the future before publishing',
       );
 
       expect(mocks.publishDraft).not.toHaveBeenCalled();

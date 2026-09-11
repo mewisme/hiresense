@@ -11,6 +11,7 @@ export interface CreateCompanyInput {
 
   description?: string;
   websiteUrl?: string;
+  headquartersAddress?: string;
 
   companySizeMin?: number;
   companySizeMax?: number;
@@ -48,6 +49,8 @@ export class CompaniesRepository {
         description: input.description,
 
         websiteUrl: input.websiteUrl,
+
+        headquartersAddress: input.headquartersAddress,
 
         companySizeMin: input.companySizeMin,
 

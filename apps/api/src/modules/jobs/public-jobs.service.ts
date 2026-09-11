@@ -37,6 +37,7 @@ export class PublicJobsService {
       employmentType: query.employmentType,
       workplaceType: query.workplaceType,
       skillId: query.skillId,
+      now: new Date(),
       skip,
       take: limit,
     };
@@ -77,6 +78,7 @@ export class PublicJobsService {
       await this.jobVersionsRepository.findPublishedByJobAndIdWithSkills(
         job.id,
         job.currentPublishedVersionId,
+        new Date(),
       );
     if (!version) throw new NotFoundException('Job not found');
 

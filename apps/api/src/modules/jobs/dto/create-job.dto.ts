@@ -1,8 +1,10 @@
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsIn,
   IsInt,
+  IsISO8601,
   IsOptional,
   IsString,
   Length,
@@ -14,6 +16,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { EDUCATION_MIN_DEGREES } from '../types/education-min-degree.type';
+import { CreateJobLocationDto } from './create-job-location.dto';
 import { CreateJobSkillDto } from './create-job-skill.dto';
 
 export class CreateJobDto {
@@ -39,6 +42,14 @@ export class CreateJobDto {
   @IsOptional()
   @IsString()
   responsibilities?: string | null;
+
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim() || null : value,
+  )
+  @IsString()
+  @MaxLength(20000)
+  requirements?: string | null;
 
   @IsOptional()
   @IsString()
@@ -94,6 +105,21 @@ export class CreateJobDto {
   @IsString()
   @Length(3, 3)
   salaryCurrency?: string | null;
+
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim() || null : value,
+  )
+  @ValidateIf((_, value) => value != null)
+  @IsISO8601({ strict: true })
+  applicationDeadline?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => CreateJobLocationDto)
+  locations?: CreateJobLocationDto[];
 
   @IsOptional()
   @IsArray()

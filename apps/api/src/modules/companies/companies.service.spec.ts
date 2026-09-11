@@ -71,6 +71,7 @@ describe('CompaniesService', () => {
 
     const result = await service.createCompany('user-id', {
       name: 'HireSense Labs',
+      headquartersAddress: 'Ho Chi Minh City, Vietnam',
     });
 
     expect(result).toEqual(company);
@@ -80,6 +81,8 @@ describe('CompaniesService', () => {
         name: 'HireSense Labs',
 
         slug: 'hiresense-labs',
+
+        headquartersAddress: 'Ho Chi Minh City, Vietnam',
 
         createdByUserId: 'user-id',
       }),

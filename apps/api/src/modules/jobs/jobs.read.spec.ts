@@ -2,6 +2,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { JobCompanyMembershipsRepository } from './repositories/job-company-memberships.repository';
+import { JobVersionLocationsRepository } from './repositories/job-version-locations.repository';
 import { JobVersionSkillsRepository } from './repositories/job-version-skills.repository';
 import { JobVersionsRepository } from './repositories/job-versions.repository';
 import { JobsRepository } from './repositories/jobs.repository';
@@ -181,6 +182,7 @@ function createMocks() {
   } as unknown as JobVersionsRepository;
 
   const jobVersionSkillsRepository = {} as JobVersionSkillsRepository;
+  const jobVersionLocationsRepository = {} as JobVersionLocationsRepository;
 
   const membershipsRepository = {
     findByCompanyAndUser: findMembership,
@@ -190,6 +192,7 @@ function createMocks() {
     prisma,
     jobsRepository,
     jobVersionsRepository,
+    jobVersionLocationsRepository,
     jobVersionSkillsRepository,
     membershipsRepository,
   );

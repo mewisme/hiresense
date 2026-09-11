@@ -11,6 +11,7 @@ export interface CreateJobVersionInput {
   summary?: string | null;
   description: string;
   responsibilities?: string | null;
+  requirements?: string | null;
   benefits?: string | null;
   employmentType?: string | null;
   workplaceType?: string | null;
@@ -20,6 +21,7 @@ export interface CreateJobVersionInput {
   salaryMin?: Prisma.Decimal | null;
   salaryMax?: Prisma.Decimal | null;
   salaryCurrency?: string | null;
+  applicationDeadline?: Date | null;
   createdByUserId: string;
 }
 
@@ -28,6 +30,7 @@ export interface UpdateDraftJobVersionInput {
   summary?: string | null;
   description?: string;
   responsibilities?: string | null;
+  requirements?: string | null;
   benefits?: string | null;
   employmentType?: string | null;
   workplaceType?: string | null;
@@ -37,6 +40,7 @@ export interface UpdateDraftJobVersionInput {
   salaryMin?: Prisma.Decimal | null;
   salaryMax?: Prisma.Decimal | null;
   salaryCurrency?: string | null;
+  applicationDeadline?: Date | null;
 }
 
 export interface PublicJobVersionsQuery {
@@ -44,6 +48,7 @@ export interface PublicJobVersionsQuery {
   employmentType?: string;
   workplaceType?: string;
   skillId?: string;
+  now: Date;
   skip: number;
   take: number;
 }
@@ -91,6 +96,7 @@ export class JobVersionsRepository {
     return db.jobVersion.findUnique({
       where: { id },
       include: {
+        locations: { orderBy: { ordinal: 'asc' } },
         skills: {
           include: { skill: true },
           orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
@@ -123,6 +129,7 @@ export class JobVersionsRepository {
     return db.jobVersion.findFirst({
       where: { id, jobId },
       include: {
+        locations: { orderBy: { ordinal: 'asc' } },
         skills: {
           include: { skill: true },
           orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
@@ -135,6 +142,7 @@ export class JobVersionsRepository {
     return db.jobVersion.findFirst({
       where: { jobId, versionStatus: 'DRAFT' },
       include: {
+        locations: { orderBy: { ordinal: 'asc' } },
         skills: {
           include: { skill: true },
           orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
@@ -172,6 +180,7 @@ export class JobVersionsRepository {
     return db.jobVersion.findMany({
       where: this.createPublicWhere(versionIds, query),
       include: {
+        locations: { orderBy: { ordinal: 'asc' } },
         skills: {
           include: { skill: true },
           orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
@@ -186,6 +195,7 @@ export class JobVersionsRepository {
   findPublishedByJobAndIdWithSkills(
     jobId: string,
     id: string,
+    now: Date = new Date(),
     db: DbClient = this.prisma,
   ) {
     return db.jobVersion.findFirst({
@@ -194,8 +204,13 @@ export class JobVersionsRepository {
         jobId,
         versionStatus: 'PUBLISHED',
         publishedAt: { not: null },
+        OR: [
+          { applicationDeadline: null },
+          { applicationDeadline: { gt: now } },
+        ],
       },
       include: {
+        locations: { orderBy: { ordinal: 'asc' } },
         skills: {
           include: { skill: true },
           orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
@@ -237,6 +252,7 @@ export class JobVersionsRepository {
         summary: input.summary ?? null,
         description: input.description,
         responsibilities: input.responsibilities ?? null,
+        requirements: input.requirements ?? null,
         benefits: input.benefits ?? null,
         employmentType: input.employmentType ?? null,
         workplaceType: input.workplaceType ?? null,
@@ -246,6 +262,7 @@ export class JobVersionsRepository {
         salaryMin: input.salaryMin ?? null,
         salaryMax: input.salaryMax ?? null,
         salaryCurrency: input.salaryCurrency ?? null,
+        applicationDeadline: input.applicationDeadline ?? null,
         createdByUserId: input.createdByUserId,
       },
     });
@@ -277,19 +294,47 @@ export class JobVersionsRepository {
       id: { in: versionIds },
       versionStatus: 'PUBLISHED',
       publishedAt: { not: null },
+      AND: [
+        {
+          OR: [
+            { applicationDeadline: null },
+            { applicationDeadline: { gt: query.now } },
+          ],
+        },
+        ...(query.q
+          ? [
+              {
+                OR: [
+                  {
+                    title: { contains: query.q, mode: 'insensitive' as const },
+                  },
+                  {
+                    summary: {
+                      contains: query.q,
+                      mode: 'insensitive' as const,
+                    },
+                  },
+                  {
+                    description: {
+                      contains: query.q,
+                      mode: 'insensitive' as const,
+                    },
+                  },
+                  {
+                    requirements: {
+                      contains: query.q,
+                      mode: 'insensitive' as const,
+                    },
+                  },
+                ],
+              },
+            ]
+          : []),
+      ],
       ...(query.employmentType ? { employmentType: query.employmentType } : {}),
       ...(query.workplaceType ? { workplaceType: query.workplaceType } : {}),
       ...(query.skillId
         ? { skills: { some: { skillId: query.skillId } } }
-        : {}),
-      ...(query.q
-        ? {
-            OR: [
-              { title: { contains: query.q, mode: 'insensitive' } },
-              { summary: { contains: query.q, mode: 'insensitive' } },
-              { description: { contains: query.q, mode: 'insensitive' } },
-            ],
-          }
         : {}),
     };
   }

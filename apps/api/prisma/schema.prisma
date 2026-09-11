@@ -127,22 +127,23 @@ model RecruiterProfile {
 }
 
 model Company {
-  id                String              @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  name              String
-  slug              String              @unique(map: "companies_slug_uq")
-  description       String?
-  websiteUrl        String?             @map("website_url")
-  companySizeMin    Int?                @map("company_size_min")
-  companySizeMax    Int?                @map("company_size_max")
-  status            String              @default("ACTIVE")
-  createdByUserId   String              @map("created_by_user_id") @db.Uuid
-  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime            @default(now()) @map("updated_at") @db.Timestamptz(6)
-  deletedAt         DateTime?           @map("deleted_at") @db.Timestamptz(6)
-  createdBy         User                @relation("CompanyCreatedBy", fields: [createdByUserId], references: [id], onUpdate: NoAction, map: "companies_created_by_user_id_fk")
-  memberships       CompanyMembership[]
-  jobs              Job[]
-  recruitmentStages RecruitmentStage[]
+  id                  String              @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  name                String
+  slug                String              @unique(map: "companies_slug_uq")
+  description         String?
+  websiteUrl          String?             @map("website_url")
+  headquartersAddress String?             @map("headquarters_address")
+  companySizeMin      Int?                @map("company_size_min")
+  companySizeMax      Int?                @map("company_size_max")
+  status              String              @default("ACTIVE")
+  createdByUserId     String              @map("created_by_user_id") @db.Uuid
+  createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime            @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt           DateTime?           @map("deleted_at") @db.Timestamptz(6)
+  createdBy           User                @relation("CompanyCreatedBy", fields: [createdByUserId], references: [id], onUpdate: NoAction, map: "companies_created_by_user_id_fk")
+  memberships         CompanyMembership[]
+  jobs                Job[]
+  recruitmentStages   RecruitmentStage[]
 
   @@index([status])
   @@index([name(ops: raw("gin_trgm_ops"))], map: "companies_name_trgm_idx", type: Gin)
@@ -320,6 +321,7 @@ model JobVersion {
   summary                                                 String?
   description                                             String
   responsibilities                                        String?
+  requirements                                            String?
   benefits                                                String?
   employmentType                                          String?               @map("employment_type")
   workplaceType                                           String?               @map("workplace_type")
@@ -329,12 +331,14 @@ model JobVersion {
   salaryMin                                               Decimal?              @map("salary_min") @db.Decimal(19, 4)
   salaryMax                                               Decimal?              @map("salary_max") @db.Decimal(19, 4)
   salaryCurrency                                          String?               @map("salary_currency") @db.Char(3)
+  applicationDeadline                                     DateTime?             @map("application_deadline") @db.Timestamptz(6)
   createdByUserId                                         String                @map("created_by_user_id") @db.Uuid
   publishedAt                                             DateTime?             @map("published_at") @db.Timestamptz(6)
   createdAt                                               DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   matchRuns                                               ApplicationMatchRun[]
   applications                                            Application[]
   skills                                                  JobVersionSkill[]
+  locations                                               JobVersionLocation[]
   createdBy                                               User                  @relation("JobVersionCreatedBy", fields: [createdByUserId], references: [id], onUpdate: NoAction, map: "job_versions_created_by_user_id_fk")
   job                                                     Job                   @relation("JobVersions", fields: [jobId], references: [id], onUpdate: NoAction, map: "job_versions_job_id_fk")
   jobs_jobs_current_published_version_id_idTojob_versions Job[]                 @relation("jobs_current_published_version_id_idTojob_versions")
@@ -344,6 +348,22 @@ model JobVersion {
   @@index([jobId, publishedAt(sort: Desc)], map: "job_versions_job_published_idx")
   @@index([title(ops: raw("gin_trgm_ops"))], map: "job_versions_title_trgm_idx", type: Gin)
   @@map("job_versions")
+}
+
+model JobVersionLocation {
+  id           String     @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  jobVersionId String     @map("job_version_id") @db.Uuid
+  displayName  String     @map("display_name")
+  city         String?
+  region       String?
+  countryCode  String?    @map("country_code") @db.Char(2)
+  ordinal      Int        @default(0)
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  jobVersion   JobVersion @relation(fields: [jobVersionId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "job_version_locations_job_version_id_fk")
+
+  @@unique([jobVersionId, ordinal], map: "job_version_locations_version_ordinal_uq")
+  @@index([countryCode, region, city], map: "job_version_locations_geo_idx")
+  @@map("job_version_locations")
 }
 
 model JobVersionSkill {

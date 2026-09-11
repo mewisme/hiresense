@@ -28,6 +28,7 @@ function publicJob() {
       slug: 'hiresense-company',
       description: 'Software company',
       websiteUrl: 'https://example.com',
+      headquartersAddress: null,
       companySizeMin: 10,
       companySizeMax: 50,
       status: 'ACTIVE',
@@ -49,6 +50,7 @@ function publicVersion() {
     summary: 'Backend position',
     description: 'Develop backend services.',
     responsibilities: 'Build APIs and write tests.',
+    requirements: 'TypeScript is required.',
     benefits: 'Flexible working.',
     employmentType: 'FULL_TIME',
     workplaceType: 'HYBRID',
@@ -58,9 +60,22 @@ function publicVersion() {
     salaryMin: new Prisma.Decimal('15000000.0000'),
     salaryMax: new Prisma.Decimal('30000000.0000'),
     salaryCurrency: 'VND',
+    applicationDeadline: new Date('2026-09-16T00:00:00.000Z'),
     createdByUserId: userId,
     publishedAt: now,
     createdAt: now,
+    locations: [
+      {
+        id: '0198c8e8-0000-7000-8000-000000000040',
+        jobVersionId: versionId,
+        displayName: 'Ho Chi Minh City',
+        city: 'Ho Chi Minh City',
+        region: null,
+        countryCode: 'VN',
+        ordinal: 0,
+        createdAt: now,
+      },
+    ],
     skills: [
       {
         id: '0198c8e8-0000-7000-8000-000000000030',
@@ -106,6 +121,7 @@ describe('public-job-response.mapper', () => {
         slug: 'hiresense-company',
         description: 'Software company',
         websiteUrl: 'https://example.com',
+        headquartersAddress: null,
       });
     });
 

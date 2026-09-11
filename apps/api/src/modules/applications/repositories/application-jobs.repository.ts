@@ -43,6 +43,7 @@ export class ApplicationJobsRepository {
           AND jv.job_id = j.id
           AND jv.version_status = 'PUBLISHED'
           AND jv.published_at IS NOT NULL
+          AND (jv.application_deadline IS NULL OR jv.application_deadline > CURRENT_TIMESTAMP)
         FOR SHARE OF j, c, jv
       `,
     );

@@ -3,6 +3,7 @@ import type { Prisma } from '../../../generated/prisma/client';
 type PublicJob = Prisma.JobGetPayload<{ include: { company: true } }>;
 type PublicJobVersion = Prisma.JobVersionGetPayload<{
   include: {
+    locations: true;
     skills: {
       include: { skill: true };
     };
@@ -21,6 +22,7 @@ export function toPublicJobResponse(job: PublicJob, version: PublicJobVersion) {
       slug: job.company.slug,
       description: job.company.description,
       websiteUrl: job.company.websiteUrl,
+      headquartersAddress: job.company.headquartersAddress,
     },
     version: {
       id: version.id,
@@ -29,6 +31,7 @@ export function toPublicJobResponse(job: PublicJob, version: PublicJobVersion) {
       summary: version.summary,
       description: version.description,
       responsibilities: version.responsibilities,
+      requirements: version.requirements,
       benefits: version.benefits,
       employmentType: version.employmentType,
       workplaceType: version.workplaceType,
@@ -38,7 +41,14 @@ export function toPublicJobResponse(job: PublicJob, version: PublicJobVersion) {
       salaryMin: version.salaryMin?.toString() ?? null,
       salaryMax: version.salaryMax?.toString() ?? null,
       salaryCurrency: version.salaryCurrency,
+      applicationDeadline: version.applicationDeadline,
       publishedAt: version.publishedAt,
+      locations: version.locations.map((item) => ({
+        displayName: item.displayName,
+        city: item.city,
+        region: item.region,
+        countryCode: item.countryCode,
+      })),
       skills: version.skills.map((item) => ({
         skillId: item.skillId,
         name: item.skill.name,

@@ -7,10 +7,12 @@ import {
 import { Prisma } from '../../generated/prisma/client';
 import type { JobVersion } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
+import type { CreateJobLocationDto } from './dto/create-job-location.dto';
 import { CreateJobDto } from './dto/create-job.dto';
 import type { CreateJobSkillDto } from './dto/create-job-skill.dto';
 import { UpdateJobDto } from './dto/update-job.dto';
 import { JobCompanyMembershipsRepository } from './repositories/job-company-memberships.repository';
+import { JobVersionLocationsRepository } from './repositories/job-version-locations.repository';
 import { JobVersionSkillsRepository } from './repositories/job-version-skills.repository';
 import { JobVersionsRepository } from './repositories/job-versions.repository';
 import { JobsRepository } from './repositories/jobs.repository';
@@ -29,6 +31,7 @@ type EditableJobVersion = {
   summary: string | null;
   description: string;
   responsibilities: string | null;
+  requirements: string | null;
   benefits: string | null;
   employmentType: string | null;
   workplaceType: string | null;
@@ -38,6 +41,7 @@ type EditableJobVersion = {
   salaryMin: Prisma.Decimal | null;
   salaryMax: Prisma.Decimal | null;
   salaryCurrency: string | null;
+  applicationDeadline: Date | null;
 };
 
 @Injectable()
@@ -46,6 +50,7 @@ export class JobsService {
     private readonly prisma: PrismaService,
     private readonly jobsRepository: JobsRepository,
     private readonly jobVersionsRepository: JobVersionsRepository,
+    private readonly jobVersionLocationsRepository: JobVersionLocationsRepository,
     private readonly jobVersionSkillsRepository: JobVersionSkillsRepository,
     private readonly membershipsRepository: JobCompanyMembershipsRepository,
   ) {}
@@ -54,7 +59,9 @@ export class JobsService {
     this.validateRanges(dto);
 
     const skills = dto.skills ?? [];
+    const locations = dto.locations ?? [];
     this.validateDuplicateSkills(skills.map((skill) => skill.skillId));
+    this.validateDuplicateLocations(locations);
 
     return this.prisma.$transaction(async (tx) => {
       await this.requireManageMembership(companyId, userId, tx);
@@ -78,6 +85,7 @@ export class JobsService {
           summary: dto.summary ?? null,
           description: dto.description,
           responsibilities: dto.responsibilities ?? null,
+          requirements: dto.requirements ?? null,
           benefits: dto.benefits ?? null,
           employmentType: dto.employmentType ?? null,
           workplaceType: dto.workplaceType ?? null,
@@ -87,6 +95,9 @@ export class JobsService {
           salaryMin: dto.salaryMin ? new Prisma.Decimal(dto.salaryMin) : null,
           salaryMax: dto.salaryMax ? new Prisma.Decimal(dto.salaryMax) : null,
           salaryCurrency: dto.salaryCurrency ?? null,
+          applicationDeadline: this.toApplicationDeadline(
+            dto.applicationDeadline,
+          ),
           createdByUserId: userId,
         },
         tx,
@@ -104,13 +115,22 @@ export class JobsService {
         tx,
       );
 
-      const versionSkills =
-        await this.jobVersionSkillsRepository.findByJobVersionId(
-          version.id,
-          tx,
-        );
+      await this.jobVersionLocationsRepository.createMany(
+        this.toLocationInputs(version.id, locations),
+        tx,
+      );
 
-      return { job, version, skills: versionSkills };
+      const [versionSkills, versionLocations] = await Promise.all([
+        this.jobVersionSkillsRepository.findByJobVersionId(version.id, tx),
+        this.jobVersionLocationsRepository.findByJobVersionId(version.id, tx),
+      ]);
+
+      return {
+        job,
+        version,
+        skills: versionSkills,
+        locations: versionLocations,
+      };
     });
   }
 
@@ -125,6 +145,8 @@ export class JobsService {
     if (dto.skills !== undefined) {
       this.validateDuplicateSkills(dto.skills.map((skill) => skill.skillId));
     }
+    if (dto.locations !== undefined)
+      this.validateDuplicateLocations(dto.locations);
 
     return this.prisma.$transaction(async (tx) => {
       await this.requireManageMembership(companyId, userId, tx);
@@ -171,6 +193,8 @@ export class JobsService {
 
         if (dto.skills !== undefined)
           await this.replaceSkills(latest.id, dto.skills, tx);
+        if (dto.locations !== undefined)
+          await this.replaceLocations(latest.id, dto.locations, tx);
 
         const version = await this.jobVersionsRepository.findByIdWithSkills(
           latest.id,
@@ -203,6 +227,7 @@ export class JobsService {
           summary: merged.summary,
           description: merged.description,
           responsibilities: merged.responsibilities,
+          requirements: merged.requirements,
           benefits: merged.benefits,
           employmentType: merged.employmentType,
           workplaceType: merged.workplaceType,
@@ -212,6 +237,7 @@ export class JobsService {
           salaryMin: merged.salaryMin,
           salaryMax: merged.salaryMax,
           salaryCurrency: merged.salaryCurrency,
+          applicationDeadline: merged.applicationDeadline,
           createdByUserId: userId,
         },
         tx,
@@ -234,6 +260,27 @@ export class JobsService {
             isRequired: item.isRequired,
             weight: item.weight,
             minExperienceMonths: item.minExperienceMonths,
+          })),
+          tx,
+        );
+      }
+
+      if (dto.locations !== undefined) {
+        await this.replaceLocations(version.id, dto.locations, tx);
+      } else {
+        const previousLocations =
+          await this.jobVersionLocationsRepository.findByJobVersionId(
+            latest.id,
+            tx,
+          );
+        await this.jobVersionLocationsRepository.createMany(
+          previousLocations.map((item) => ({
+            jobVersionId: version.id,
+            displayName: item.displayName,
+            city: item.city,
+            region: item.region,
+            countryCode: item.countryCode,
+            ordinal: item.ordinal,
           })),
           tx,
         );
@@ -608,6 +655,14 @@ export class JobsService {
       throw new BadRequestException('Duplicate skills are not allowed');
   }
 
+  private validateDuplicateLocations(locations: CreateJobLocationDto[]): void {
+    const keys = locations.map((location) =>
+      location.displayName.normalize('NFKC').trim().toLocaleLowerCase('en-US'),
+    );
+    if (new Set(keys).size !== keys.length)
+      throw new BadRequestException('Duplicate job locations are not allowed');
+  }
+
   private validateRanges(dto: CreateJobDto): void {
     const experienceMin = dto.experienceMinMonths;
     const experienceMax = dto.experienceMaxMonths;
@@ -664,6 +719,35 @@ export class JobsService {
     );
   }
 
+  private async replaceLocations(
+    jobVersionId: string,
+    locations: CreateJobLocationDto[],
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    await this.jobVersionLocationsRepository.deleteByJobVersionId(
+      jobVersionId,
+      tx,
+    );
+    await this.jobVersionLocationsRepository.createMany(
+      this.toLocationInputs(jobVersionId, locations),
+      tx,
+    );
+  }
+
+  private toLocationInputs(
+    jobVersionId: string,
+    locations: CreateJobLocationDto[],
+  ) {
+    return locations.map((location, ordinal) => ({
+      jobVersionId,
+      displayName: location.displayName,
+      city: location.city ?? null,
+      region: location.region ?? null,
+      countryCode: location.countryCode ?? null,
+      ordinal,
+    }));
+  }
+
   private mergeVersion(
     current: JobVersion,
     dto: UpdateJobDto,
@@ -676,6 +760,10 @@ export class JobsService {
         dto.responsibilities !== undefined
           ? dto.responsibilities
           : current.responsibilities,
+      requirements:
+        dto.requirements !== undefined
+          ? dto.requirements
+          : current.requirements,
       benefits: dto.benefits !== undefined ? dto.benefits : current.benefits,
       employmentType:
         dto.employmentType !== undefined
@@ -713,6 +801,10 @@ export class JobsService {
         dto.salaryCurrency !== undefined
           ? dto.salaryCurrency
           : current.salaryCurrency,
+      applicationDeadline:
+        dto.applicationDeadline !== undefined
+          ? this.toApplicationDeadline(dto.applicationDeadline)
+          : current.applicationDeadline,
     };
   }
 
@@ -772,6 +864,7 @@ export class JobsService {
       summary: version.summary,
       description: version.description,
       responsibilities: version.responsibilities,
+      requirements: version.requirements,
       benefits: version.benefits,
       employmentType: version.employmentType,
       workplaceType: version.workplaceType,
@@ -781,6 +874,7 @@ export class JobsService {
       salaryMin: version.salaryMin,
       salaryMax: version.salaryMax,
       salaryCurrency: version.salaryCurrency,
+      applicationDeadline: version.applicationDeadline,
     };
   }
 
@@ -793,6 +887,7 @@ export class JobsService {
     salaryMin: Prisma.Decimal | null;
     salaryMax: Prisma.Decimal | null;
     salaryCurrency: string | null;
+    applicationDeadline: Date | null;
   }): void {
     if (!version.title.trim())
       throw new BadRequestException('Job title is required before publishing');
@@ -800,11 +895,19 @@ export class JobsService {
       throw new BadRequestException(
         'Job description is required before publishing',
       );
+    if (
+      version.applicationDeadline &&
+      version.applicationDeadline.getTime() <= Date.now()
+    )
+      throw new BadRequestException(
+        'applicationDeadline must be in the future before publishing',
+      );
     this.validateMergedRanges({
       title: version.title,
       summary: null,
       description: version.description,
       responsibilities: null,
+      requirements: null,
       benefits: null,
       employmentType: null,
       workplaceType: null,
@@ -814,7 +917,18 @@ export class JobsService {
       salaryMin: version.salaryMin,
       salaryMax: version.salaryMax,
       salaryCurrency: version.salaryCurrency,
+      applicationDeadline: version.applicationDeadline,
     });
+  }
+
+  private toApplicationDeadline(value: string | null | undefined): Date | null {
+    if (!value) return null;
+    const deadline = new Date(value);
+    if (Number.isNaN(deadline.getTime()))
+      throw new BadRequestException(
+        'applicationDeadline must be a valid ISO date-time',
+      );
+    return deadline;
   }
 
   private async requireViewMembership(

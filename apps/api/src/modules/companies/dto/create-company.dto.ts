@@ -47,6 +47,13 @@ export class CreateCompanyDto {
   @MaxLength(2048)
   websiteUrl?: string;
 
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(2000)
+  headquartersAddress?: string;
+
   @IsOptional()
   @IsInt()
   @Min(1)

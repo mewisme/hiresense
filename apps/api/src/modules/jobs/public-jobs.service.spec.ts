@@ -366,6 +366,7 @@ describe('PublicJobsService', () => {
           employmentType: 'FULL_TIME',
           workplaceType: 'HYBRID',
           skillId,
+          now: expect.any(Date),
           skip: 0,
           take: 20,
         },
@@ -378,6 +379,7 @@ describe('PublicJobsService', () => {
           employmentType: 'FULL_TIME',
           workplaceType: 'HYBRID',
           skillId,
+          now: expect.any(Date),
           skip: 0,
           take: 20,
         },
@@ -524,6 +526,7 @@ describe('PublicJobsService', () => {
       expect(mocks.findPublishedByJobAndIdWithSkills).toHaveBeenCalledWith(
         jobId,
         publishedVersionId,
+        expect.any(Date),
       );
       expect(result.version.id).toBe(publishedVersionId);
       expect(result.version.versionNo).toBe(1);
@@ -573,6 +576,7 @@ describe('PublicJobsService', () => {
       expect(mocks.findPublishedByJobAndIdWithSkills).toHaveBeenCalledWith(
         jobId,
         publishedVersionId,
+        expect.any(Date),
       );
     });
 

@@ -34,6 +34,7 @@ function version() {
     summary: 'Backend position',
     description: 'Develop backend services.',
     responsibilities: 'Build APIs.',
+    requirements: 'TypeScript is required.',
     benefits: 'Flexible working.',
     employmentType: 'FULL_TIME',
     workplaceType: 'HYBRID',
@@ -43,6 +44,7 @@ function version() {
     salaryMin: new Prisma.Decimal('15000000.0000'),
     salaryMax: new Prisma.Decimal('30000000.0000'),
     salaryCurrency: 'VND',
+    applicationDeadline: new Date('2026-09-16T00:00:00.000Z'),
     createdByUserId: '0198c8e8-0000-7000-8000-000000000002',
     publishedAt: now,
     createdAt: now,
@@ -52,6 +54,18 @@ function version() {
 function versionWithSkills() {
   return {
     ...version(),
+    locations: [
+      {
+        id: '0198c8e8-0000-7000-8000-000000000040',
+        jobVersionId: '0198c8e8-0000-7000-8000-000000000020',
+        displayName: 'Ho Chi Minh City',
+        city: 'Ho Chi Minh City',
+        region: null,
+        countryCode: 'VN',
+        ordinal: 0,
+        createdAt: now,
+      },
+    ],
     skills: [
       {
         id: '0198c8e8-0000-7000-8000-000000000030',
@@ -122,6 +136,7 @@ describe('job-response.mapper', () => {
         summary: 'Backend position',
         description: 'Develop backend services.',
         responsibilities: 'Build APIs.',
+        requirements: 'TypeScript is required.',
         benefits: 'Flexible working.',
         employmentType: 'FULL_TIME',
         workplaceType: 'HYBRID',
@@ -131,6 +146,7 @@ describe('job-response.mapper', () => {
         salaryMin: '15000000',
         salaryMax: '30000000',
         salaryCurrency: 'VND',
+        applicationDeadline: new Date('2026-09-16T00:00:00.000Z'),
         createdByUserId: source.createdByUserId,
         publishedAt: now,
         createdAt: now,

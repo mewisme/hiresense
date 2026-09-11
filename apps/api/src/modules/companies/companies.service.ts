@@ -46,6 +46,8 @@ export class CompaniesService {
 
             websiteUrl: dto.websiteUrl,
 
+            headquartersAddress: dto.headquartersAddress,
+
             companySizeMin: dto.companySizeMin,
 
             companySizeMax: dto.companySizeMax,
