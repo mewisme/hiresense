@@ -36,12 +36,14 @@ import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
 import { toast } from '@hiresense/ui/components/toast';
 import { PageHeader } from '@/components/page/page-header';
-import type { ResumeListItem } from '@/features/candidate/types';
+import { StatusBadge } from '@/components/page/status-badge';
+import type { ResumeListItem, ResumeParseRunItem } from '@/features/candidate/types';
 import { apiRequest, apiUpload, getAuthSession, hasRole } from '@/lib/api-client';
 
 export function ResumesView() {
   const router = useRouter();
   const [items, setItems] = useState<ResumeListItem[]>([]);
+  const [parseRuns, setParseRuns] = useState<Record<string, ResumeParseRunItem | null>>({});
   const [name, setName] = useState('Primary CV');
   const [file, setFile] = useState<File | null>(null);
   const [fileInputKey, setFileInputKey] = useState(0);
@@ -51,7 +53,18 @@ export function ResumesView() {
   const [error, setError] = useState<string | null>(null);
 
   async function reload() {
-    setItems(await apiRequest<ResumeListItem[]>('/api/resumes'));
+    const nextItems = await apiRequest<ResumeListItem[]>('/api/resumes');
+    setItems(nextItems);
+    const nextParseRuns = await Promise.all(
+      nextItems.map(async (resume) => {
+        if (!resume.currentVersionId) return [resume.id, null] as const;
+        const parseRun = await apiRequest<ResumeParseRunItem | null>(
+          `/api/resumes/${resume.id}/versions/${resume.currentVersionId}/parse-runs/latest`,
+        ).catch(() => null);
+        return [resume.id, parseRun] as const;
+      }),
+    );
+    setParseRuns(Object.fromEntries(nextParseRuns));
   }
 
   useEffect(() => {
@@ -207,50 +220,99 @@ export function ResumesView() {
               <EmptyContent />
             </Empty>
           ) : (
-            items.map((resume) => (
-              <Card key={resume.id}>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <FileText className="size-4 text-muted-foreground" />
-                    {resume.name}
-                  </CardTitle>
-                  <CardDescription>
-                    {resume.currentVersion
-                      ? `Current v${resume.currentVersion.versionNo} · ${resume.currentVersion.file.originalFilename}`
-                      : 'No current version'}
-                  </CardDescription>
-                  <CardAction>
-                    {resume.isDefault ? (
-                      <Badge variant="secondary">Default</Badge>
-                    ) : (
-                      <Badge variant="outline">Resume</Badge>
-                    )}
-                  </CardAction>
-                </CardHeader>
-                {resume.currentVersion ? (
-                  <CardContent>
-                    <Attachment className="w-full">
-                      <AttachmentMedia>
-                        <FileText />
-                      </AttachmentMedia>
-                      <AttachmentContent>
-                        <AttachmentTitle>
-                          {resume.currentVersion.file.originalFilename}
-                        </AttachmentTitle>
-                        <AttachmentDescription>
-                          v{resume.currentVersion.versionNo} ·{' '}
-                          {Number(resume.currentVersion.file.sizeBytes).toLocaleString()} bytes ·
-                          uploaded{' '}
-                          {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
-                            new Date(resume.currentVersion.createdAt),
+            items.map((resume) => {
+              const parseRun = parseRuns[resume.id];
+              const intelligence = parseRun?.result?.intelligence;
+              return (
+                <Card key={resume.id}>
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2">
+                      <FileText className="size-4 text-muted-foreground" />
+                      {resume.name}
+                    </CardTitle>
+                    <CardDescription>
+                      {resume.currentVersion
+                        ? `Current v${resume.currentVersion.versionNo} · ${resume.currentVersion.file.originalFilename}`
+                        : 'No current version'}
+                    </CardDescription>
+                    <CardAction>
+                      {resume.isDefault ? (
+                        <Badge variant="secondary">Default</Badge>
+                      ) : (
+                        <Badge variant="outline">Resume</Badge>
+                      )}
+                    </CardAction>
+                  </CardHeader>
+                  {resume.currentVersion ? (
+                    <CardContent>
+                      <Attachment className="w-full">
+                        <AttachmentMedia>
+                          <FileText />
+                        </AttachmentMedia>
+                        <AttachmentContent>
+                          <AttachmentTitle>
+                            {resume.currentVersion.file.originalFilename}
+                          </AttachmentTitle>
+                          <AttachmentDescription>
+                            v{resume.currentVersion.versionNo} ·{' '}
+                            {Number(resume.currentVersion.file.sizeBytes).toLocaleString()} bytes ·
+                            uploaded{' '}
+                            {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
+                              new Date(resume.currentVersion.createdAt),
+                            )}
+                          </AttachmentDescription>
+                        </AttachmentContent>
+                      </Attachment>
+                      {parseRun ? (
+                        <div className="mt-4 rounded-lg border p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                              <p className="text-sm font-medium">Resume intelligence</p>
+                              <p className="text-xs text-muted-foreground">
+                                {parseRun.pipeline.code} · v{parseRun.pipeline.semanticVersion}
+                              </p>
+                            </div>
+                            <StatusBadge status={parseRun.status} />
+                          </div>
+                          {intelligence ? (
+                            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                              <div>
+                                <p className="text-xs text-muted-foreground">Language</p>
+                                <p className="mt-1 text-sm font-medium">
+                                  {parseRun.detectedLanguage ?? 'Not detected'}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-xs text-muted-foreground">Unique experience</p>
+                                <p className="mt-1 text-sm font-medium tabular-nums">
+                                  {intelligence.experienceSummary.uniqueMonths} months
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-xs text-muted-foreground">Parsed sections</p>
+                                <p className="mt-1 text-sm font-medium tabular-nums">
+                                  {intelligence.sections.length}
+                                </p>
+                              </div>
+                            </div>
+                          ) : parseRun.status === 'FAILED' ? (
+                            <p className="mt-3 text-sm text-muted-foreground">
+                              {parseRun.errorMessage ??
+                                'Structured parsing failed for this version.'}
+                            </p>
+                          ) : (
+                            <p className="mt-3 text-sm text-muted-foreground">
+                              This version uses the legacy parser output. Reparse with Parser V2 to
+                              generate structured intelligence.
+                            </p>
                           )}
-                        </AttachmentDescription>
-                      </AttachmentContent>
-                    </Attachment>
-                  </CardContent>
-                ) : null}
-              </Card>
-            ))
+                        </div>
+                      ) : null}
+                    </CardContent>
+                  ) : null}
+                </Card>
+              );
+            })
           )}
         </div>
       </div>

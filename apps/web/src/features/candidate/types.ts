@@ -1,3 +1,5 @@
+import type { ResumeIntelligenceProductView } from '@hiresense/types';
+
 export interface CandidateProfile {
   id: string;
   userId: string;
@@ -82,4 +84,13 @@ export interface ResumeListItem {
   } | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ResumeParseRunItem {
+  id: string;
+  status: string;
+  detectedLanguage: string | null;
+  errorMessage: string | null;
+  pipeline: { code: string; semanticVersion: string };
+  result: { intelligence: ResumeIntelligenceProductView | null } | null;
 }

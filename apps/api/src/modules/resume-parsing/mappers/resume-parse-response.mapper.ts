@@ -1,3 +1,5 @@
+import { readResumeIntelligenceProductView } from '../utils/resume-intelligence-output.util';
+
 interface DecimalLike {
   toString(): string;
 }
@@ -9,6 +11,7 @@ interface ResumeParseStatusSource {
   resumeVersionId: string;
   status: string;
   rawText?: string | null;
+  rawOutput?: unknown;
   detectedLanguage: string | null;
   warnings: unknown;
   startedAt: Date | null;
@@ -84,6 +87,7 @@ export function toResumeParseStatusResponse(
     ...response,
     result: {
       rawText: run.rawText,
+      intelligence: readResumeIntelligenceProductView(run.rawOutput),
       skills: (run.skills ?? []).map((item) => ({
         id: item.skill.id,
         name: item.skill.name,
