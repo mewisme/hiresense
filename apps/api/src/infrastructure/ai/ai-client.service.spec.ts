@@ -35,6 +35,24 @@ describe('AiClientService', () => {
     fetchMock.mockRestore();
   });
 
+  it('propagates a provided request id', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ skills: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const service = createService();
+
+    await service.extractResumeSkills(
+      { text: 'hello', skills: [], aliases: [] },
+      { requestId: 'req-123' },
+    );
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(new Headers(init?.headers).get('x-request-id')).toBe('req-123');
+    fetchMock.mockRestore();
+  });
+
   it('maps structured upstream errors', async () => {
     const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(

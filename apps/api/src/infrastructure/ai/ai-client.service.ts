@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { AiRequestMetadata } from '@hiresense/types';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AiClientError } from './ai-client.error';
@@ -33,6 +34,7 @@ export class AiClientService {
 
   async extractResumeText(
     input: ExtractResumeTextInput,
+    metadata?: AiRequestMetadata,
   ): Promise<ExtractResumeTextResponse> {
     const form = new FormData();
     form.append(
@@ -40,10 +42,11 @@ export class AiClientService {
       new Blob([Uint8Array.from(input.file)], { type: input.contentType }),
       input.filename,
     );
-    const payload = await this.request('/v1/resume/extract-text', {
-      method: 'POST',
-      body: form,
-    });
+    const payload = await this.request(
+      '/v1/resume/extract-text',
+      { method: 'POST', body: form },
+      metadata,
+    );
 
     if (!this.isExtractResumeTextResponse(payload))
       throw new AiClientError(
@@ -56,8 +59,13 @@ export class AiClientService {
 
   async extractResumeSkills(
     input: ExtractResumeSkillsInput,
+    metadata?: AiRequestMetadata,
   ): Promise<ExtractResumeSkillsResponse> {
-    const payload = await this.postJson('/v1/resume/extract-skills', input);
+    const payload = await this.postJson(
+      '/v1/resume/extract-skills',
+      input,
+      metadata,
+    );
 
     if (!this.isExtractResumeSkillsResponse(payload)) {
       throw new AiClientError(
@@ -71,10 +79,12 @@ export class AiClientService {
 
   async extractResumeExperiences(
     input: ExtractResumeExperiencesInput,
+    metadata?: AiRequestMetadata,
   ): Promise<ExtractResumeExperiencesResponse> {
     const payload = await this.postJson(
       '/v1/resume/extract-experiences',
       input,
+      metadata,
     );
 
     if (!this.isExtractResumeExperiencesResponse(payload)) {
@@ -89,8 +99,13 @@ export class AiClientService {
 
   async extractResumeEducations(
     input: ExtractResumeEducationsInput,
+    metadata?: AiRequestMetadata,
   ): Promise<ExtractResumeEducationsResponse> {
-    const payload = await this.postJson('/v1/resume/extract-educations', input);
+    const payload = await this.postJson(
+      '/v1/resume/extract-educations',
+      input,
+      metadata,
+    );
 
     if (!this.isExtractResumeEducationsResponse(payload)) {
       throw new AiClientError(
@@ -184,19 +199,32 @@ export class AiClientService {
     };
   }
 
-  private async postJson(path: string, body: unknown): Promise<unknown> {
-    return this.request(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+  private async postJson(
+    path: string,
+    body: unknown,
+    metadata?: AiRequestMetadata,
+  ): Promise<unknown> {
+    return this.request(
+      path,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      metadata,
+    );
   }
 
-  private async request(path: string, init: RequestInit): Promise<unknown> {
+  private async request(
+    path: string,
+    init: RequestInit,
+    metadata?: AiRequestMetadata,
+  ): Promise<unknown> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
     const headers = new Headers(init.headers);
-    if (!headers.has('x-request-id')) headers.set('x-request-id', randomUUID());
+    if (!headers.has('x-request-id'))
+      headers.set('x-request-id', metadata?.requestId ?? randomUUID());
 
     try {
       const response = await fetch(`${this.baseUrl}${path}`, {

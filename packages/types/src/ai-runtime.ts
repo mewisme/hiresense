@@ -68,3 +68,24 @@ export interface EmbeddingResponse {
   normalized: boolean;
   vectors: EmbeddingVector[];
 }
+
+export interface SemanticTextInput {
+  id: string;
+  text: string;
+}
+
+export interface SemanticSimilarityRequest {
+  query: SemanticTextInput;
+  candidates: SemanticTextInput[];
+  model?: string;
+}
+
+export interface SemanticSimilarityScore {
+  candidateId: string;
+  similarity: number;
+}
+
+export interface SemanticSimilarityResponse {
+  model: AiModelIdentity;
+  scores: SemanticSimilarityScore[];
+}
