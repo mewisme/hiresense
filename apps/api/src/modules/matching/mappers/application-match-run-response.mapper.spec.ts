@@ -29,6 +29,38 @@ function matchRun(): ApplicationMatchRunResult {
       pipelineVersionId: '0198c8e8-0000-7000-8000-000000000006',
       status: 'SUCCEEDED',
       detectedLanguage: 'en',
+      rawOutput: {
+        intelligence: {
+          version: '2',
+          sections: [
+            {
+              code: 'experience',
+              title: 'EXPERIENCE',
+              text: 'Backend Developer',
+              evidence: [
+                { text: 'Backend Developer', start: 11, end: 28, page: null },
+              ],
+            },
+          ],
+          experiences: [
+            {
+              companyName: 'Example Corp',
+              jobTitle: 'Backend Developer',
+              startDate: '2023-01-01',
+              endDate: null,
+              isCurrent: true,
+              description: 'Built APIs.',
+              responsibilities: ['Built APIs.'],
+              rawDateRange: 'Jan 2023 - Present',
+              experienceMonths: 44,
+              ordinal: 0,
+              confidence: 0.95,
+            },
+          ],
+          educations: [],
+          experienceSummary: { summedMonths: 44, uniqueMonths: 44 },
+        },
+      },
       startedAt: new Date('2026-08-26T23:59:00.000Z'),
       completedAt: new Date('2026-08-26T23:59:01.000Z'),
       createdAt: new Date('2026-08-26T23:59:00.000Z'),
@@ -106,6 +138,17 @@ describe('toApplicationMatchRunResponse', () => {
       status: 'SUCCEEDED',
       overallScore: 85.29,
       pipeline: { code: 'matching-baseline-v1', pipelineType: 'MATCHING' },
+      resumeParseRun: {
+        intelligence: {
+          experienceSummary: { summedMonths: 44, uniqueMonths: 44 },
+          experiences: [
+            {
+              rawDateRange: 'Jan 2023 - Present',
+              responsibilities: ['Built APIs.'],
+            },
+          ],
+        },
+      },
       components: [
         {
           code: 'SKILL',
@@ -138,5 +181,15 @@ describe('toApplicationMatchRunResponse', () => {
       similarityScore: null,
       resumeSkill: null,
     });
+  });
+
+  it('omits malformed persisted resume intelligence', () => {
+    const run = matchRun();
+    run.resumeParseRun.rawOutput = {
+      intelligence: { version: '2', sections: 'invalid' },
+    };
+    expect(
+      toApplicationMatchRunResponse(run).resumeParseRun.intelligence,
+    ).toBeNull();
   });
 });

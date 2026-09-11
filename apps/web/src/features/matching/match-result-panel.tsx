@@ -1,5 +1,5 @@
 import type { ApplicationMatchRunResponse } from '@hiresense/types';
-import { BrainCircuit, Info, Play } from 'lucide-react';
+import { BrainCircuit, BriefcaseBusiness, FileText, Info, Play } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
@@ -201,6 +201,79 @@ export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
           )}
         </CardContent>
       </Card>
+
+      {result.resumeParseRun.intelligence ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Resume intelligence</CardTitle>
+            <CardDescription>
+              Structured evidence extracted from the submitted resume. Employment overlap is counted
+              once in the unique total.
+            </CardDescription>
+            <CardAction>
+              <Badge variant="outline">Parser V2</Badge>
+            </CardAction>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            <div className="grid gap-3 md:grid-cols-3">
+              <div className="rounded-lg border p-4">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <BriefcaseBusiness className="size-4" />
+                  Unique experience
+                </div>
+                <p className="mt-2 text-2xl font-semibold tabular-nums">
+                  {result.resumeParseRun.intelligence.experienceSummary.uniqueMonths} mo
+                </p>
+              </div>
+              <div className="rounded-lg border p-4">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <FileText className="size-4" />
+                  Parsed sections
+                </div>
+                <p className="mt-2 text-2xl font-semibold tabular-nums">
+                  {result.resumeParseRun.intelligence.sections.length}
+                </p>
+              </div>
+              <div className="rounded-lg border p-4">
+                <div className="text-sm text-muted-foreground">Employment entries</div>
+                <p className="mt-2 text-2xl font-semibold tabular-nums">
+                  {result.resumeParseRun.intelligence.experiences.length}
+                </p>
+              </div>
+            </div>
+            {result.resumeParseRun.intelligence.experiences.length > 0 ? (
+              <div className="space-y-3">
+                {result.resumeParseRun.intelligence.experiences.map((experience) => (
+                  <div
+                    key={`${experience.ordinal}-${experience.rawDateRange}`}
+                    className="rounded-lg border p-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <p className="font-medium">
+                          {experience.jobTitle ?? 'Role not identified'}
+                        </p>
+                        <p className="text-sm text-muted-foreground">
+                          {experience.companyName ?? 'Company not identified'} ·{' '}
+                          {experience.rawDateRange}
+                        </p>
+                      </div>
+                      <Badge variant="secondary">{experience.experienceMonths} mo</Badge>
+                    </div>
+                    {experience.responsibilities.length > 0 ? (
+                      <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+                        {experience.responsibilities.slice(0, 5).map((responsibility) => (
+                          <li key={responsibility}>{responsibility}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="grid gap-4 md:grid-cols-3">
         <Card size="sm">

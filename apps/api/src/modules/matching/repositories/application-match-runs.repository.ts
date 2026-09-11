@@ -18,6 +18,7 @@ const applicationMatchRunResultInclude = {
       pipelineVersionId: true,
       status: true,
       detectedLanguage: true,
+      rawOutput: true,
       startedAt: true,
       completedAt: true,
       createdAt: true,

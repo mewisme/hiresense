@@ -1,4 +1,4 @@
-import type { AiRunStatus } from './ai-runtime.js';
+import type { AiRunStatus, ResumeIntelligenceProductView } from './ai-runtime.js';
 
 export interface MatchScoreBreakdown {
   skills: number;
@@ -46,6 +46,7 @@ export interface ApplicationMatchRunResponse {
     startedAt: string | null;
     completedAt: string | null;
     createdAt: string;
+    intelligence: ResumeIntelligenceProductView | null;
   };
   components: Array<{
     id: string;

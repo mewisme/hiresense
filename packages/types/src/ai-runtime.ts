@@ -95,6 +95,13 @@ export interface ResumeExperienceSummary {
   uniqueMonths: number;
 }
 
+export interface ResumeIntelligenceProductView {
+  sections: ResumeIntelligenceSection[];
+  experiences: ResumeIntelligenceExperience[];
+  educations: ResumeIntelligenceEducation[];
+  experienceSummary: ResumeExperienceSummary;
+}
+
 export interface ResumeIntelligenceV2Response {
   version: '2';
   detectedLanguage: string | null;
