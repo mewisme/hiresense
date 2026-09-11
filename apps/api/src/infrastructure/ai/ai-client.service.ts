@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AiClientError } from './ai-client.error';
@@ -39,46 +40,18 @@ export class AiClientService {
       new Blob([Uint8Array.from(input.file)], { type: input.contentType }),
       input.filename,
     );
+    const payload = await this.request('/v1/resume/extract-text', {
+      method: 'POST',
+      body: form,
+    });
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
-
-    try {
-      const response = await fetch(`${this.baseUrl}/v1/resume/extract-text`, {
-        method: 'POST',
-        body: form,
-        signal: controller.signal,
-      });
-      const payload: unknown = await response.json().catch(() => null);
-
-      if (!response.ok) {
-        const detail = this.readErrorDetail(payload);
-        throw new AiClientError(detail.code, detail.message, response.status);
-      }
-
-      if (!this.isExtractResumeTextResponse(payload)) {
-        throw new AiClientError(
-          'AI_INVALID_RESPONSE',
-          'AI service returned an invalid resume text extraction response',
-          response.status,
-        );
-      }
-
-      return payload;
-    } catch (error) {
-      if (error instanceof AiClientError) throw error;
-      if (error instanceof Error && error.name === 'AbortError')
-        throw new AiClientError(
-          'AI_TIMEOUT',
-          `AI service request timed out after ${this.timeoutMs}ms`,
-        );
+    if (!this.isExtractResumeTextResponse(payload))
       throw new AiClientError(
-        'AI_UNAVAILABLE',
-        error instanceof Error ? error.message : 'AI service is unavailable',
+        'AI_INVALID_RESPONSE',
+        'AI service returned an invalid resume text extraction response',
       );
-    } finally {
-      clearTimeout(timeout);
-    }
+
+    return payload;
   }
 
   async extractResumeSkills(
@@ -212,17 +185,25 @@ export class AiClientService {
   }
 
   private async postJson(path: string, body: unknown): Promise<unknown> {
+    return this.request(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  private async request(path: string, init: RequestInit): Promise<unknown> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    const headers = new Headers(init.headers);
+    if (!headers.has('x-request-id')) headers.set('x-request-id', randomUUID());
 
     try {
       const response = await fetch(`${this.baseUrl}${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        ...init,
+        headers,
         signal: controller.signal,
       });
-
       const payload: unknown = await response.json().catch(() => null);
 
       if (!response.ok) {

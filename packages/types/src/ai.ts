@@ -1,3 +1,5 @@
+import type { AiRunStatus } from './ai-runtime.js';
+
 export interface MatchScoreBreakdown {
   skills: number;
   experience: number;
@@ -13,7 +15,7 @@ export interface MatchResult {
   version: string;
 }
 
-export type MatchRunStatus = 'PENDING' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED';
+export type MatchRunStatus = AiRunStatus;
 export type MatchSkillStatus = 'MATCHED' | 'PARTIAL' | 'MISSING';
 
 export interface ApplicationMatchRunResponse {
