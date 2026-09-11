@@ -139,4 +139,113 @@ describe('AiClientService', () => {
     );
     fetchMock.mockRestore();
   });
+
+  it('validates the job intelligence response through the shared transport', async () => {
+    const payload = {
+      version: '1',
+      detectedLanguage: 'en',
+      skills: [
+        {
+          skillId: 'typescript',
+          matchedText: 'TypeScript',
+          priority: 'REQUIRED',
+          evidence: {
+            sourceField: 'DESCRIPTION',
+            text: 'Must have TypeScript',
+          },
+          confidence: 1,
+        },
+      ],
+      experience: {
+        minMonths: 24,
+        maxMonths: null,
+        priority: 'REQUIRED',
+        evidence: {
+          sourceField: 'DESCRIPTION',
+          text: '2+ years of experience',
+        },
+        confidence: 0.95,
+      },
+      education: {
+        minimumDegree: 'BACHELOR',
+        rawDegree: "Bachelor's degree",
+        priority: 'REQUIRED',
+        evidence: { sourceField: 'DESCRIPTION', text: "Bachelor's degree" },
+        confidence: 0.95,
+      },
+      textRequirements: [
+        {
+          kind: 'RESPONSIBILITY',
+          text: 'Build backend APIs',
+          priority: 'UNSPECIFIED',
+          evidence: {
+            sourceField: 'RESPONSIBILITIES',
+            text: 'Build backend APIs',
+          },
+          confidence: 0.9,
+        },
+      ],
+      warnings: [],
+    };
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const service = createService();
+
+    await expect(
+      service.extractJobIntelligence({
+        title: 'Backend Engineer',
+        description: 'Must have TypeScript and 2+ years of experience.',
+        skills: [
+          {
+            id: 'typescript',
+            name: 'TypeScript',
+            normalizedName: 'typescript',
+          },
+        ],
+        aliases: [],
+      }),
+    ).resolves.toEqual(payload);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe('http://ai:8000/v2/job/intelligence');
+    expect(new Headers(init?.headers).get('content-type')).toBe(
+      'application/json',
+    );
+    expect(new Headers(init?.headers).get('x-request-id')).toBeTruthy();
+    fetchMock.mockRestore();
+  });
+
+  it('rejects invalid job intelligence responses', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          version: '1',
+          detectedLanguage: 'en',
+          skills: [],
+          experience: { minMonths: 36, maxMonths: 24 },
+          education: null,
+          textRequirements: [],
+          warnings: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    const service = createService();
+
+    await expect(
+      service.extractJobIntelligence({
+        title: 'Backend Engineer',
+        description: '3 years preferred.',
+        skills: [],
+        aliases: [],
+      }),
+    ).rejects.toMatchObject<Partial<AiClientError>>({
+      code: 'AI_INVALID_RESPONSE',
+      message: 'AI service returned an invalid job intelligence response',
+    });
+    fetchMock.mockRestore();
+  });
 });

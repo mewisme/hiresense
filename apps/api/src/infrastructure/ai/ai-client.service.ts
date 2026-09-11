@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type {
   AiRequestMetadata,
+  JobIntelligenceV1Request,
+  JobIntelligenceV1Response,
   ResumeIntelligenceV2Request,
   ResumeIntelligenceV2Response,
 } from '@hiresense/types';
@@ -134,6 +136,23 @@ export class AiClientService {
       throw new AiClientError(
         'AI_INVALID_RESPONSE',
         'AI service returned an invalid resume intelligence response',
+      );
+    return payload;
+  }
+
+  async extractJobIntelligence(
+    input: JobIntelligenceV1Request,
+    metadata?: AiRequestMetadata,
+  ): Promise<JobIntelligenceV1Response> {
+    const payload = await this.postJson(
+      '/v2/job/intelligence',
+      input,
+      metadata,
+    );
+    if (!this.isJobIntelligenceResponse(payload))
+      throw new AiClientError(
+        'AI_INVALID_RESPONSE',
+        'AI service returned an invalid job intelligence response',
       );
     return payload;
   }
@@ -415,6 +434,118 @@ export class AiClientService {
         })
       );
     });
+  }
+
+  private isJobIntelligenceResponse(
+    value: unknown,
+  ): value is JobIntelligenceV1Response {
+    if (!value || typeof value !== 'object') return false;
+    const result = value as Record<string, unknown>;
+    if (
+      result.version !== '1' ||
+      (typeof result.detectedLanguage !== 'string' &&
+        result.detectedLanguage !== null) ||
+      !Array.isArray(result.skills) ||
+      !Array.isArray(result.textRequirements) ||
+      !Array.isArray(result.warnings) ||
+      !result.warnings.every((warning) => typeof warning === 'string')
+    )
+      return false;
+
+    if (
+      !result.skills.every((item) => {
+        if (!item || typeof item !== 'object') return false;
+        const skill = item as Record<string, unknown>;
+        return (
+          typeof skill.skillId === 'string' &&
+          typeof skill.matchedText === 'string' &&
+          this.isJobPriority(skill.priority) &&
+          this.isJobEvidence(skill.evidence) &&
+          this.isConfidence(skill.confidence)
+        );
+      })
+    )
+      return false;
+
+    if (result.experience !== null) {
+      if (!result.experience || typeof result.experience !== 'object')
+        return false;
+      const experience = result.experience as Record<string, unknown>;
+      if (
+        !this.isNonNegativeInteger(experience.minMonths) ||
+        (experience.maxMonths !== null &&
+          !this.isNonNegativeInteger(experience.maxMonths)) ||
+        (typeof experience.maxMonths === 'number' &&
+          experience.maxMonths < experience.minMonths) ||
+        !this.isJobPriority(experience.priority) ||
+        !this.isJobEvidence(experience.evidence) ||
+        !this.isConfidence(experience.confidence)
+      )
+        return false;
+    }
+
+    if (result.education !== null) {
+      if (!result.education || typeof result.education !== 'object')
+        return false;
+      const education = result.education as Record<string, unknown>;
+      if (
+        ![
+          'HIGH_SCHOOL',
+          'ASSOCIATE',
+          'BACHELOR',
+          'MASTER',
+          'DOCTORATE',
+        ].includes(
+          typeof education.minimumDegree === 'string'
+            ? education.minimumDegree
+            : '',
+        ) ||
+        typeof education.rawDegree !== 'string' ||
+        !this.isJobPriority(education.priority) ||
+        !this.isJobEvidence(education.evidence) ||
+        !this.isConfidence(education.confidence)
+      )
+        return false;
+    }
+
+    return result.textRequirements.every((item) => {
+      if (!item || typeof item !== 'object') return false;
+      const requirement = item as Record<string, unknown>;
+      return (
+        ['RESPONSIBILITY', 'DOMAIN', 'UNMAPPED'].includes(
+          typeof requirement.kind === 'string' ? requirement.kind : '',
+        ) &&
+        typeof requirement.text === 'string' &&
+        this.isJobPriority(requirement.priority) &&
+        this.isJobEvidence(requirement.evidence) &&
+        this.isConfidence(requirement.confidence)
+      );
+    });
+  }
+
+  private isJobPriority(value: unknown): boolean {
+    return ['REQUIRED', 'PREFERRED', 'UNSPECIFIED'].includes(
+      typeof value === 'string' ? value : '',
+    );
+  }
+
+  private isJobEvidence(value: unknown): boolean {
+    if (!value || typeof value !== 'object') return false;
+    const evidence = value as Record<string, unknown>;
+    return (
+      ['TITLE', 'SUMMARY', 'DESCRIPTION', 'RESPONSIBILITIES'].includes(
+        typeof evidence.sourceField === 'string' ? evidence.sourceField : '',
+      ) && typeof evidence.text === 'string'
+    );
+  }
+
+  private isConfidence(value: unknown): value is number {
+    return (
+      typeof value === 'number' &&
+      Number.isFinite(value) &&
+      value >= 0 &&
+      value <= 1
+    );
   }
 
   private isNonNegativeInteger(value: unknown): value is number {
