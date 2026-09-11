@@ -1,11 +1,14 @@
 from datetime import date
+from io import BytesIO
 from unittest import TestCase
 
+from app.parsers.pdf_text import PdfTextExtractionError, extract_pdf_text
 from app.parsers.resume_education import extract_resume_educations
 from app.parsers.resume_experience import extract_resume_experiences
 from app.parsers.resume_intelligence import (
     calculate_unique_experience_months,
     detect_resume_language,
+    extract_resume_intelligence,
     segment_resume_sections,
 )
 from app.parsers.skill_dictionary import (
@@ -196,3 +199,31 @@ class ResumeParserRegressionTests(TestCase):
             calculate_unique_experience_months(experience.experiences, reference_date),
             32,
         )
+
+    def test_localized_vietnamese_degree_and_field(self):
+        education = extract_resume_educations(CASES[1][1])
+
+        self.assertEqual(len(education.educations), 1)
+        self.assertEqual(education.educations[0].degree, "Kỹ sư")
+        self.assertEqual(education.educations[0].field_of_study, "Công nghệ thông tin")
+        self.assertEqual(education.educations[0].confidence, 0.95)
+
+    def test_low_text_resume_returns_partial_warnings_without_inventing_structure(self):
+        result = extract_resume_intelligence(
+            "TypeScript", date(2026, 8, 18), SKILLS, ALIASES
+        )
+
+        self.assertEqual([section.code for section in result.sections], ["other"])
+        self.assertEqual({skill.skill_id for skill in result.skills}, {"typescript"})
+        self.assertEqual(result.experiences, [])
+        self.assertEqual(result.educations, [])
+        self.assertIsNone(result.detected_language)
+        self.assertIn("EXPERIENCE_SECTION_NOT_FOUND", result.warnings)
+        self.assertIn("EDUCATION_SECTION_NOT_FOUND", result.warnings)
+        self.assertIn("LANGUAGE_UNDETERMINED", result.warnings)
+
+    def test_malformed_pdf_returns_deterministic_error_category(self):
+        with self.assertRaises(PdfTextExtractionError) as raised:
+            extract_pdf_text(BytesIO(b"not-a-pdf"))
+
+        self.assertEqual(raised.exception.code, "INVALID_PDF")
