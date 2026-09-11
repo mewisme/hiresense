@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import type { AiRequestMetadata } from '@hiresense/types';
+import type {
+  AiRequestMetadata,
+  ResumeIntelligenceV2Request,
+  ResumeIntelligenceV2Response,
+} from '@hiresense/types';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AiClientError } from './ai-client.error';
@@ -114,6 +118,23 @@ export class AiClientService {
       );
     }
 
+    return payload;
+  }
+
+  async extractResumeIntelligence(
+    input: ResumeIntelligenceV2Request,
+    metadata?: AiRequestMetadata,
+  ): Promise<ResumeIntelligenceV2Response> {
+    const payload = await this.postJson(
+      '/v2/resume/intelligence',
+      input,
+      metadata,
+    );
+    if (!this.isResumeIntelligenceResponse(payload))
+      throw new AiClientError(
+        'AI_INVALID_RESPONSE',
+        'AI service returned an invalid resume intelligence response',
+      );
     return payload;
   }
 
@@ -314,5 +335,93 @@ export class AiClientService {
         education.confidence <= 1
       );
     });
+  }
+
+  private isResumeIntelligenceResponse(
+    value: unknown,
+  ): value is ResumeIntelligenceV2Response {
+    if (!value || typeof value !== 'object') return false;
+    const result = value as Record<string, unknown>;
+    const summary = result.experienceSummary;
+    if (
+      result.version !== '2' ||
+      (typeof result.detectedLanguage !== 'string' &&
+        result.detectedLanguage !== null) ||
+      !Array.isArray(result.sections) ||
+      !Array.isArray(result.skills) ||
+      !Array.isArray(result.experiences) ||
+      !Array.isArray(result.educations) ||
+      !Array.isArray(result.warnings) ||
+      !result.warnings.every((warning) => typeof warning === 'string') ||
+      !summary ||
+      typeof summary !== 'object'
+    )
+      return false;
+
+    const experienceSummary = summary as Record<string, unknown>;
+    if (
+      !this.isNonNegativeInteger(experienceSummary.summedMonths) ||
+      !this.isNonNegativeInteger(experienceSummary.uniqueMonths)
+    )
+      return false;
+    if (!this.isExtractResumeSkillsResponse({ skills: result.skills }))
+      return false;
+    if (
+      !this.isExtractResumeExperiencesResponse({
+        experiences: result.experiences,
+        warnings: [],
+      })
+    )
+      return false;
+    if (
+      !this.isExtractResumeEducationsResponse({
+        educations: result.educations,
+        warnings: [],
+      })
+    )
+      return false;
+
+    if (
+      !result.experiences.every((item) => {
+        const experience = item as Record<string, unknown>;
+        return (
+          Array.isArray(experience.responsibilities) &&
+          experience.responsibilities.every(
+            (responsibility) => typeof responsibility === 'string',
+          ) &&
+          typeof experience.rawDateRange === 'string'
+        );
+      })
+    )
+      return false;
+
+    return result.sections.every((item) => {
+      if (!item || typeof item !== 'object') return false;
+      const section = item as Record<string, unknown>;
+      return (
+        typeof section.code === 'string' &&
+        (typeof section.title === 'string' || section.title === null) &&
+        typeof section.text === 'string' &&
+        Array.isArray(section.evidence) &&
+        section.evidence.every((evidence) => {
+          if (!evidence || typeof evidence !== 'object') return false;
+          const span = evidence as Record<string, unknown>;
+          return (
+            typeof span.text === 'string' &&
+            this.isNullableNonNegativeInteger(span.start) &&
+            this.isNullableNonNegativeInteger(span.end) &&
+            this.isNullableNonNegativeInteger(span.page)
+          );
+        })
+      );
+    });
+  }
+
+  private isNonNegativeInteger(value: unknown): value is number {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+  }
+
+  private isNullableNonNegativeInteger(value: unknown): value is number | null {
+    return value === null || this.isNonNegativeInteger(value);
   }
 }

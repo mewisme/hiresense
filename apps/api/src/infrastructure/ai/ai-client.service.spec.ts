@@ -99,4 +99,44 @@ describe('AiClientService', () => {
     expect(new Headers(init?.headers).has('content-type')).toBe(false);
     fetchMock.mockRestore();
   });
+
+  it('validates the resume intelligence v2 response', async () => {
+    const payload = {
+      version: '2',
+      detectedLanguage: 'en',
+      sections: [
+        {
+          code: 'experience',
+          title: 'EXPERIENCE',
+          text: 'Developer',
+          evidence: [{ text: 'Developer', start: 11, end: 20, page: null }],
+        },
+      ],
+      skills: [],
+      experiences: [],
+      educations: [],
+      experienceSummary: { summedMonths: 0, uniqueMonths: 0 },
+      warnings: [],
+    };
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const service = createService();
+
+    await expect(
+      service.extractResumeIntelligence({
+        text: 'Developer',
+        referenceDate: '2026-08-18',
+        skills: [],
+        aliases: [],
+      }),
+    ).resolves.toEqual(payload);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      'http://ai:8000/v2/resume/intelligence',
+    );
+    fetchMock.mockRestore();
+  });
 });
