@@ -20,7 +20,19 @@ export class ApplicationJobsRepository {
   ) {
     return db.job.findFirst({
       where: { id: jobId, companyId },
-      select: { id: true },
+      select: {
+        id: true,
+        versions: {
+          select: {
+            id: true,
+            versionNo: true,
+            versionStatus: true,
+            title: true,
+            publishedAt: true,
+          },
+          orderBy: { versionNo: 'desc' },
+        },
+      },
     });
   }
 

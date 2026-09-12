@@ -51,6 +51,14 @@ export class RecruiterApplicationsController {
     );
     return {
       items: result.items.map(toRecruiterApplicationListItemResponse),
+      jobVersions: result.jobVersions.map((version) => ({
+        id: version.id,
+        versionNo: version.versionNo,
+        versionStatus: version.versionStatus,
+        title: version.title,
+        publishedAt: version.publishedAt,
+      })),
+      ranking: result.ranking,
       pagination: result.pagination,
     };
   }

@@ -1,13 +1,6 @@
 import { Prisma } from '../../../generated/prisma/client';
-
-type RecruiterApplicationListItem = Prisma.ApplicationGetPayload<{
-  include: {
-    candidateProfile: true;
-    resumeVersion: { include: { resume: true } };
-    currentStage: true;
-    jobVersion: true;
-  };
-}>;
+import { MATCHING_HYBRID_PIPELINE_CODE } from '../../matching/constants/matching.constants';
+import type { RecruiterApplicationListRecord } from '../repositories/applications.repository';
 
 type RecruiterApplicationDetail = Prisma.ApplicationGetPayload<{
   include: {
@@ -31,7 +24,9 @@ type RecruiterApplicationHistory = Prisma.ApplicationStageHistoryGetPayload<{
   };
 }>;
 
-function toStageResponse(stage: RecruiterApplicationListItem['currentStage']) {
+function toStageResponse(
+  stage: RecruiterApplicationListRecord['currentStage'],
+) {
   return {
     id: stage.id,
     code: stage.code,
@@ -43,8 +38,9 @@ function toStageResponse(stage: RecruiterApplicationListItem['currentStage']) {
 }
 
 export function toRecruiterApplicationListItemResponse(
-  application: RecruiterApplicationListItem,
+  application: RecruiterApplicationListRecord,
 ) {
+  const ranking = toRankingResponse(application);
   return {
     id: application.id,
     jobId: application.jobId,
@@ -77,6 +73,64 @@ export function toRecruiterApplicationListItemResponse(
         name: application.resumeVersion.resume.name,
       },
     },
+    ranking,
+  };
+}
+
+function toRankingResponse(application: RecruiterApplicationListRecord) {
+  const run = application.currentMatchRun;
+  const latestParseRunId = application.resumeVersion.parseRuns[0]?.id ?? null;
+  const warnings: Array<
+    | 'NO_MATCH_RESULT'
+    | 'INCOMPATIBLE_PIPELINE'
+    | 'MATCH_INCOMPLETE'
+    | 'STALE_RESUME_PARSE'
+    | 'COMPONENT_UNAVAILABLE'
+    | 'COMPONENT_UNKNOWN'
+  > = [];
+  if (!run) warnings.push('NO_MATCH_RESULT');
+  else {
+    if (run.pipelineVersion.code !== MATCHING_HYBRID_PIPELINE_CODE)
+      warnings.push('INCOMPATIBLE_PIPELINE');
+    if (run.status !== 'SUCCEEDED' || run.overallScore == null)
+      warnings.push('MATCH_INCOMPLETE');
+    if (!latestParseRunId || run.resumeParseRunId !== latestParseRunId)
+      warnings.push('STALE_RESUME_PARSE');
+    for (const component of run.components) {
+      if (
+        !component.details ||
+        typeof component.details !== 'object' ||
+        Array.isArray(component.details)
+      )
+        continue;
+      const status = (component.details as Record<string, unknown>).status;
+      if (
+        status === 'UNAVAILABLE' &&
+        !warnings.includes('COMPONENT_UNAVAILABLE')
+      )
+        warnings.push('COMPONENT_UNAVAILABLE');
+      else if (status === 'UNKNOWN' && !warnings.includes('COMPONENT_UNKNOWN'))
+        warnings.push('COMPONENT_UNKNOWN');
+    }
+  }
+  const blocking = warnings.some(
+    (warning) =>
+      warning === 'NO_MATCH_RESULT' ||
+      warning === 'INCOMPATIBLE_PIPELINE' ||
+      warning === 'MATCH_INCOMPLETE' ||
+      warning === 'STALE_RESUME_PARSE',
+  );
+  return {
+    rankable: !!run && !blocking,
+    score:
+      run && !blocking && run.overallScore != null
+        ? Number(run.overallScore)
+        : null,
+    matchRunId: run?.id ?? null,
+    pipelineCode: run?.pipelineVersion.code ?? null,
+    pipelineVersion: run?.pipelineVersion.semanticVersion ?? null,
+    completedAt: run?.completedAt ?? null,
+    warnings,
   };
 }
 

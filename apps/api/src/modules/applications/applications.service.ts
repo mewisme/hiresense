@@ -10,6 +10,7 @@ import type { Prisma } from '../../generated/prisma/client';
 import { isPrismaUniqueConstraintError } from '../../common/utils/prisma-error.util';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { FileStorageService } from '../files/file-storage.service';
+import { MATCHING_HYBRID_PIPELINE_CODE } from '../matching/constants/matching.constants';
 import { ApplyJobDto } from './dto/apply-job.dto';
 import { ChangeApplicationStageDto } from './dto/change-application-stage.dto';
 import { RecruiterApplicationsQueryDto } from './dto/recruiter-applications-query.dto';
@@ -48,8 +49,8 @@ export class ApplicationsService {
   ) {}
 
   async apply(jobId: string, userId: string, dto: ApplyJobDto) {
-    // V1: applying does not auto-run matching. Recruiter triggers analysis via
-    // POST /companies/:companyId/applications/:applicationId/matching/runs.
+    // Applying does not auto-run matching. Recruiter explicitly triggers the
+    // current evidence-backed analysis workflow.
     try {
       return await this.prisma.$transaction(async (tx) => {
         const candidateProfile =
@@ -244,6 +245,18 @@ export class ApplicationsService {
       companyId,
     );
     if (!job) throw new NotFoundException('Job not found');
+    const sortBy = query.sortBy ?? 'APPLIED_AT';
+    const sortDirection = query.sortDirection ?? 'desc';
+
+    if (
+      query.jobVersionId &&
+      !job.versions.some((version) => version.id === query.jobVersionId)
+    )
+      throw new BadRequestException('Job version does not belong to this job');
+    if (sortBy === 'MATCH_SCORE' && !query.jobVersionId)
+      throw new BadRequestException(
+        'jobVersionId is required when ranking by match score',
+      );
 
     if (query.stageId) {
       const stage =
@@ -261,6 +274,10 @@ export class ApplicationsService {
     const limit = query.limit;
     const repositoryQuery = {
       stageId: query.stageId,
+      jobVersionId: query.jobVersionId,
+      sortBy,
+      sortDirection,
+      rankingPipelineCode: MATCHING_HYBRID_PIPELINE_CODE,
       skip: (page - 1) * limit,
       take: limit,
     };
@@ -280,6 +297,13 @@ export class ApplicationsService {
 
     return {
       items,
+      jobVersions: job.versions,
+      ranking: {
+        enabled: sortBy === 'MATCH_SCORE',
+        jobVersionId: query.jobVersionId ?? null,
+        pipelineCode: MATCHING_HYBRID_PIPELINE_CODE,
+        sortDirection,
+      },
       pagination: {
         page,
         limit,

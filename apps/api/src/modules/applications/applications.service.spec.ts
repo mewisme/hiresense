@@ -152,19 +152,38 @@ function createMocks() {
         db: unknown,
       ) => Promise<{ id: string; currentPublishedVersionId: string } | null>
     >();
-  const findCompanyJobById =
-    jest.fn<
-      (
-        jobId: string,
-        companyId: string,
-        db?: unknown,
-      ) => Promise<{ id: string } | null>
-    >();
+  const findCompanyJobById = jest.fn<
+    (
+      jobId: string,
+      companyId: string,
+      db?: unknown,
+    ) => Promise<{
+      id: string;
+      versions: Array<{
+        id: string;
+        versionNo: number;
+        versionStatus: string;
+        title: string;
+        publishedAt: Date | null;
+      }>;
+    } | null>
+  >();
   lockPublishedById.mockImplementation(async () => ({
     id: 'job-1',
     currentPublishedVersionId: 'job-version-1',
   }));
-  findCompanyJobById.mockImplementation(async () => ({ id: 'job-1' }));
+  findCompanyJobById.mockImplementation(async () => ({
+    id: 'job-1',
+    versions: [
+      {
+        id: 'job-version-1',
+        versionNo: 1,
+        versionStatus: 'PUBLISHED',
+        title: 'Backend Engineer',
+        publishedAt: NOW,
+      },
+    ],
+  }));
 
   const findByJobAndCandidate =
     jest.fn<
@@ -711,6 +730,10 @@ describe('ApplicationsService - recruiter read', () => {
       'company-1',
       {
         stageId: '0198f4e1-7c2a-7bcd-8123-123456789abc',
+        jobVersionId: undefined,
+        sortBy: 'APPLIED_AT',
+        sortDirection: 'desc',
+        rankingPipelineCode: 'matching-hybrid-v2',
         skip: 20,
         take: 20,
       },
@@ -721,6 +744,73 @@ describe('ApplicationsService - recruiter read', () => {
       total: 41,
       totalPages: 3,
     });
+  });
+
+  it('requires an explicit JobVersion when ranking by match score', async () => {
+    const { service, mocks } = createMocks();
+
+    await expect(
+      service.listForRecruiter('company-1', 'job-1', 'recruiter-1', {
+        sortBy: 'MATCH_SCORE',
+        sortDirection: 'desc',
+        page: 1,
+        limit: 20,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mocks.findRecruiterApplications).not.toHaveBeenCalled();
+  });
+
+  it('rejects a JobVersion that does not belong to the requested Job', async () => {
+    const { service, mocks } = createMocks();
+
+    await expect(
+      service.listForRecruiter('company-1', 'job-1', 'recruiter-1', {
+        jobVersionId: 'job-version-other',
+        sortBy: 'MATCH_SCORE',
+        sortDirection: 'desc',
+        page: 1,
+        limit: 20,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mocks.findRecruiterApplications).not.toHaveBeenCalled();
+  });
+
+  it('passes version-compatible ranking semantics to the repository', async () => {
+    const { service, mocks } = createMocks();
+
+    const result = await service.listForRecruiter(
+      'company-1',
+      'job-1',
+      'recruiter-1',
+      {
+        jobVersionId: 'job-version-1',
+        sortBy: 'MATCH_SCORE',
+        sortDirection: 'desc',
+        page: 1,
+        limit: 20,
+      },
+    );
+
+    expect(mocks.findRecruiterApplications).toHaveBeenCalledWith(
+      'job-1',
+      'company-1',
+      {
+        stageId: undefined,
+        jobVersionId: 'job-version-1',
+        sortBy: 'MATCH_SCORE',
+        sortDirection: 'desc',
+        rankingPipelineCode: 'matching-hybrid-v2',
+        skip: 0,
+        take: 20,
+      },
+    );
+    expect(result.ranking).toEqual({
+      enabled: true,
+      jobVersionId: 'job-version-1',
+      pipelineCode: 'matching-hybrid-v2',
+      sortDirection: 'desc',
+    });
+    expect(result.jobVersions).toHaveLength(1);
   });
 
   it('returns recruiter detail with internal history', async () => {

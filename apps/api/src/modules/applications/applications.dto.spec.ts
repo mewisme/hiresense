@@ -43,6 +43,8 @@ describe('Application DTOs', () => {
     expect(await validate(dto)).toHaveLength(0);
     expect(dto.page).toBe(1);
     expect(dto.limit).toBe(20);
+    expect(dto.sortBy).toBe('APPLIED_AT');
+    expect(dto.sortDirection).toBe('desc');
   });
 
   it('transforms recruiter pagination strings to numbers', async () => {
@@ -61,6 +63,28 @@ describe('Application DTOs', () => {
     const dto = plainToInstance(RecruiterApplicationsQueryDto, {
       page: '0',
       limit: '51',
+    });
+
+    expect((await validate(dto)).length).toBe(2);
+  });
+
+  it('accepts version-scoped match score ranking', async () => {
+    const dto = plainToInstance(RecruiterApplicationsQueryDto, {
+      jobVersionId: UUID,
+      sortBy: 'MATCH_SCORE',
+      sortDirection: 'asc',
+    });
+
+    expect(await validate(dto)).toHaveLength(0);
+    expect(dto.jobVersionId).toBe(UUID);
+    expect(dto.sortBy).toBe('MATCH_SCORE');
+    expect(dto.sortDirection).toBe('asc');
+  });
+
+  it('rejects unsupported recruiter sort values', async () => {
+    const dto = plainToInstance(RecruiterApplicationsQueryDto, {
+      sortBy: 'AUTO_REJECT',
+      sortDirection: 'random',
     });
 
     expect((await validate(dto)).length).toBe(2);
