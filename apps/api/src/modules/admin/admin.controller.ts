@@ -1,4 +1,4 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
 import { Auth } from '../auth/decorators/auth.decorator';
 import {
   AdminApplicationsQueryDto,
@@ -27,6 +27,11 @@ export class AdminController {
   @Get('companies')
   listCompanies(@Query() query: AdminCompaniesQueryDto) {
     return this.adminService.listCompanies(query);
+  }
+
+  @Get('companies/:companyId')
+  getCompany(@Param('companyId', new ParseUUIDPipe()) companyId: string) {
+    return this.adminService.getCompany(companyId);
   }
 
   @Get('jobs')

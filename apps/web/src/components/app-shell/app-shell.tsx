@@ -107,6 +107,7 @@ function getPageTitle(pathname: string, role: AppRole) {
     if (pathname === '/admin') return 'Overview';
     if (pathname === '/admin/users') return 'Users';
     if (pathname === '/admin/companies') return 'Companies';
+    if (/^\/admin\/companies\/[^/]+$/.test(pathname)) return 'Company';
     if (pathname === '/admin/jobs') return 'Jobs';
     if (pathname === '/admin/applications') return 'Applications';
     if (pathname === '/admin/ai-runs') return 'AI runs';

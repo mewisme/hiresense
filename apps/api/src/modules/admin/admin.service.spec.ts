@@ -8,6 +8,8 @@ function createService() {
   const getOverview = jest.fn<AdminRepository['getOverview']>();
   const listUsers = jest.fn<AdminRepository['listUsers']>();
   const listCompanies = jest.fn<AdminRepository['listCompanies']>();
+  const findCompanyWithMembers =
+    jest.fn<AdminRepository['findCompanyWithMembers']>();
   const listJobs = jest.fn<AdminRepository['listJobs']>();
   const listApplications = jest.fn<AdminRepository['listApplications']>();
   const listAiRuns = jest.fn<AdminRepository['listAiRuns']>();
@@ -15,6 +17,7 @@ function createService() {
     getOverview,
     listUsers,
     listCompanies,
+    findCompanyWithMembers,
     listJobs,
     listApplications,
     listAiRuns,
@@ -25,6 +28,7 @@ function createService() {
       getOverview,
       listUsers,
       listCompanies,
+      findCompanyWithMembers,
       listJobs,
       listApplications,
       listAiRuns,
@@ -112,5 +116,37 @@ describe('AdminService', () => {
       expect.objectContaining({ applicationCount: 4 }),
     );
     expect(result.items[0]).not.toHaveProperty('description');
+  });
+
+  it('returns company member operational metadata without profile details', async () => {
+    const { service, mocks } = createService();
+    mocks.findCompanyWithMembers.mockResolvedValue({
+      id: 'company-1',
+      name: 'Acme',
+      slug: 'acme',
+      status: 'ACTIVE',
+      createdAt: NOW,
+      updatedAt: NOW,
+      memberships: [
+        {
+          id: 'membership-1',
+          role: 'OWNER',
+          status: 'ACTIVE',
+          joinedAt: NOW,
+          createdAt: NOW,
+          user: {
+            id: 'user-1',
+            email: 'owner@example.com',
+            status: 'ACTIVE',
+            lastLoginAt: NOW,
+          },
+        },
+      ],
+    });
+    const result = await service.getCompany('company-1');
+    expect(result.memberships[0]?.user).toEqual(
+      expect.objectContaining({ email: 'owner@example.com' }),
+    );
+    expect(result.memberships[0]?.user).not.toHaveProperty('passwordHash');
   });
 });

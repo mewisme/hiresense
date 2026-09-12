@@ -41,6 +41,28 @@ export interface AdminCompanyItem {
   updatedAt: string;
 }
 
+export interface AdminCompanyDetail {
+  id: string;
+  name: string;
+  slug: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  memberships: Array<{
+    id: string;
+    role: string;
+    status: string;
+    joinedAt: string | null;
+    createdAt: string;
+    user: {
+      id: string;
+      email: string;
+      status: string;
+      lastLoginAt: string | null;
+    };
+  }>;
+}
+
 export interface AdminJobItem {
   id: string;
   slug: string;

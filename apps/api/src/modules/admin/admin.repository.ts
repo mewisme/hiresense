@@ -92,6 +92,38 @@ export class AdminRepository {
     return { items, total };
   }
 
+  findCompanyWithMembers(companyId: string) {
+    return this.prisma.company.findUnique({
+      where: { id: companyId },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        status: true,
+        createdAt: true,
+        updatedAt: true,
+        memberships: {
+          select: {
+            id: true,
+            role: true,
+            status: true,
+            joinedAt: true,
+            createdAt: true,
+            user: {
+              select: {
+                id: true,
+                email: true,
+                status: true,
+                lastLoginAt: true,
+              },
+            },
+          },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        },
+      },
+    });
+  }
+
   async listJobs(query: AdminJobsQueryDto) {
     const where: Prisma.JobWhereInput = {
       ...(query.status ? { status: query.status } : {}),

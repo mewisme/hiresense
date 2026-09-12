@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Building2 } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
@@ -132,7 +133,12 @@ export function AdminCompaniesView() {
               {items.map((item) => (
                 <TableRow key={item.id}>
                   <TableCell>
-                    <div className="font-medium">{item.name}</div>
+                    <Link
+                      href={`/admin/companies/${item.id}`}
+                      className="font-medium hover:underline"
+                    >
+                      {item.name}
+                    </Link>
                     <div className="text-xs text-muted-foreground">{item.slug}</div>
                   </TableCell>
                   <TableCell>

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import type {
   AdminApplicationsQueryDto,
   AdminAiRunsQueryDto,
@@ -77,6 +77,13 @@ export class AdminService {
       })),
       pagination: pagination(query.page, query.limit, result.total),
     };
+  }
+
+  async getCompany(companyId: string) {
+    const company =
+      await this.adminRepository.findCompanyWithMembers(companyId);
+    if (!company) throw new NotFoundException('Company not found');
+    return company;
   }
 
   async listJobs(query: AdminJobsQueryDto) {
