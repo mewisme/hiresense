@@ -109,6 +109,7 @@ test('candidate happy path reaches seeded application before analysis', async ({
   await openCandidateApplication(page);
   await expect(page.getByText('Applied', { exact: true })).toBeVisible();
   await expect(page.getByText('No analysis result yet')).toBeVisible();
+  await expect(page.getByText('Interviews', { exact: true })).toBeVisible();
   await expectDesktopLayout(page);
 });
 
@@ -118,6 +119,9 @@ test('recruiter happy path runs analysis and advances stage', async ({ page }) =
   await openRecruiterApplication(page);
   await expect(page.getByRole('heading', { name: 'An Nguyen' })).toBeVisible();
   await expect(page.getByText('Applied', { exact: true })).toBeVisible();
+  await expect(page.getByText('Interviews', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Starts')).toBeVisible();
+  await expect(page.getByLabel('Ends')).toBeVisible();
   await expectDesktopLayout(page);
   await page.getByRole('button', { name: 'Run analysis' }).first().click();
   await expect(page.getByText('Overall match')).toBeVisible();

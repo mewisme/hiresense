@@ -49,7 +49,7 @@ Current desktop widths:
 1920
 ```
 
-The suite records Candidate and Recruiter overview snapshots at all five widths, a Candidate dark-theme reference at 1440px, and the explainable matching detail at 1440px.
+The suite records Candidate and Recruiter overview snapshots at all five widths, a Candidate dark-theme reference at 1440px, and the explainable matching/application detail at 1440px. The application detail reference includes the candidate interview schedule surface.
 
 The suite also asserts that the desktop document does not introduce unexpected horizontal page overflow and that the sidebar/header/main shell remains visible with usable content width.
 
@@ -81,7 +81,10 @@ Candidate login
 -> application detail
 -> verify Screening
 -> verify explainable matching result
+-> verify interview schedule surface
 ```
+
+Recruiter application review also verifies the interview scheduling controls are present without creating persistent browser-test interview data.
 
 Additional shell checks:
 
@@ -122,7 +125,7 @@ pnpm --filter @hiresense/web qa:desktop:update
 Accepted on 2026-09-12:
 
 ```text
-@hiresense/web desktop Playwright checkpoint  PASS (16/16)
+@hiresense/web desktop Playwright checkpoint  PASS (17/17)
 @hiresense/ui typecheck                     PASS
 @hiresense/ui lint                          PASS
 @hiresense/web typecheck                    PASS

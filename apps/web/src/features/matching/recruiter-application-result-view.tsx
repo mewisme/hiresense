@@ -25,6 +25,7 @@ import { Spinner } from '@hiresense/ui/components/spinner';
 import { toast } from '@hiresense/ui/components/toast';
 import { StatusBadge } from '@/components/page/status-badge';
 import type { RecruiterApplicationDetail } from '@/features/applications/types';
+import { RecruiterInterviewPanel } from '@/features/interviews/interview-panels';
 import type { RecruitmentStageOption } from '@/features/recruiter/types';
 import { ApiError, apiRequest } from '@/lib/api-client';
 import {
@@ -276,6 +277,11 @@ export function RecruiterApplicationResultView({
         </Card>
       ) : null}
       {error ? <MatchResultError message={error} /> : null}
+      <RecruiterInterviewPanel
+        companyId={companyId}
+        applicationId={applicationId}
+        canManage={!application.currentStage.isTerminal && !application.withdrawnAt}
+      />
       {result ? (
         <MatchResultPanel result={result} audience="recruiter" />
       ) : (
