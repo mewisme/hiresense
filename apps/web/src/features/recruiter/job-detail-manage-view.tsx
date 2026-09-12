@@ -14,42 +14,26 @@ import {
   CardHeader,
   CardTitle,
 } from '@hiresense/ui/components/card';
-import { Separator } from '@hiresense/ui/components/separator';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
 import { toast } from '@hiresense/ui/components/toast';
+import { JobForm, jobFormFromVersion, toJobPayload } from './job-form';
+import { JobIntelligencePanel } from './job-intelligence-panel';
+import type { JobFormValue, JobIntelligenceRun, ManagedJobDetail, SkillOption } from './types';
 import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
-
-interface JobDetailResponse {
-  id: string;
-  slug: string;
-  status: string;
-  currentDraftVersion: JobVersionDetail | null;
-  currentPublishedVersion: JobVersionDetail | null;
-}
-
-interface JobVersionDetail {
-  id: string;
-  versionNo: number;
-  versionStatus: string;
-  title: string;
-  summary: string | null;
-  description: string;
-  experienceMinMonths: number | null;
-  educationMinDegree: string | null;
-  skills?: Array<{ skillId: string; name: string; isRequired: boolean }>;
-}
 
 export function JobDetailManageView({ companyId, jobId }: { companyId: string; jobId: string }) {
   const router = useRouter();
-  const [job, setJob] = useState<JobDetailResponse | null>(null);
+  const [job, setJob] = useState<ManagedJobDetail | null>(null);
+  const [skills, setSkills] = useState<SkillOption[]>([]);
+  const [form, setForm] = useState<JobFormValue | null>(null);
+  const [intelligence, setIntelligence] = useState<JobIntelligenceRun | null>(null);
+  const [dirty, setDirty] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  async function reload() {
-    setJob(await apiRequest<JobDetailResponse>(`/api/companies/${companyId}/jobs/${jobId}`));
-  }
 
   useEffect(() => {
     const session = getAuthSession();
@@ -60,10 +44,20 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
     let cancelled = false;
     async function load() {
       try {
-        const next = await apiRequest<JobDetailResponse>(
-          `/api/companies/${companyId}/jobs/${jobId}`,
-        );
-        if (!cancelled) setJob(next);
+        const [nextJob, nextSkills] = await Promise.all([
+          apiRequest<ManagedJobDetail>(`/api/companies/${companyId}/jobs/${jobId}`),
+          apiRequest<SkillOption[]>('/api/skills'),
+        ]);
+        const version = editableVersion(nextJob);
+        const nextIntelligence = version
+          ? await loadLatestIntelligence(companyId, jobId, version.id)
+          : null;
+        if (!cancelled) {
+          setJob(nextJob);
+          setSkills(nextSkills);
+          setForm(version ? jobFormFromVersion(version) : null);
+          setIntelligence(nextIntelligence);
+        }
       } catch (loadError) {
         if (!cancelled)
           setError(loadError instanceof Error ? loadError.message : 'Unable to load job.');
@@ -77,7 +71,46 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
     };
   }, [companyId, jobId, router]);
 
+  async function reload() {
+    const nextJob = await apiRequest<ManagedJobDetail>(`/api/companies/${companyId}/jobs/${jobId}`);
+    const version = editableVersion(nextJob);
+    const nextIntelligence = version
+      ? await loadLatestIntelligence(companyId, jobId, version.id)
+      : null;
+    setJob(nextJob);
+    setForm(version ? jobFormFromVersion(version) : null);
+    setIntelligence(nextIntelligence);
+    setDirty(false);
+  }
+
+  async function save() {
+    if (!form) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await apiRequest(`/api/companies/${companyId}/jobs/${jobId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(toJobPayload(form)),
+      });
+      await reload();
+      toast.add({
+        type: 'success',
+        title: 'Draft saved',
+        description:
+          'Recruiter-confirmed values are now stored in the normal JobVersion lifecycle.',
+      });
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to save draft.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function publish() {
+    if (dirty) {
+      setError('Save draft changes before publishing.');
+      return;
+    }
     setPublishing(true);
     setError(null);
     try {
@@ -93,6 +126,70 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
     } finally {
       setPublishing(false);
     }
+  }
+
+  async function analyze(force: boolean) {
+    const version = job ? editableVersion(job) : null;
+    if (!version || dirty) return;
+    setAnalyzing(true);
+    setError(null);
+    try {
+      const result = await apiRequest<JobIntelligenceRun>(
+        intelligenceUrl(companyId, jobId, version.id, force ? 'rerun' : null),
+        { method: 'POST' },
+      );
+      setIntelligence(result);
+      toast.add({
+        type: 'success',
+        title: result.reused ? 'Existing analysis reused' : 'Job Intelligence completed',
+        description:
+          'Review evidence and explicitly apply any structured suggestions you want to keep.',
+      });
+    } catch (analysisError) {
+      setError(analysisError instanceof Error ? analysisError.message : 'Unable to analyze job.');
+      try {
+        setIntelligence(await loadLatestIntelligence(companyId, jobId, version.id));
+      } catch {
+        // Keep the primary analysis error visible.
+      }
+    } finally {
+      setAnalyzing(false);
+    }
+  }
+
+  function applySuggestions() {
+    if (!form || !intelligence?.output) return;
+    const output = intelligence.output;
+    const selected = new Map(form.skills.map((item) => [item.skillId, item] as const));
+    for (const suggestion of output.skills) {
+      const existing = selected.get(suggestion.skillId);
+      selected.set(suggestion.skillId, {
+        skillId: suggestion.skillId,
+        isRequired:
+          suggestion.priority === 'UNSPECIFIED'
+            ? (existing?.isRequired ?? false)
+            : suggestion.priority === 'REQUIRED',
+      });
+    }
+    setForm({
+      ...form,
+      skills: [...selected.values()],
+      experienceMinMonths: output.experience
+        ? String(output.experience.minMonths)
+        : form.experienceMinMonths,
+      experienceMaxMonths: output.experience
+        ? output.experience.maxMonths == null
+          ? ''
+          : String(output.experience.maxMonths)
+        : form.experienceMaxMonths,
+      educationMinDegree: output.education?.minimumDegree ?? form.educationMinDegree,
+    });
+    setDirty(true);
+    toast.add({
+      type: 'success',
+      title: 'Suggestions staged',
+      description: 'Nothing has been persisted yet. Review the form and save the draft when ready.',
+    });
   }
 
   if (loading)
@@ -117,10 +214,9 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
       </Alert>
     );
 
-  const version = job.currentPublishedVersion ?? job.currentDraftVersion;
-
+  const version = editableVersion(job);
   return (
-    <div className="space-y-6">
+    <div className="mx-auto w-full max-w-6xl space-y-6">
       <Button variant="ghost" render={<Link href={`/recruiter/companies/${companyId}/jobs`} />}>
         <ArrowLeft />
         Back to jobs
@@ -128,21 +224,25 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
       <div className="flex items-start justify-between gap-6">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-3xl font-semibold tracking-tight">{version?.title ?? job.slug}</h1>
+            <h1 className="text-3xl font-semibold tracking-tight">
+              {form?.title || version?.title || job.slug}
+            </h1>
             <Badge variant="outline">{job.status}</Badge>
             {version ? (
               <Badge variant="secondary">
                 {version.versionStatus} v{version.versionNo}
               </Badge>
             ) : null}
+            {dirty ? <Badge variant="outline">Unsaved changes</Badge> : null}
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
-            Review the current job version, publish drafts, and open the applicant pipeline.
+            Edit the current recruiter-controlled version, review optional AI suggestions, then
+            publish explicitly.
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {job.currentDraftVersion ? (
-            <Button disabled={publishing} onClick={() => void publish()}>
+            <Button disabled={publishing || saving || dirty} onClick={() => void publish()}>
               {publishing ? (
                 <>
                   <Spinner />
@@ -175,57 +275,74 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
-      {version ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Published content</CardTitle>
-            <CardDescription>
-              {version.summary ?? 'Job description and structured baseline requirements.'}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-5">
-            <p className="whitespace-pre-wrap text-sm leading-7 text-muted-foreground">
-              {version.description}
-            </p>
-            <Separator />
-            <div className="grid gap-4 md:grid-cols-2">
-              <div>
-                <div className="text-xs font-medium text-muted-foreground">Minimum experience</div>
-                <div className="mt-1 text-sm font-medium">
-                  {version.experienceMinMonths == null
-                    ? 'Not required'
-                    : `${version.experienceMinMonths} months`}
-                </div>
-              </div>
-              <div>
-                <div className="text-xs font-medium text-muted-foreground">Minimum education</div>
-                <div className="mt-1 text-sm font-medium">
-                  {version.educationMinDegree ?? 'Not required'}
-                </div>
-              </div>
-            </div>
-            {version.skills && version.skills.length > 0 ? (
-              <>
-                <Separator />
-                <div>
-                  <div className="mb-2 text-xs font-medium text-muted-foreground">Skills</div>
-                  <div className="flex flex-wrap gap-2">
-                    {version.skills.map((skill) => (
-                      <Badge
-                        key={skill.skillId}
-                        variant={skill.isRequired ? 'secondary' : 'outline'}
-                      >
-                        {skill.name}
-                        {skill.isRequired ? ' · required' : ' · preferred'}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              </>
-            ) : null}
-          </CardContent>
-        </Card>
-      ) : null}
+      {version && form ? (
+        <>
+          <JobIntelligencePanel
+            run={intelligence}
+            analyzing={analyzing}
+            dirty={dirty}
+            onAnalyze={() => void analyze(false)}
+            onRerun={() => void analyze(true)}
+            onApply={applySuggestions}
+          />
+          <JobForm
+            value={form}
+            onChange={(next) => {
+              setForm(next);
+              setDirty(true);
+            }}
+            skills={skills}
+            saving={saving}
+            submitLabel={
+              job.currentDraftVersion ? 'Save draft' : 'Create draft from published version'
+            }
+            onSubmit={() => void save()}
+          />
+          {job.currentDraftVersion && job.currentPublishedVersion ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>Current published snapshot</CardTitle>
+                <CardDescription>
+                  Immutable v{job.currentPublishedVersion.versionNo}; draft edits above do not
+                  change this snapshot until publish.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="text-sm font-medium">{job.currentPublishedVersion.title}</div>
+                <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
+                  {job.currentPublishedVersion.summary ?? job.currentPublishedVersion.description}
+                </p>
+              </CardContent>
+            </Card>
+          ) : null}
+        </>
+      ) : (
+        <Alert>
+          <AlertTitle>No job version available</AlertTitle>
+          <AlertDescription>This job has no editable or published version.</AlertDescription>
+        </Alert>
+      )}
     </div>
   );
+}
+
+function editableVersion(job: ManagedJobDetail) {
+  return job.currentDraftVersion ?? job.currentPublishedVersion;
+}
+
+function intelligenceUrl(
+  companyId: string,
+  jobId: string,
+  versionId: string,
+  action: 'latest' | 'rerun' | null,
+) {
+  const base = `/api/companies/${companyId}/jobs/${jobId}/versions/${versionId}/intelligence-runs`;
+  return action ? `${base}/${action}` : base;
+}
+
+async function loadLatestIntelligence(companyId: string, jobId: string, versionId: string) {
+  const response = await apiRequest<{ run: JobIntelligenceRun | null }>(
+    intelligenceUrl(companyId, jobId, versionId, 'latest'),
+  );
+  return response.run;
 }
