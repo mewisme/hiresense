@@ -9,6 +9,7 @@ import type {
   AdminApplicationsQueryDto,
   AdminAiRunsQueryDto,
   AdminAuditEventsQueryDto,
+  AdminCompanyStatusDto,
   AdminCompaniesQueryDto,
   AdminJobsQueryDto,
   AdminUserStatusDto,
@@ -213,6 +214,66 @@ export class AdminService {
         status: dto.status,
         roles: user.userRoles.map((item) => item.role.code),
         sessionsRevoked,
+      };
+    });
+  }
+
+  async changeCompanyStatus(
+    actorUserId: string,
+    companyId: string,
+    dto: AdminCompanyStatusDto,
+  ) {
+    const expectedConfirmation =
+      dto.status === 'ACTIVE' ? 'REACTIVATE' : 'SUSPEND';
+    if (dto.confirmation !== expectedConfirmation)
+      throw new BadRequestException(
+        `Confirmation must be ${expectedConfirmation}`,
+      );
+
+    return this.prisma.$transaction(async (tx) => {
+      const exists = await this.adminRepository.lockCompanyById(companyId, tx);
+      if (!exists) throw new NotFoundException('Company not found');
+      const company = await this.adminRepository.findCompanyOperationalById(
+        companyId,
+        tx,
+      );
+      if (!company || company.deletedAt)
+        throw new NotFoundException('Company not found');
+      if (company.status === 'ARCHIVED')
+        throw new BadRequestException(
+          'Archived companies cannot be reactivated or suspended',
+        );
+      if (dto.status === 'ACTIVE' && company.status !== 'SUSPENDED')
+        throw new BadRequestException(
+          'Only suspended companies can be reactivated',
+        );
+      if (dto.status === 'SUSPENDED' && company.status !== 'ACTIVE')
+        throw new BadRequestException('Only active companies can be suspended');
+
+      await this.adminRepository.updateCompanyStatus(companyId, dto.status, tx);
+      await this.auditService.record(
+        {
+          actorUserId,
+          action:
+            dto.status === 'ACTIVE'
+              ? 'ADMIN_COMPANY_REACTIVATED'
+              : 'ADMIN_COMPANY_SUSPENDED',
+          entityType: 'COMPANY',
+          entityId: companyId,
+          metadata: {
+            previousStatus: company.status,
+            nextStatus: dto.status,
+            reason: dto.reason,
+          },
+        },
+        tx,
+      );
+
+      return {
+        id: company.id,
+        name: company.name,
+        slug: company.slug,
+        status: dto.status,
       };
     });
   }

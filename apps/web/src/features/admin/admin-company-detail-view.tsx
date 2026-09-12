@@ -4,6 +4,17 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Users } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@hiresense/ui/components/alert-dialog';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
@@ -21,6 +32,7 @@ import {
   EmptyTitle,
 } from '@hiresense/ui/components/empty';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
+import { Textarea } from '@hiresense/ui/components/textarea';
 import {
   Table,
   TableBody,
@@ -36,6 +48,7 @@ import { apiRequest } from '@/lib/api-client';
 export function AdminCompanyDetailView({ companyId }: { companyId: string }) {
   const [company, setCompany] = useState<AdminCompanyDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -50,7 +63,7 @@ export function AdminCompanyDetailView({ companyId }: { companyId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [companyId]);
+  }, [companyId, refreshKey]);
 
   if (!company && !error)
     return (
@@ -66,9 +79,17 @@ export function AdminCompanyDetailView({ companyId }: { companyId: string }) {
         title={company?.name ?? 'Company'}
         description="Inspect company lifecycle state and membership authorization metadata."
         action={
-          <Button variant="outline" render={<Link href="/admin/companies" />}>
-            Back to companies
-          </Button>
+          <div className="flex items-center gap-2">
+            {company ? (
+              <CompanyStatusAction
+                company={company}
+                onChanged={() => setRefreshKey((value) => value + 1)}
+              />
+            ) : null}
+            <Button variant="outline" render={<Link href="/admin/companies" />}>
+              Back to companies
+            </Button>
+          </div>
         }
       />
       {error ? (
@@ -138,6 +159,102 @@ export function AdminCompanyDetailView({ companyId }: { companyId: string }) {
         </>
       ) : null}
     </div>
+  );
+}
+
+function CompanyStatusAction({
+  company,
+  onChanged,
+}: {
+  company: AdminCompanyDetail;
+  onChanged: () => void;
+}) {
+  const canSuspend = company.status === 'ACTIVE';
+  const canReactivate = company.status === 'SUSPENDED';
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!canSuspend && !canReactivate) return null;
+  const reactivating = canReactivate;
+  const label = reactivating ? 'Reactivate' : 'Suspend';
+
+  async function submit() {
+    const trimmedReason = reason.trim();
+    if (trimmedReason.length < 3) return;
+    setPending(true);
+    setError(null);
+    try {
+      await apiRequest(`/api/admin/companies/${company.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: reactivating ? 'ACTIVE' : 'SUSPENDED',
+          confirmation: reactivating ? 'REACTIVATE' : 'SUSPEND',
+          reason: trimmedReason,
+        }),
+      });
+      setOpen(false);
+      setReason('');
+      onChanged();
+    } catch (submitError) {
+      setError(
+        submitError instanceof Error
+          ? submitError.message
+          : `Unable to ${label.toLowerCase()} company.`,
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) {
+          setReason('');
+          setError(null);
+        }
+      }}
+    >
+      <AlertDialogTrigger
+        render={<Button variant={reactivating ? 'outline' : 'destructive'} size="sm" />}
+      >
+        {label}
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {label} {company.name}?
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {reactivating
+              ? 'Members regain access according to their existing membership roles.'
+              : 'Members immediately lose access to this company while their accounts and memberships remain intact.'}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <Textarea
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          placeholder="Required operational reason"
+          maxLength={500}
+          disabled={pending}
+          aria-label={`${label} company reason`}
+        />
+        {error ? <p className="text-xs text-destructive">{error}</p> : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant={reactivating ? 'default' : 'destructive'}
+            disabled={pending || reason.trim().length < 3}
+            onClick={() => void submit()}
+          >
+            {pending ? `${label}...` : `Confirm ${label.toLowerCase()}`}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 

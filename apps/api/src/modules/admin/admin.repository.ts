@@ -133,6 +133,37 @@ export class AdminRepository {
     return { items, total };
   }
 
+  async lockCompanyById(companyId: string, db: Prisma.TransactionClient) {
+    const rows = await db.$queryRaw<Array<{ id: string }>>(
+      Prisma.sql`SELECT id FROM companies WHERE id = CAST(${companyId} AS uuid) FOR UPDATE`,
+    );
+    return rows.length > 0;
+  }
+
+  findCompanyOperationalById(companyId: string, db: DbClient = this.prisma) {
+    return db.company.findUnique({
+      where: { id: companyId },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        status: true,
+        deletedAt: true,
+      },
+    });
+  }
+
+  updateCompanyStatus(
+    companyId: string,
+    status: 'ACTIVE' | 'SUSPENDED',
+    db: DbClient = this.prisma,
+  ) {
+    return db.company.update({
+      where: { id: companyId },
+      data: { status, updatedAt: new Date() },
+    });
+  }
+
   findCompanyWithMembers(companyId: string) {
     return this.prisma.company.findUnique({
       where: { id: companyId },

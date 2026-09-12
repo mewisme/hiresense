@@ -25,6 +25,10 @@ function createService() {
   const updateUserStatus = jest.fn<AdminRepository['updateUserStatus']>();
   const revokeActiveUserSessions =
     jest.fn<AdminRepository['revokeActiveUserSessions']>();
+  const lockCompanyById = jest.fn<AdminRepository['lockCompanyById']>();
+  const findCompanyOperationalById =
+    jest.fn<AdminRepository['findCompanyOperationalById']>();
+  const updateCompanyStatus = jest.fn<AdminRepository['updateCompanyStatus']>();
   const transaction = {} as Prisma.TransactionClient;
   const $transaction = jest.fn(
     async (callback: (tx: Prisma.TransactionClient) => unknown) =>
@@ -42,6 +46,9 @@ function createService() {
     findUserOperationalById,
     updateUserStatus,
     revokeActiveUserSessions,
+    lockCompanyById,
+    findCompanyOperationalById,
+    updateCompanyStatus,
   } as unknown as AdminRepository;
   return {
     service: new AdminService(
@@ -66,6 +73,9 @@ function createService() {
       findUserOperationalById,
       updateUserStatus,
       revokeActiveUserSessions,
+      lockCompanyById,
+      findCompanyOperationalById,
+      updateCompanyStatus,
       $transaction,
       transaction,
     },
@@ -280,5 +290,65 @@ describe('AdminService', () => {
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(mocks.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('suspends a company and audits the state change atomically', async () => {
+    const { service, mocks } = createService();
+    mocks.lockCompanyById.mockResolvedValue(true);
+    mocks.findCompanyOperationalById.mockResolvedValue({
+      id: 'company-1',
+      name: 'Acme',
+      slug: 'acme',
+      status: 'ACTIVE',
+      deletedAt: null,
+    });
+    mocks.updateCompanyStatus.mockResolvedValue({} as never);
+    mocks.recordAuditEvent.mockResolvedValue({} as never);
+
+    const result = await service.changeCompanyStatus('admin-1', 'company-1', {
+      status: 'SUSPENDED',
+      confirmation: 'SUSPEND',
+      reason: 'operational review',
+    });
+
+    expect(mocks.updateCompanyStatus).toHaveBeenCalledWith(
+      'company-1',
+      'SUSPENDED',
+      mocks.transaction,
+    );
+    expect(mocks.recordAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorUserId: 'admin-1',
+        action: 'ADMIN_COMPANY_SUSPENDED',
+        entityType: 'COMPANY',
+        entityId: 'company-1',
+        metadata: expect.objectContaining({ reason: 'operational review' }),
+      }),
+      mocks.transaction,
+    );
+    expect(result).toEqual(
+      expect.objectContaining({ id: 'company-1', status: 'SUSPENDED' }),
+    );
+  });
+
+  it('rejects reactivating an archived company', async () => {
+    const { service, mocks } = createService();
+    mocks.lockCompanyById.mockResolvedValue(true);
+    mocks.findCompanyOperationalById.mockResolvedValue({
+      id: 'company-1',
+      name: 'Acme',
+      slug: 'acme',
+      status: 'ARCHIVED',
+      deletedAt: null,
+    });
+
+    await expect(
+      service.changeCompanyStatus('admin-1', 'company-1', {
+        status: 'ACTIVE',
+        confirmation: 'REACTIVATE',
+        reason: 'restore access',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mocks.updateCompanyStatus).not.toHaveBeenCalled();
   });
 });

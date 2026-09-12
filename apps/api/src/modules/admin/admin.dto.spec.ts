@@ -4,6 +4,7 @@ import { validate } from 'class-validator';
 import {
   AdminApplicationsQueryDto,
   AdminAiRunsQueryDto,
+  AdminCompanyStatusDto,
   AdminJobsQueryDto,
   AdminUserStatusDto,
   AdminUsersQueryDto,
@@ -69,5 +70,15 @@ describe('Admin DTOs', () => {
       reason: 'x',
     });
     expect((await validate(dto)).length).toBe(3);
+  });
+
+  it('validates explicit company suspension confirmation and reason', async () => {
+    const dto = plainToInstance(AdminCompanyStatusDto, {
+      status: 'SUSPENDED',
+      confirmation: 'SUSPEND',
+      reason: '  operational review  ',
+    });
+    expect(await validate(dto)).toHaveLength(0);
+    expect(dto.reason).toBe('operational review');
   });
 });

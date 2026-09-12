@@ -14,6 +14,7 @@ import {
   AdminApplicationsQueryDto,
   AdminAiRunsQueryDto,
   AdminAuditEventsQueryDto,
+  AdminCompanyStatusDto,
   AdminCompaniesQueryDto,
   AdminJobsQueryDto,
   AdminUserStatusDto,
@@ -53,6 +54,15 @@ export class AdminController {
   @Get('companies/:companyId')
   getCompany(@Param('companyId', new ParseUUIDPipe()) companyId: string) {
     return this.adminService.getCompany(companyId);
+  }
+
+  @Patch('companies/:companyId/status')
+  changeCompanyStatus(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('companyId', new ParseUUIDPipe()) companyId: string,
+    @Body() dto: AdminCompanyStatusDto,
+  ) {
+    return this.adminService.changeCompanyStatus(actor.id, companyId, dto);
   }
 
   @Get('jobs')

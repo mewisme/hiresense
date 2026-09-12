@@ -113,3 +113,17 @@ export class AdminUserStatusDto {
   @MaxLength(500)
   reason!: string;
 }
+
+export class AdminCompanyStatusDto {
+  @IsIn(['ACTIVE', 'SUSPENDED'])
+  status!: 'ACTIVE' | 'SUSPENDED';
+
+  @IsIn(['REACTIVATE', 'SUSPEND'])
+  confirmation!: 'REACTIVATE' | 'SUSPEND';
+
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(3)
+  @MaxLength(500)
+  reason!: string;
+}
