@@ -259,11 +259,9 @@ export class ApplicationsService {
       );
 
     if (query.stageId) {
-      const stage =
-        await this.recruitmentStagesRepository.findActiveForCompanyById(
-          query.stageId,
-          companyId,
-        );
+      const stage = await this.recruitmentStagesRepository.findActiveSystemById(
+        query.stageId,
+      );
       if (!stage)
         throw new BadRequestException(
           'Recruitment stage is invalid or inactive',
@@ -410,8 +408,7 @@ export class ApplicationsService {
 
   async listStagesForRecruiter(companyId: string, userId: string) {
     await this.requireCompanyViewMembership(companyId, userId);
-    const stages =
-      await this.recruitmentStagesRepository.findActiveForCompany(companyId);
+    const stages = await this.recruitmentStagesRepository.findActiveSystem();
     return stages.map((stage) => ({
       id: stage.id,
       code: stage.code,

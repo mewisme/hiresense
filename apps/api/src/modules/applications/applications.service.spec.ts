@@ -335,12 +335,17 @@ function createMocks() {
     >();
   const findActiveSystemById =
     jest.fn<(id: string, db?: unknown) => Promise<MockStage | null>>();
+  const findActiveSystem = jest.fn<(db?: unknown) => Promise<MockStage[]>>();
   const findActiveForCompanyById =
     jest.fn<
       (id: string, companyId: string, db?: unknown) => Promise<MockStage | null>
     >();
   findActiveSystemByCode.mockImplementation(async (code) => stage(code));
   findActiveSystemById.mockImplementation(async () => stage('SCREENING'));
+  findActiveSystem.mockImplementation(async () => [
+    stage('APPLIED', { ordinal: 10 }),
+    stage('SCREENING', { ordinal: 20 }),
+  ]);
   findActiveForCompanyById.mockImplementation(async () => stage('SCREENING'));
 
   const createHistory =
@@ -404,6 +409,7 @@ function createMocks() {
   const recruitmentStagesRepository = {
     findActiveSystemByCode,
     findActiveSystemById,
+    findActiveSystem,
     findActiveForCompanyById,
   } as unknown as RecruitmentStagesRepository;
   const applicationStageHistoryRepository = {
@@ -449,6 +455,7 @@ function createMocks() {
       findRecruiterResumeTarget,
       findActiveSystemByCode,
       findActiveSystemById,
+      findActiveSystem,
       findActiveForCompanyById,
       createHistory,
       findCandidateHistory,
@@ -696,7 +703,7 @@ describe('ApplicationsService - recruiter read', () => {
 
   it('rejects invalid stage filter', async () => {
     const { service, mocks } = createMocks();
-    mocks.findActiveForCompanyById.mockImplementation(async () => null);
+    mocks.findActiveSystemById.mockImplementation(async () => null);
 
     await expect(
       service.listForRecruiter('company-1', 'job-1', 'recruiter-1', {
@@ -705,6 +712,21 @@ describe('ApplicationsService - recruiter read', () => {
         limit: 20,
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('lists only active system stages for recruiter workflow', async () => {
+    const { service, mocks } = createMocks();
+
+    const result = await service.listStagesForRecruiter(
+      'company-1',
+      'recruiter-1',
+    );
+
+    expect(mocks.findActiveSystem).toHaveBeenCalledWith();
+    expect(result).toEqual([
+      expect.objectContaining({ code: 'APPLIED', companyId: null }),
+      expect.objectContaining({ code: 'SCREENING', companyId: null }),
+    ]);
   });
 
   it('returns paginated recruiter application list', async () => {

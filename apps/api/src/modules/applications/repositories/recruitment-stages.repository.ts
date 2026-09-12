@@ -22,6 +22,13 @@ export class RecruitmentStagesRepository {
     });
   }
 
+  findActiveSystem(db: DbClient = this.prisma) {
+    return db.recruitmentStage.findMany({
+      where: { companyId: null, isActive: true },
+      orderBy: [{ ordinal: 'asc' }, { code: 'asc' }],
+    });
+  }
+
   findActiveForCompanyById(
     id: string,
     companyId: string,
