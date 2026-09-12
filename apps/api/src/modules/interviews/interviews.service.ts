@@ -8,6 +8,10 @@ import {
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { CompanyAccessService } from '../companies/company-access.service';
 import type { CompanyMembershipRole } from '../companies/types/company-membership.type';
+import {
+  toCandidateApplicationActivity,
+  toRecruiterApplicationActivity,
+} from './application-activity.mapper';
 import { CancelInterviewDto } from './dto/cancel-interview.dto';
 import { CreateInterviewDto } from './dto/create-interview.dto';
 import { RescheduleInterviewDto } from './dto/reschedule-interview.dto';
@@ -60,6 +64,43 @@ export class InterviewsService {
       );
     if (!application) throw new NotFoundException('Application not found');
     return this.interviewsRepository.listByApplication(applicationId);
+  }
+
+  async listActivityForRecruiter(
+    companyId: string,
+    applicationId: string,
+    userId: string,
+  ) {
+    await this.companyAccessService.requireActiveMembership(
+      userId,
+      companyId,
+      INTERVIEW_VIEW_ROLES,
+    );
+    const application =
+      await this.interviewsRepository.findApplicationForCompany(
+        applicationId,
+        companyId,
+      );
+    if (!application) throw new NotFoundException('Application not found');
+    const [stages, interviews] = await Promise.all([
+      this.interviewsRepository.listRecruiterStageActivity(applicationId),
+      this.interviewsRepository.listRecruiterInterviewActivity(applicationId),
+    ]);
+    return toRecruiterApplicationActivity(stages, interviews);
+  }
+
+  async listActivityForCandidate(applicationId: string, userId: string) {
+    const application =
+      await this.interviewsRepository.findCandidateApplication(
+        applicationId,
+        userId,
+      );
+    if (!application) throw new NotFoundException('Application not found');
+    const [stages, interviews] = await Promise.all([
+      this.interviewsRepository.listCandidateStageActivity(applicationId),
+      this.interviewsRepository.listCandidateInterviewActivity(applicationId),
+    ]);
+    return toCandidateApplicationActivity(stages, interviews);
   }
 
   async create(

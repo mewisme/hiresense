@@ -46,6 +46,77 @@ export class InterviewsRepository {
     });
   }
 
+  listRecruiterStageActivity(
+    applicationId: string,
+    db: DbClient = this.prisma,
+  ) {
+    return db.applicationStageHistory.findMany({
+      where: { applicationId },
+      include: {
+        fromStage: true,
+        toStage: true,
+        changedBy: { select: { id: true, email: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+  }
+
+  listCandidateStageActivity(
+    applicationId: string,
+    db: DbClient = this.prisma,
+  ) {
+    return db.applicationStageHistory.findMany({
+      where: { applicationId },
+      select: {
+        id: true,
+        createdAt: true,
+        fromStage: { select: { id: true, code: true, name: true } },
+        toStage: { select: { id: true, code: true, name: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+  }
+
+  listRecruiterInterviewActivity(
+    applicationId: string,
+    db: DbClient = this.prisma,
+  ) {
+    return db.interviewEvent.findMany({
+      where: { interview: { applicationId } },
+      select: {
+        id: true,
+        eventType: true,
+        startsAt: true,
+        endsAt: true,
+        timezone: true,
+        note: true,
+        createdAt: true,
+        interview: { select: { id: true, status: true } },
+        actor: { select: { id: true, email: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+  }
+
+  listCandidateInterviewActivity(
+    applicationId: string,
+    db: DbClient = this.prisma,
+  ) {
+    return db.interviewEvent.findMany({
+      where: { interview: { applicationId } },
+      select: {
+        id: true,
+        eventType: true,
+        startsAt: true,
+        endsAt: true,
+        timezone: true,
+        createdAt: true,
+        interview: { select: { id: true, status: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+  }
+
   findForCompany(
     interviewId: string,
     applicationId: string,

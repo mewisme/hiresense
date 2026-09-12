@@ -48,6 +48,10 @@ function createMocks() {
     })),
     findCandidateApplication: jest.fn(async () => ({ id: 'application-1' })),
     listByApplication: jest.fn(async () => [interview()]),
+    listRecruiterStageActivity: jest.fn(async () => []),
+    listCandidateStageActivity: jest.fn(async () => []),
+    listRecruiterInterviewActivity: jest.fn(async () => []),
+    listCandidateInterviewActivity: jest.fn(async () => []),
     findForCompany: jest.fn(async () => interview()),
     findOverlap: jest.fn(async () => null),
     lockInterviewer: jest.fn(async () => true),
@@ -90,6 +94,101 @@ describe('InterviewsService', () => {
       service.listForCandidate('application-1', 'candidate-other'),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(repository.listByApplication).not.toHaveBeenCalled();
+  });
+
+  it('merges recruiter stage and interview activity newest first with attribution', async () => {
+    const { service, companyAccessService, repository } = createMocks();
+    jest.mocked(repository.listRecruiterStageActivity).mockResolvedValueOnce([
+      {
+        id: 'stage-event-1',
+        applicationId: 'application-1',
+        fromStageId: null,
+        toStageId: 'stage-applied',
+        changedByUserId: 'recruiter-1',
+        note: 'Imported application',
+        createdAt: new Date('2026-09-12T01:00:00.000Z'),
+        fromStage: null,
+        toStage: {
+          id: 'stage-applied',
+          companyId: null,
+          code: 'APPLIED',
+          name: 'Applied',
+          ordinal: 10,
+          isTerminal: false,
+          terminalOutcome: null,
+          isActive: true,
+          createdAt: STARTS_AT,
+          updatedAt: STARTS_AT,
+        },
+        changedBy: { id: 'recruiter-1', email: 'recruiter@example.com' },
+      },
+    ] as never);
+    jest
+      .mocked(repository.listRecruiterInterviewActivity)
+      .mockResolvedValueOnce([
+        {
+          id: 'interview-event-1',
+          eventType: 'SCHEDULED',
+          startsAt: STARTS_AT,
+          endsAt: ENDS_AT,
+          timezone: 'Asia/Ho_Chi_Minh',
+          note: 'Bring portfolio',
+          createdAt: new Date('2026-09-12T02:00:00.000Z'),
+          interview: { id: 'interview-1', status: 'SCHEDULED' },
+          actor: { id: 'recruiter-1', email: 'recruiter@example.com' },
+        },
+      ] as never);
+
+    const result = await service.listActivityForRecruiter(
+      'company-1',
+      'application-1',
+      'recruiter-1',
+    );
+
+    expect(companyAccessService.requireActiveMembership).toHaveBeenCalledWith(
+      'recruiter-1',
+      'company-1',
+      ['OWNER', 'ADMIN', 'RECRUITER', 'REVIEWER'],
+    );
+    expect(result.map((event) => event.id)).toEqual([
+      'interview:interview-event-1',
+      'stage:stage-event-1',
+    ]);
+    expect(result[0]).toMatchObject({
+      eventType: 'INTERVIEW_SCHEDULED',
+      actor: { id: 'recruiter-1', email: 'recruiter@example.com' },
+      note: 'Bring portfolio',
+    });
+  });
+
+  it('keeps candidate activity free of recruiter identity and internal notes', async () => {
+    const { service, repository } = createMocks();
+    jest
+      .mocked(repository.listCandidateInterviewActivity)
+      .mockResolvedValueOnce([
+        {
+          id: 'interview-event-1',
+          eventType: 'CANCELLED',
+          startsAt: null,
+          endsAt: null,
+          timezone: null,
+          createdAt: new Date('2026-09-12T02:00:00.000Z'),
+          interview: { id: 'interview-1', status: 'CANCELLED' },
+        },
+      ] as never);
+
+    const result = await service.listActivityForCandidate(
+      'application-1',
+      'candidate-1',
+    );
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      eventType: 'INTERVIEW_CANCELLED',
+      interview: { id: 'interview-1', status: 'CANCELLED' },
+    });
+    expect(result[0]).not.toHaveProperty('actor');
+    expect(result[0]).not.toHaveProperty('note');
   });
 
   it('creates schedule and immutable event under one transaction', async () => {
