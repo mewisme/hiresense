@@ -45,9 +45,28 @@ model User {
   scheduledInterviews          Interview[]               @relation("InterviewScheduledBy")
   assignedInterviews           Interview[]               @relation("InterviewInterviewer")
   interviewEvents              InterviewEvent[]          @relation("InterviewEventActor")
+  auditEvents                  AuditEvent[]              @relation("AuditEventActor")
   userRoles                    UserRole[]
 
   @@map("users")
+}
+
+model AuditEvent {
+  id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String   @db.VarChar(128)
+  entityType  String?  @map("entity_type") @db.VarChar(64)
+  entityId    String?  @map("entity_id") @db.VarChar(128)
+  requestId   String?  @map("request_id") @db.VarChar(128)
+  metadata    Json     @default("{}")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor       User?    @relation("AuditEventActor", fields: [actorUserId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "audit_events_actor_user_id_fk")
+
+  @@index([actorUserId, createdAt(sort: Desc)], map: "audit_events_actor_created_idx")
+  @@index([action, createdAt(sort: Desc)], map: "audit_events_action_created_idx")
+  @@index([entityType, entityId, createdAt(sort: Desc)], map: "audit_events_entity_created_idx")
+  @@index([requestId], map: "audit_events_request_id_idx")
+  @@map("audit_events")
 }
 
 model UserRole {
