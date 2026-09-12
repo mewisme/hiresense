@@ -6,19 +6,27 @@ import { expect, test, type Page } from '@playwright/test';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CANDIDATE_EMAIL = 'candidate@demo.hiresense.local';
 const RECRUITER_EMAIL = 'recruiter@demo.hiresense.local';
+const ADMIN_EMAIL = 'admin@qa.hiresense.local';
+const ADMIN_TARGET_EMAIL = 'admin-target@qa.hiresense.local';
 const PASSWORD = 'Password123!';
 const DESKTOP_WIDTHS = [1024, 1280, 1440, 1600, 1920];
 
 test.describe.configure({ mode: 'serial' });
 
-function seedDemo() {
+function runApiPrismaScript(script: string) {
   const apiDir = path.resolve(__dirname, '../../api');
   const tsNodeBin = path.resolve(apiDir, 'node_modules/ts-node/dist/bin.js');
-  const result = spawnSync(process.execPath, [tsNodeBin, '--transpile-only', 'prisma/seed.ts'], {
+  const result = spawnSync(process.execPath, [tsNodeBin, '--transpile-only', script], {
     cwd: apiDir,
     encoding: 'utf8',
   });
-  if (result.status !== 0) throw new Error(`Demo seed failed.\n${result.stdout}\n${result.stderr}`);
+  if (result.status !== 0)
+    throw new Error(`Prisma QA script ${script} failed.\n${result.stdout}\n${result.stderr}`);
+}
+
+function seedDemo() {
+  runApiPrismaScript('prisma/seed.ts');
+  runApiPrismaScript('prisma/qa-admin.ts');
 }
 
 async function login(page: Page, email: string, expectedPath: string) {
@@ -232,4 +240,38 @@ test('matching detail visual checkpoint 1440px', async ({ page }) => {
     fullPage: true,
     mask: [completedCard, activityCard],
   });
+});
+
+test('admin operates account controls and sees the audit trail', async ({ page }) => {
+  await login(page, ADMIN_EMAIL, '/admin');
+  await expect(page.getByRole('heading', { name: 'Admin overview' })).toBeVisible();
+  await expectDesktopLayout(page);
+
+  await page.getByRole('link', { name: 'Users' }).first().click();
+  await page.waitForURL('/admin/users');
+  const targetRow = page.getByRole('row').filter({ hasText: ADMIN_TARGET_EMAIL }).last();
+  await expect(targetRow).toContainText('ACTIVE');
+  await targetRow.getByRole('button', { name: 'Disable' }).click();
+  await page.getByLabel('Disable reason').fill('Playwright account suspension');
+  await page.getByRole('button', { name: 'Confirm disable' }).click();
+  await expect(targetRow).toContainText('DISABLED');
+
+  await targetRow.getByRole('button', { name: 'Enable' }).click();
+  await page.getByLabel('Enable reason').fill('Playwright account restore');
+  await page.getByRole('button', { name: 'Confirm enable' }).click();
+  await expect(targetRow).toContainText('ACTIVE');
+
+  await page.getByRole('link', { name: 'Companies' }).first().click();
+  await page.waitForURL('/admin/companies');
+  await expect(page.getByRole('heading', { name: 'Companies' })).toBeVisible();
+  await page.getByRole('link', { name: 'AI runs' }).first().click();
+  await page.waitForURL('/admin/ai-runs');
+  await expect(page.getByRole('heading', { name: 'AI runs' })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Audit log' }).first().click();
+  await page.waitForURL('/admin/audit-events');
+  await expect(page.getByRole('heading', { name: 'Audit log' })).toBeVisible();
+  await expect(page.getByText('ADMIN_USER_ENABLED').first()).toBeVisible();
+  await expect(page.getByText('Playwright account restore').first()).toBeVisible();
+  await expectDesktopLayout(page);
 });

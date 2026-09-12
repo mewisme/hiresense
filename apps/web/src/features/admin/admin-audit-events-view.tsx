@@ -84,7 +84,7 @@ export function AdminAuditEventsView() {
         </Empty>
       ) : null}
       {!loading && !error && items.length > 0 ? (
-        <div className="overflow-hidden rounded-lg border">
+        <div className="min-w-0 overflow-x-auto rounded-lg border">
           <Table>
             <TableHeader>
               <TableRow>
