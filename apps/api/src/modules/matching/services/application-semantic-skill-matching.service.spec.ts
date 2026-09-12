@@ -19,13 +19,22 @@ const application = {
   resumeVersionId: '0198c8e8-0000-7000-8000-000000000003',
 };
 
+const bgeM3Revision = 'e1f456861c4ba62db1cf7fc31093d04e66b5040f';
+
 const pipeline = {
   id: '0198c8e8-0000-7000-8000-000000000004',
-  code: 'matching-semantic-v1',
+  code: 'matching-semantic-v1.1',
   config: {
     component: 'SKILL_SEMANTIC',
-    matchedThreshold: 0.8,
-    partialThreshold: 0.65,
+    matchedThreshold: 0.7,
+    partialThreshold: 0.6,
+    embeddingProfile: {
+      provider: 'sentence-transformers',
+      model: 'BAAI/bge-m3',
+      revision: bgeM3Revision,
+      outputDimension: 1024,
+      normalized: true,
+    },
   },
 };
 
@@ -127,7 +136,7 @@ function semanticResponse(): SemanticMatchResponse {
     profile: {
       provider: 'sentence-transformers',
       model: 'BAAI/bge-m3',
-      revision: 'rev',
+      revision: bgeM3Revision,
       device: 'cuda',
       dtype: 'float16',
       outputDimension: 1024,
@@ -135,14 +144,14 @@ function semanticResponse(): SemanticMatchResponse {
       normalized: true,
       configHash: 'a'.repeat(64),
     },
-    thresholds: { matched: 0.8, partial: 0.65 },
+    thresholds: { matched: 0.7, partial: 0.6 },
     results: [
       {
         requirementId: requirements.skills[1]!.jobVersionSkillId,
         requirementInputHash: sha256('Financial analysis'),
         status: 'MATCHED',
-        similarity: 0.88,
-        normalizedScore: 88,
+        similarity: 0.72,
+        normalizedScore: 72,
         evidence: {
           id: `resume-skill:${parseRun.skills[1]!.id}`,
           text: evidenceText,
@@ -154,7 +163,13 @@ function semanticResponse(): SemanticMatchResponse {
   };
 }
 
-function createService(options: { config?: unknown; allExact?: boolean } = {}) {
+function createService(
+  options: {
+    config?: unknown;
+    allExact?: boolean;
+    semanticResponse?: SemanticMatchResponse;
+  } = {},
+) {
   const snapshot = options.allExact
     ? { ...requirements, skills: requirements.skills.slice(0, 1) }
     : requirements;
@@ -165,7 +180,9 @@ function createService(options: { config?: unknown; allExact?: boolean } = {}) {
   }));
   const findLatestSucceededByResumeVersionId = jest.fn(async () => parseRun);
   const getSnapshot = jest.fn(async () => snapshot);
-  const semanticMatch = jest.fn(async () => semanticResponse());
+  const semanticMatch = jest.fn(
+    async () => options.semanticResponse ?? semanticResponse(),
+  );
   const createPending = jest.fn(async () => ({ id: 'semantic-run' }));
   const markProcessing = jest.fn(async () => true);
   const persistSucceeded = jest.fn(async () => undefined);
@@ -207,7 +224,7 @@ describe('ApplicationSemanticSkillMatchingService', () => {
     const { service, semanticMatch } = createService();
 
     await expect(service.preview(application.id)).resolves.toMatchObject({
-      semanticScore: 88,
+      semanticScore: 72,
       results: [
         {
           name: 'TypeScript',
@@ -220,8 +237,8 @@ describe('ApplicationSemanticSkillMatchingService', () => {
           name: 'Financial analysis',
           signal: 'SEMANTIC',
           status: 'MATCHED',
-          similarityScore: 0.88,
-          normalizedScore: 88,
+          similarityScore: 0.72,
+          normalizedScore: 72,
           resumeSkillId: parseRun.skills[1]!.id,
         },
       ],
@@ -249,8 +266,8 @@ describe('ApplicationSemanticSkillMatchingService', () => {
             kind: 'RESPONSIBILITY',
           }),
         ]),
-        matchedThreshold: 0.8,
-        partialThreshold: 0.65,
+        matchedThreshold: 0.7,
+        partialThreshold: 0.6,
       }),
     );
   });
@@ -282,7 +299,7 @@ describe('ApplicationSemanticSkillMatchingService', () => {
       [
         expect.objectContaining({
           componentCode: 'SKILL_SEMANTIC',
-          rawScore: 88,
+          rawScore: 72,
           weight: '1',
           details: expect.objectContaining({
             formulaVersion: 'skill-semantic-cosine-v1',
@@ -300,7 +317,7 @@ describe('ApplicationSemanticSkillMatchingService', () => {
         expect.objectContaining({
           jobVersionSkillId: requirements.skills[1]!.jobVersionSkillId,
           status: 'MATCHED',
-          similarityScore: 0.88,
+          similarityScore: 0.72,
         }),
       ]),
       { makeCurrent: false },
@@ -310,12 +327,29 @@ describe('ApplicationSemanticSkillMatchingService', () => {
 
   it('rejects invalid semantic thresholds before inference', async () => {
     const { service, semanticMatch } = createService({
-      config: { matchedThreshold: 0.6, partialThreshold: 0.7 },
+      config: {
+        ...pipeline.config,
+        matchedThreshold: 0.6,
+        partialThreshold: 0.7,
+      },
     });
 
     await expect(service.preview(application.id)).rejects.toBeInstanceOf(
       InternalServerErrorException,
     );
     expect(semanticMatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects a runtime embedding model that does not match the calibrated pipeline', async () => {
+    const response = semanticResponse();
+    response.profile = {
+      ...response.profile,
+      model: 'jinaai/jina-embeddings-v3',
+    };
+    const { service } = createService({ semanticResponse: response });
+
+    await expect(service.preview(application.id)).rejects.toThrow(
+      'Semantic matching embedding profile does not match pipeline config',
+    );
   });
 });

@@ -99,6 +99,8 @@ class SemanticMatchingTests(IsolatedAsyncioTestCase):
                         "kind": "SUMMARY",
                     }
                 ],
+                "matchedThreshold": 0.7,
+                "partialThreshold": 0.6,
             }
         )
 
@@ -116,6 +118,8 @@ class SemanticMatchingTests(IsolatedAsyncioTestCase):
                     {"id": "accounting", "text": "Accounting", "kind": "SKILL"}
                 ],
                 "evidence": [],
+                "matchedThreshold": 0.7,
+                "partialThreshold": 0.6,
             }
         )
 
@@ -151,5 +155,7 @@ class SemanticMatchingTests(IsolatedAsyncioTestCase):
                         {"id": "same", "text": "Go", "kind": "SKILL"},
                     ],
                     "evidence": [],
+                    "matchedThreshold": 0.7,
+                    "partialThreshold": 0.6,
                 }
             )

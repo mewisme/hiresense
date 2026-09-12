@@ -26,8 +26,8 @@ class SemanticEvidence(CamelModel):
 class SemanticMatchRequest(CamelModel):
     requirements: list[SemanticRequirement] = Field(min_length=1, max_length=64)
     evidence: list[SemanticEvidence] = Field(max_length=256)
-    matched_threshold: float = Field(default=0.80, ge=-1, le=1)
-    partial_threshold: float = Field(default=0.65, ge=-1, le=1)
+    matched_threshold: float = Field(ge=-1, le=1)
+    partial_threshold: float = Field(ge=-1, le=1)
 
     @model_validator(mode="after")
     def validate_thresholds(self) -> "SemanticMatchRequest":

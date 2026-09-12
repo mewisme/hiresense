@@ -238,8 +238,8 @@ export interface SemanticEvidence {
 export interface SemanticMatchRequest {
   requirements: SemanticRequirement[];
   evidence: SemanticEvidence[];
-  matchedThreshold?: number;
-  partialThreshold?: number;
+  matchedThreshold: number;
+  partialThreshold: number;
 }
 
 export interface SemanticMatchedEvidence extends SemanticEvidence {

@@ -605,8 +605,8 @@ export class AiClientService {
     if (!result.thresholds || typeof result.thresholds !== 'object')
       return false;
     const thresholds = result.thresholds as Record<string, unknown>;
-    const expectedMatched = request.matchedThreshold ?? 0.8;
-    const expectedPartial = request.partialThreshold ?? 0.65;
+    const expectedMatched = request.matchedThreshold;
+    const expectedPartial = request.partialThreshold;
     if (
       thresholds.matched !== expectedMatched ||
       thresholds.partial !== expectedPartial

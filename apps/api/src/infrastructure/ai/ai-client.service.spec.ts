@@ -337,7 +337,7 @@ describe('AiClientService', () => {
         normalized: true,
         configHash: 'c'.repeat(64),
       },
-      thresholds: { matched: 0.8, partial: 0.65 },
+      thresholds: { matched: 0.7, partial: 0.6 },
       results: [
         {
           requirementId: 'financial-analysis',
@@ -378,6 +378,8 @@ describe('AiClientService', () => {
         evidence: [
           { id: 'experience-1', text: evidenceText, kind: 'EXPERIENCE' },
         ],
+        matchedThreshold: 0.7,
+        partialThreshold: 0.6,
       }),
     ).resolves.toEqual(payload);
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
@@ -399,7 +401,7 @@ describe('AiClientService', () => {
         normalized: true,
         configHash: 'd'.repeat(64),
       },
-      thresholds: { matched: 0.8, partial: 0.65 },
+      thresholds: { matched: 0.7, partial: 0.6 },
       results: [
         {
           requirementId: 'python',
@@ -430,6 +432,8 @@ describe('AiClientService', () => {
       service.semanticMatch({
         requirements: [{ id: 'python', text: 'Python', kind: 'SKILL' }],
         evidence: [{ id: 'resume-python', text: 'Python', kind: 'SKILL' }],
+        matchedThreshold: 0.7,
+        partialThreshold: 0.6,
       }),
     ).rejects.toMatchObject<Partial<AiClientError>>({
       code: 'AI_INVALID_RESPONSE',

@@ -1,4 +1,8 @@
-import type { SemanticEvidence, SemanticMatchResult } from '@hiresense/types';
+import type {
+  EmbeddingProfileIdentity,
+  SemanticEvidence,
+  SemanticMatchResult,
+} from '@hiresense/types';
 import {
   BadRequestException,
   Injectable,
@@ -30,6 +34,13 @@ export const SEMANTIC_SKILL_MATCH_FORMULA_VERSION = 'skill-semantic-cosine-v1';
 interface SemanticPipelineConfig {
   matchedThreshold: number;
   partialThreshold: number;
+  embeddingProfile: {
+    provider: string;
+    model: string;
+    revision: string;
+    outputDimension: number;
+    normalized: boolean;
+  };
 }
 
 interface SemanticSkillResult extends PersistMatchSkillResultInput {
@@ -178,7 +189,7 @@ export class ApplicationSemanticSkillMatchingService {
       requirements,
       parseRun,
       pipeline,
-      thresholds: this.readPipelineConfig(pipeline.config),
+      pipelineConfig: this.readPipelineConfig(pipeline.config),
     };
   }
 
@@ -187,7 +198,7 @@ export class ApplicationSemanticSkillMatchingService {
     requirements,
     parseRun,
     pipeline,
-    thresholds,
+    pipelineConfig,
   }: Awaited<
     ReturnType<ApplicationSemanticSkillMatchingService['loadInputs']>
   >) {
@@ -224,9 +235,14 @@ export class ApplicationSemanticSkillMatchingService {
               kind: 'SKILL',
             })),
             evidence,
-            matchedThreshold: thresholds.matchedThreshold,
-            partialThreshold: thresholds.partialThreshold,
+            matchedThreshold: pipelineConfig.matchedThreshold,
+            partialThreshold: pipelineConfig.partialThreshold,
           });
+    if (semantic)
+      this.assertCompatibleEmbeddingProfile(
+        semantic.profile,
+        pipelineConfig.embeddingProfile,
+      );
     const semanticByRequirement = new Map(
       semantic?.results.map((item) => [item.requirementId, item] as const) ??
         [],
@@ -273,7 +289,10 @@ export class ApplicationSemanticSkillMatchingService {
       resumeParseRunId: parseRun.id,
       pipelineVersionId: pipeline.id,
       pipelineCode: pipeline.code,
-      thresholds,
+      thresholds: {
+        matchedThreshold: pipelineConfig.matchedThreshold,
+        partialThreshold: pipelineConfig.partialThreshold,
+      },
       profile: semantic?.profile ?? null,
       semanticScore: this.calculateSemanticScore(requirements.skills, results),
       results,
@@ -368,6 +387,7 @@ export class ApplicationSemanticSkillMatchingService {
       );
     const matchedThreshold = config.matchedThreshold;
     const partialThreshold = config.partialThreshold;
+    const embeddingProfile = config.embeddingProfile;
     if (
       typeof matchedThreshold !== 'number' ||
       !Number.isFinite(matchedThreshold) ||
@@ -377,12 +397,49 @@ export class ApplicationSemanticSkillMatchingService {
       !Number.isFinite(partialThreshold) ||
       partialThreshold < -1 ||
       partialThreshold > 1 ||
-      partialThreshold >= matchedThreshold
+      partialThreshold >= matchedThreshold ||
+      !this.isRecord(embeddingProfile) ||
+      typeof embeddingProfile.provider !== 'string' ||
+      !embeddingProfile.provider.trim() ||
+      typeof embeddingProfile.model !== 'string' ||
+      !embeddingProfile.model.trim() ||
+      typeof embeddingProfile.revision !== 'string' ||
+      !embeddingProfile.revision.trim() ||
+      typeof embeddingProfile.outputDimension !== 'number' ||
+      !Number.isInteger(embeddingProfile.outputDimension) ||
+      embeddingProfile.outputDimension <= 0 ||
+      typeof embeddingProfile.normalized !== 'boolean'
     )
       throw new InternalServerErrorException(
-        'Semantic matching pipeline thresholds are invalid',
+        'Semantic matching pipeline config is invalid',
       );
-    return { matchedThreshold, partialThreshold };
+    return {
+      matchedThreshold,
+      partialThreshold,
+      embeddingProfile: {
+        provider: embeddingProfile.provider,
+        model: embeddingProfile.model,
+        revision: embeddingProfile.revision,
+        outputDimension: embeddingProfile.outputDimension,
+        normalized: embeddingProfile.normalized,
+      },
+    };
+  }
+
+  private assertCompatibleEmbeddingProfile(
+    actual: EmbeddingProfileIdentity,
+    expected: SemanticPipelineConfig['embeddingProfile'],
+  ) {
+    if (
+      actual.provider !== expected.provider ||
+      actual.model !== expected.model ||
+      actual.revision !== expected.revision ||
+      actual.outputDimension !== expected.outputDimension ||
+      actual.normalized !== expected.normalized
+    )
+      throw new InternalServerErrorException(
+        'Semantic matching embedding profile does not match pipeline config',
+      );
   }
 
   private isRecord(value: unknown): value is Record<string, unknown> {
