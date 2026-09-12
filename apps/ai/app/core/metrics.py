@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
+    Counter,
     Gauge,
     Histogram,
     generate_latest,
@@ -37,6 +38,18 @@ class AiMetrics:
             buckets=_LATENCY_BUCKETS_SECONDS,
             registry=self.registry,
         )
+        self.parse_runs = Counter(
+            "hiresense_ai_parse_runs_total",
+            "Completed AI parser operations by result.",
+            ("operation", "result"),
+            registry=self.registry,
+        )
+        self.match_runs = Counter(
+            "hiresense_ai_match_runs_total",
+            "Completed AI matching operations by result.",
+            ("operation", "result"),
+            registry=self.registry,
+        )
         self.model_duration = Histogram(
             "hiresense_ai_model_duration_seconds",
             "AI model inference latency in seconds.",
@@ -64,13 +77,29 @@ class AiMetrics:
 
     @contextmanager
     def measure_parser(self, operation: str) -> Iterator[None]:
-        with self.parser_duration.labels(operation=operation).time():
-            yield
+        try:
+            with self.parser_duration.labels(operation=operation).time():
+                yield
+        except Exception:
+            self.parse_runs.labels(operation=operation, result="failure").inc()
+            raise
+        else:
+            self.parse_runs.labels(operation=operation, result="success").inc()
 
     @contextmanager
     def measure_model(self, operation: str) -> Iterator[None]:
         with self.model_duration.labels(operation=operation).time():
             yield
+
+    @contextmanager
+    def measure_match(self, operation: str) -> Iterator[None]:
+        try:
+            yield
+        except Exception:
+            self.match_runs.labels(operation=operation, result="failure").inc()
+            raise
+        else:
+            self.match_runs.labels(operation=operation, result="success").inc()
 
     def observe_model_load(self, duration_seconds: float, result: str) -> None:
         self.model_load_duration.labels(result=result).observe(duration_seconds)

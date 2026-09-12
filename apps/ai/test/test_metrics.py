@@ -32,6 +32,41 @@ class MetricsTests(unittest.TestCase):
             output,
         )
 
+    def test_counts_parse_and_match_success_and_failure(self) -> None:
+        metrics = AiMetrics()
+        with metrics.measure_parser("resume_intelligence"):
+            pass
+        with (
+            self.assertRaisesRegex(ValueError, "parse failed"),
+            metrics.measure_parser("resume_intelligence"),
+        ):
+            raise ValueError("parse failed")
+        with metrics.measure_match("semantic_match"):
+            pass
+        with (
+            self.assertRaisesRegex(RuntimeError, "match failed"),
+            metrics.measure_match("semantic_match"),
+        ):
+            raise RuntimeError("match failed")
+
+        output = metrics.render().decode("utf-8")
+        self.assertIn(
+            'hiresense_ai_parse_runs_total{operation="resume_intelligence",result="success"} 1.0',
+            output,
+        )
+        self.assertIn(
+            'hiresense_ai_parse_runs_total{operation="resume_intelligence",result="failure"} 1.0',
+            output,
+        )
+        self.assertIn(
+            'hiresense_ai_match_runs_total{operation="semantic_match",result="success"} 1.0',
+            output,
+        )
+        self.assertIn(
+            'hiresense_ai_match_runs_total{operation="semantic_match",result="failure"} 1.0',
+            output,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

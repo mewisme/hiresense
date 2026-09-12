@@ -2,6 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from app.core.metrics import ai_metrics
 from app.embeddings.runtime import (
     EmbeddingRuntime,
     EmbeddingRuntimeError,
@@ -19,7 +20,8 @@ async def semantic_match(
     runtime: Annotated[EmbeddingRuntime, Depends(get_embedding_runtime)],
 ) -> SemanticMatchResponse:
     try:
-        return await match_semantic_evidence(payload, runtime)
+        with ai_metrics.measure_match("semantic_match"):
+            return await match_semantic_evidence(payload, runtime)
     except EmbeddingRuntimeError as error:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
