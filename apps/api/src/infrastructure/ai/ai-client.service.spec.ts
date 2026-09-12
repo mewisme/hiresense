@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, jest } from '@jest/globals';
 import type { ConfigService } from '@nestjs/config';
 import { AiClientError } from './ai-client.error';
@@ -246,6 +247,78 @@ describe('AiClientService', () => {
     ).rejects.toMatchObject<Partial<AiClientError>>({
       code: 'AI_INVALID_RESPONSE',
       message: 'AI service returned an invalid job intelligence response',
+    });
+    fetchMock.mockRestore();
+  });
+
+  it('validates embedding identity, hashes and dimensions', async () => {
+    const text = 'Kế toán tổng hợp';
+    const inputHash = createHash('sha256').update(text, 'utf8').digest('hex');
+    const payload = {
+      profile: {
+        provider: 'sentence-transformers',
+        model: 'BAAI/bge-m3',
+        revision: 'revision-123',
+        device: 'cpu',
+        dtype: 'float32',
+        outputDimension: 3,
+        maxLength: 1024,
+        normalized: true,
+        configHash: 'a'.repeat(64),
+      },
+      task: 'retrieval_document',
+      embeddings: [{ inputHash, vector: [0.1, 0.2, 0.3] }],
+    };
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const service = createService();
+
+    await expect(
+      service.embed({ texts: [text], task: 'retrieval_document' }),
+    ).resolves.toEqual(payload);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('http://ai:8000/v2/embeddings');
+    fetchMock.mockRestore();
+  });
+
+  it('rejects embedding responses with mismatched vector dimensions', async () => {
+    const text = 'Backend engineer';
+    const payload = {
+      profile: {
+        provider: 'sentence-transformers',
+        model: 'BAAI/bge-m3',
+        revision: 'revision-123',
+        device: 'cpu',
+        dtype: 'float32',
+        outputDimension: 3,
+        maxLength: 1024,
+        normalized: true,
+        configHash: 'b'.repeat(64),
+      },
+      task: 'generic',
+      embeddings: [
+        {
+          inputHash: createHash('sha256').update(text, 'utf8').digest('hex'),
+          vector: [0.1, 0.2],
+        },
+      ],
+    };
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const service = createService();
+
+    await expect(service.embed({ texts: [text] })).rejects.toMatchObject<
+      Partial<AiClientError>
+    >({
+      code: 'AI_INVALID_RESPONSE',
+      message: 'AI service returned an invalid embedding response',
     });
     fetchMock.mockRestore();
   });

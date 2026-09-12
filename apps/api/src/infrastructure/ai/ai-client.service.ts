@@ -1,6 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type {
   AiRequestMetadata,
+  EmbeddingRequest,
+  EmbeddingResponse,
   JobIntelligenceV1Request,
   JobIntelligenceV1Response,
   ResumeIntelligenceV2Request,
@@ -153,6 +155,19 @@ export class AiClientService {
       throw new AiClientError(
         'AI_INVALID_RESPONSE',
         'AI service returned an invalid job intelligence response',
+      );
+    return payload;
+  }
+
+  async embed(
+    input: EmbeddingRequest,
+    metadata?: AiRequestMetadata,
+  ): Promise<EmbeddingResponse> {
+    const payload = await this.postJson('/v2/embeddings', input, metadata);
+    if (!this.isEmbeddingResponse(payload, input))
+      throw new AiClientError(
+        'AI_INVALID_RESPONSE',
+        'AI service returned an invalid embedding response',
       );
     return payload;
   }
@@ -523,6 +538,55 @@ export class AiClientService {
     });
   }
 
+  private isEmbeddingResponse(
+    value: unknown,
+    request: EmbeddingRequest,
+  ): value is EmbeddingResponse {
+    if (!value || typeof value !== 'object') return false;
+    const result = value as Record<string, unknown>;
+    const profile = result.profile;
+    const expectedTask = request.task ?? 'generic';
+    if (
+      result.task !== expectedTask ||
+      !profile ||
+      typeof profile !== 'object' ||
+      !Array.isArray(result.embeddings) ||
+      result.embeddings.length !== request.texts.length
+    )
+      return false;
+
+    const identity = profile as Record<string, unknown>;
+    if (
+      typeof identity.provider !== 'string' ||
+      typeof identity.model !== 'string' ||
+      typeof identity.revision !== 'string' ||
+      typeof identity.device !== 'string' ||
+      typeof identity.dtype !== 'string' ||
+      !this.isPositiveInteger(identity.outputDimension) ||
+      !this.isPositiveInteger(identity.maxLength) ||
+      typeof identity.normalized !== 'boolean' ||
+      !this.isSha256(identity.configHash)
+    )
+      return false;
+
+    return result.embeddings.every((item, index) => {
+      if (!item || typeof item !== 'object') return false;
+      const embedding = item as Record<string, unknown>;
+      const text = request.texts[index];
+      if (text === undefined) return false;
+      return (
+        this.isSha256(embedding.inputHash) &&
+        embedding.inputHash === this.sha256(text) &&
+        Array.isArray(embedding.vector) &&
+        embedding.vector.length === identity.outputDimension &&
+        embedding.vector.every(
+          (component) =>
+            typeof component === 'number' && Number.isFinite(component),
+        )
+      );
+    });
+  }
+
   private isJobPriority(value: unknown): boolean {
     return ['REQUIRED', 'PREFERRED', 'UNSPECIFIED'].includes(
       typeof value === 'string' ? value : '',
@@ -556,6 +620,18 @@ export class AiClientService {
 
   private isNonNegativeInteger(value: unknown): value is number {
     return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+  }
+
+  private isPositiveInteger(value: unknown): value is number {
+    return typeof value === 'number' && Number.isInteger(value) && value > 0;
+  }
+
+  private isSha256(value: unknown): value is string {
+    return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  }
+
+  private sha256(value: string): string {
+    return createHash('sha256').update(value, 'utf8').digest('hex');
   }
 
   private isNullableNonNegativeInteger(value: unknown): value is number | null {

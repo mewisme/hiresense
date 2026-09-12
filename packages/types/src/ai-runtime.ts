@@ -188,26 +188,34 @@ export interface JobIntelligenceV1Response {
   warnings: string[];
 }
 
-export interface EmbeddingInput {
-  id: string;
-  text: string;
-}
+export type EmbeddingTask = 'generic' | 'retrieval_query' | 'retrieval_document';
 
 export interface EmbeddingRequest {
-  inputs: EmbeddingInput[];
-  model?: string;
-  dimension?: number;
+  texts: string[];
+  task?: EmbeddingTask;
 }
 
-export interface EmbeddingVector {
-  id: string;
-  values: number[];
+export interface EmbeddingProfileIdentity {
+  provider: string;
+  model: string;
+  revision: string;
+  device: string;
+  dtype: string;
+  outputDimension: number;
+  maxLength: number;
+  normalized: boolean;
+  configHash: string;
+}
+
+export interface EmbeddingItem {
+  inputHash: string;
+  vector: number[];
 }
 
 export interface EmbeddingResponse {
-  model: AiModelIdentity;
-  normalized: boolean;
-  vectors: EmbeddingVector[];
+  profile: EmbeddingProfileIdentity;
+  task: EmbeddingTask;
+  embeddings: EmbeddingItem[];
 }
 
 export interface SemanticTextInput {
