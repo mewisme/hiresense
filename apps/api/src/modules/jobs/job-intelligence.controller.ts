@@ -67,9 +67,11 @@ export class JobIntelligenceController {
       versionId,
       user.id,
     );
-    return result
-      ? { ...this.toResponse(result.run), stale: result.stale }
-      : null;
+    return {
+      run: result
+        ? { ...this.toResponse(result.run), stale: result.stale }
+        : null,
+    };
   }
 
   private toResponse(run: {
