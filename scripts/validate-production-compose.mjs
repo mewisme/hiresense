@@ -1,10 +1,18 @@
 import { execFileSync } from 'node:child_process';
 
-const raw = execFileSync('docker', ['compose', '--profile', 'prod', 'config', '--format', 'json'], {
-  cwd: process.cwd(),
-  encoding: 'utf8',
-});
-const config = JSON.parse(raw);
+function renderCompose(files = []) {
+  const fileArgs = files.flatMap((file) => ['-f', file]);
+  return JSON.parse(
+    execFileSync(
+      'docker',
+      ['compose', ...fileArgs, '--profile', 'prod', 'config', '--format', 'json'],
+      { cwd: process.cwd(), encoding: 'utf8' },
+    ),
+  );
+}
+
+const config = renderCompose();
+const gpuConfig = renderCompose(['compose.yaml', 'compose.gpu.yaml']);
 const requiredServices = ['postgres', 'ai', 'api', 'web'];
 
 for (const name of requiredServices) {
@@ -14,6 +22,19 @@ for (const name of requiredServices) {
     throw new Error(`${name} must use restart: unless-stopped`);
   if (!service.healthcheck) throw new Error(`${name} must define a healthcheck`);
 }
+
+if ((config.services?.postgres?.ports ?? []).length > 0)
+  throw new Error('Production Postgres must not publish a host port');
+if ((config.services?.ai?.ports ?? []).length > 0)
+  throw new Error('Production AI must not publish a host port');
+if (config.services?.ai?.build?.args?.AI_TORCH_EXTRA !== 'cpu')
+  throw new Error('Default production AI image must use the CPU PyTorch extra');
+if (gpuConfig.services?.ai?.build?.args?.AI_TORCH_EXTRA !== 'cuda')
+  throw new Error('GPU production override must use the CUDA PyTorch extra');
+if (gpuConfig.services?.ai?.image !== 'hiresense-ai:cuda-local')
+  throw new Error('GPU production override must use a distinct CUDA image tag');
+if ((gpuConfig.services?.ai?.gpus ?? []).length === 0)
+  throw new Error('GPU production override must request GPU access');
 
 function requireVolume(serviceName, source, target) {
   const volumes = config.services?.[serviceName]?.volumes ?? [];

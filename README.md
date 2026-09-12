@@ -89,15 +89,15 @@ Then review the values — at minimum change the JWT secrets for anything beyond
 
 ```bash
 pnpm compose:dev
-# same as: docker compose --profile dev up -d
+# same as: docker compose -f compose.yaml -f compose.dev.yaml --profile dev up -d
 ```
 
 Profiles:
 
-| Profile | What runs in Docker                      | What runs on the host                         |
-| ------- | ---------------------------------------- | --------------------------------------------- |
-| `dev`   | Postgres only                            | `pnpm dev:web`, `pnpm dev:api`, `pnpm dev:ai` |
-| `prod`  | Postgres (app containers can join later) | —                                             |
+| Profile | What runs in Docker                                                         | What runs on the host                         |
+| ------- | --------------------------------------------------------------------------- | --------------------------------------------- |
+| `dev`   | Postgres only, port 5432 published through `compose.dev.yaml`               | `pnpm dev:web`, `pnpm dev:api`, `pnpm dev:ai` |
+| `prod`  | Postgres + AI + API + web; Postgres/AI stay on the internal Compose network | —                                             |
 
 **Web is not containerized under `dev`** — keep Next.js on the host for hot reload (`pnpm dev:web`).
 
@@ -126,9 +126,19 @@ Each in its own terminal:
 
 ```bash
 pnpm dev:api                # NestJS API on http://localhost:4000
-pnpm dev:ai                 # FastAPI AI on http://localhost:8000
+pnpm dev:ai                 # FastAPI AI on http://localhost:8000, CPU PyTorch by default
 pnpm dev:web                # Next.js web on http://localhost:3000 (HMR)
 ```
+
+The AI dependency lock contains mutually exclusive CPU and CUDA PyTorch variants. Host development and the normal production image use the CPU variant; the GPU override selects the CUDA 12.8 variant without changing the lockfile:
+
+```bash
+docker compose --profile prod up -d --build
+docker compose -f compose.yaml -f compose.gpu.yaml --profile prod up -d --build
+pnpm --filter @hiresense/ai dev:cuda # host-side CUDA development when supported
+```
+
+Use `pnpm ops:validate:ai-accelerators` to verify that the CPU dependency set contains no NVIDIA runtime packages and that the CUDA set resolves the pinned CUDA build.
 
 Follow the Candidate → Recruiter → Candidate script in [`docs/DEMO.md`](docs/DEMO.md).
 

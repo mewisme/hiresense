@@ -1,7 +1,7 @@
 FROM node:24-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
-RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends g++ make openssl python3 && rm -rf /var/lib/apt/lists/* \
   && corepack enable && corepack prepare pnpm@12.3.4 --activate
 WORKDIR /app
 
@@ -27,6 +27,7 @@ FROM node:24-bookworm-slim AS runner
 ENV NODE_ENV=production
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
-COPY --from=builder /prod/api ./
+COPY --chown=node:node --from=builder /prod/api ./
+USER node
 EXPOSE 4000
 CMD ["node", "dist/main.js"]

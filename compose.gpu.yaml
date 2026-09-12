@@ -1,5 +1,9 @@
 services:
   ai:
+    build:
+      args:
+        AI_TORCH_EXTRA: cuda
+    image: hiresense-ai:cuda-local
     gpus: all
     environment:
       EMBEDDING_ENABLED: ${EMBEDDING_ENABLED:-true}

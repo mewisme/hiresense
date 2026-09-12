@@ -5,7 +5,7 @@ name: hiresense
 #   prod — fully containerized production stack.
 #
 # Dev (recommended):
-#   docker compose --profile dev up -d
+#   docker compose -f compose.yaml -f compose.dev.yaml --profile dev up -d
 #   pnpm dev:api && pnpm dev:ai && pnpm dev:web
 #
 # Web is never started by Compose under `dev` — use `pnpm dev:web` for Next.js HMR.
@@ -23,8 +23,6 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-hiresense}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-    ports:
-      - '${POSTGRES_PORT:-5432}:5432'
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
@@ -39,6 +37,8 @@ services:
     build:
       context: .
       dockerfile: apps/ai/Dockerfile
+      args:
+        AI_TORCH_EXTRA: cpu
     image: hiresense-ai:local
     environment:
       HF_HOME: /models/huggingface

@@ -6,10 +6,13 @@
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
-    "compile:all": "uv run python -m compileall app",
-    "dev": "uv run uvicorn app.main:app --reload --port 8000",
-    "test": "uv run python -m unittest discover -s test -p \"test_*.py\"",
-    "test:embedding:real": "uv run python -m unittest discover -s test -p \"test_embedding_real.py\" -v",
-    "profile:embedding": "uv run python -m app.embeddings.diagnostics"
+    "compile:all": "uv run --extra cpu python -m compileall app",
+    "dev": "uv run --extra cpu uvicorn app.main:app --reload --port 8000",
+    "dev:cuda": "uv run --extra cuda uvicorn app.main:app --reload --port 8000",
+    "test": "uv run --extra cpu python -m unittest discover -s test -p \"test_*.py\"",
+    "test:embedding:real": "uv run --extra cpu python -m unittest discover -s test -p \"test_embedding_real.py\" -v",
+    "test:embedding:real:cuda": "uv run --extra cuda python -m unittest discover -s test -p \"test_embedding_real.py\" -v",
+    "profile:embedding": "uv run --extra cpu python -m app.embeddings.diagnostics",
+    "profile:embedding:cuda": "uv run --extra cuda python -m app.embeddings.diagnostics"
   }
 }
