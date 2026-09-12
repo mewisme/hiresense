@@ -154,6 +154,7 @@ Acceptance checklist: [`docs/ACCEPTANCE_V1.md`](docs/ACCEPTANCE_V1.md).
 - [`docs/MATCHING_V1.md`](docs/MATCHING_V1.md) — baseline formula, trigger rules, limitations
 - [`docs/SECURITY.md`](docs/SECURITY.md) — authorization and privacy notes
 - [`docs/QUALITY.md`](docs/QUALITY.md) — latest quality-gate snapshot
+- [`docs/OPERATIONS_RUNBOOK.md`](docs/OPERATIONS_RUNBOOK.md) — production health, recovery, backup, and migration procedures
 - [`docs/ACCEPTANCE_V1.md`](docs/ACCEPTANCE_V1.md) — Internship V1 acceptance checklist
 - [`docs/INTERNSHIP_REPORT.md`](docs/INTERNSHIP_REPORT.md) — as-built internship report summary
 - [`docs/WEB_UI_DESKTOP_CHECKPOINT.md`](docs/WEB_UI_DESKTOP_CHECKPOINT.md) — accepted desktop UI checkpoint
