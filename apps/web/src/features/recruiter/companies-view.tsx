@@ -22,8 +22,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@hiresense/ui/components/empty';
-import { Field, FieldGroup, FieldLabel } from '@hiresense/ui/components/field';
-import { Input } from '@hiresense/ui/components/input';
 import {
   Item,
   ItemActions,
@@ -34,17 +32,24 @@ import {
 } from '@hiresense/ui/components/item';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
-import { Textarea } from '@hiresense/ui/components/textarea';
 import { toast } from '@hiresense/ui/components/toast';
 import { PageHeader } from '@/components/page/page-header';
-import type { CompanyMembershipItem } from '@/features/recruiter/types';
+import {
+  CompanyProfileFields,
+  createEmptyCompanyProfile,
+  toCompanyProfilePayload,
+} from '@/features/recruiter/company-profile-fields';
+import type {
+  CompanyDetail,
+  CompanyMembershipItem,
+  CompanyProfileValue,
+} from '@/features/recruiter/types';
 import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
 
 export function CompaniesView() {
   const router = useRouter();
   const [items, setItems] = useState<CompanyMembershipItem[]>([]);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
+  const [profile, setProfile] = useState<CompanyProfileValue>(createEmptyCompanyProfile);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,12 +86,11 @@ export function CompaniesView() {
     setSaving(true);
     setError(null);
     try {
-      const company = await apiRequest<{ id: string }>('/api/companies', {
+      const company = await apiRequest<CompanyDetail>('/api/companies', {
         method: 'POST',
-        body: JSON.stringify({ name: name.trim(), description: description.trim() || undefined }),
+        body: JSON.stringify(toCompanyProfilePayload(profile)),
       });
-      setName('');
-      setDescription('');
+      setProfile(createEmptyCompanyProfile());
       await reload();
       toast.add({
         type: 'success',
@@ -105,8 +109,8 @@ export function CompaniesView() {
     return (
       <div className="space-y-6">
         <Skeleton className="h-16 w-80" />
-        <div className="grid gap-6 xl:grid-cols-[360px_1fr]">
-          <Skeleton className="h-72" />
+        <div className="grid gap-6 xl:grid-cols-[minmax(420px,0.9fr)_1.1fr]">
+          <Skeleton className="h-[720px]" />
           <Skeleton className="h-72" />
         </div>
       </div>
@@ -124,34 +128,18 @@ export function CompaniesView() {
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
-      <div className="grid items-start gap-6 xl:grid-cols-[360px_1fr]">
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(420px,0.9fr)_1.1fr]">
         <form onSubmit={(event) => void createCompany(event)}>
           <Card>
             <CardHeader>
               <CardTitle>Create company</CardTitle>
-              <CardDescription>Start a workspace for jobs and applicant review.</CardDescription>
+              <CardDescription>
+                Add enough company context for realistic job discovery and matching across any
+                industry.
+              </CardDescription>
             </CardHeader>
             <CardContent>
-              <FieldGroup>
-                <Field>
-                  <FieldLabel htmlFor="companyName">Company name</FieldLabel>
-                  <Input
-                    id="companyName"
-                    required
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="companyDescription">Description</FieldLabel>
-                  <Textarea
-                    id="companyDescription"
-                    rows={4}
-                    value={description}
-                    onChange={(event) => setDescription(event.target.value)}
-                  />
-                </Field>
-              </FieldGroup>
+              <CompanyProfileFields value={profile} onChange={setProfile} />
             </CardContent>
             <CardFooter className="justify-end border-t">
               <Button type="submit" disabled={saving}>
@@ -191,6 +179,18 @@ export function CompaniesView() {
                 <ItemContent>
                   <ItemTitle className="text-base">{item.company.name}</ItemTitle>
                   <ItemDescription>{item.company.description ?? item.company.slug}</ItemDescription>
+                  {item.company.industries.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {item.company.industries.slice(0, 4).map((industry) => (
+                        <Badge key={industry.id} variant="secondary">
+                          {industry.name}
+                        </Badge>
+                      ))}
+                      {item.company.industries.length > 4 ? (
+                        <Badge variant="outline">+{item.company.industries.length - 4}</Badge>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </ItemContent>
                 <ItemActions>
                   <Badge variant="outline">{item.role}</Badge>

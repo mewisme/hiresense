@@ -6,17 +6,49 @@ export interface RecruiterProfile {
   jobTitle: string | null;
 }
 
+export interface CompanyDetail {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  websiteUrl: string | null;
+  headquartersAddress: string | null;
+  companySizeMin: number | null;
+  companySizeMax: number | null;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  industries: Array<{
+    id: string;
+    name: string;
+    normalizedName: string;
+  }>;
+}
+
+export interface CompanyProfileValue {
+  name: string;
+  description: string;
+  websiteUrl: string;
+  headquartersAddress: string;
+  companySizeMin: string;
+  companySizeMax: string;
+  industries: string[];
+}
+
 export interface CompanyMembershipItem {
   id: string;
   role: string;
   status: string;
-  company: {
+  company: CompanyDetail;
+}
+
+export interface CompanyMemberDetail {
+  company: CompanyDetail;
+  membership: {
     id: string;
-    name: string;
-    slug: string;
-    description: string | null;
-    websiteUrl: string | null;
+    role: string;
     status: string;
+    joinedAt: string | null;
   };
 }
 

@@ -140,6 +140,28 @@ test('candidate sees recruiter-updated stage and explainable result', async ({ p
   await expectDesktopLayout(page);
 });
 
+test('recruiter updates a multi-industry company profile', async ({ page }) => {
+  await login(page, RECRUITER_EMAIL, '/recruiter');
+  await page.getByRole('link', { name: 'Companies' }).first().click();
+  await page.waitForURL('/recruiter/companies');
+  await page.getByRole('link', { name: /HireSense Demo Co/ }).click();
+  await expect(page.getByRole('heading', { name: 'HireSense Demo Co' })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit profile' }).click();
+  await page.getByLabel('Headquarters address').fill('Ho Chi Minh City, Vietnam');
+  await page.getByLabel('Company size minimum').fill('50');
+  await page.getByLabel('Company size maximum').fill('200');
+  await page.getByLabel('Industries').fill('Financial Services');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByLabel('Industries').fill('Technology');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await expect(page.getByText('Company updated')).toBeVisible();
+  await expect(page.getByText('Financial Services', { exact: true })).toBeVisible();
+  await expect(page.getByText('Technology', { exact: true })).toBeVisible();
+  await expect(page.getByText('50–200 employees')).toBeVisible();
+  await expectDesktopLayout(page);
+});
+
 test('desktop sidebar collapse and keyboard shortcut preserve layout', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 900 });
   await login(page, CANDIDATE_EMAIL, '/candidate');

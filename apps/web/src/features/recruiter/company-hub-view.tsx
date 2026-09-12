@@ -3,10 +3,18 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { BriefcaseBusiness, Plus } from 'lucide-react';
+import { BriefcaseBusiness, Pencil, Plus } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@hiresense/ui/components/card';
 import {
   Empty,
   EmptyContent,
@@ -15,7 +23,9 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@hiresense/ui/components/empty';
+import { Separator } from '@hiresense/ui/components/separator';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
+import { Spinner } from '@hiresense/ui/components/spinner';
 import {
   Table,
   TableBody,
@@ -24,15 +34,32 @@ import {
   TableHeader,
   TableRow,
 } from '@hiresense/ui/components/table';
+import { toast } from '@hiresense/ui/components/toast';
 import { PageHeader } from '@/components/page/page-header';
-import type { ManagedJobListItem } from '@/features/recruiter/types';
+import {
+  CompanyProfileFields,
+  companyProfileFromDetail,
+  toCompanyProfilePayload,
+} from '@/features/recruiter/company-profile-fields';
+import type {
+  CompanyDetail,
+  CompanyMemberDetail,
+  CompanyProfileValue,
+  ManagedJobListItem,
+} from '@/features/recruiter/types';
 import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
+
+const EDIT_ROLES = new Set(['OWNER', 'ADMIN', 'RECRUITER']);
 
 export function CompanyHubView({ companyId }: { companyId: string }) {
   const router = useRouter();
-  const [companyName, setCompanyName] = useState('Company');
+  const [company, setCompany] = useState<CompanyDetail | null>(null);
+  const [membershipRole, setMembershipRole] = useState<string | null>(null);
+  const [profile, setProfile] = useState<CompanyProfileValue | null>(null);
   const [jobs, setJobs] = useState<ManagedJobListItem[]>([]);
+  const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,11 +72,13 @@ export function CompanyHubView({ companyId }: { companyId: string }) {
     async function load() {
       try {
         const [companyResult, nextJobs] = await Promise.all([
-          apiRequest<{ company: { name: string } }>(`/api/companies/${companyId}`),
+          apiRequest<CompanyMemberDetail>(`/api/companies/${companyId}`),
           apiRequest<ManagedJobListItem[]>(`/api/companies/${companyId}/jobs`),
         ]);
         if (cancelled) return;
-        setCompanyName(companyResult.company.name);
+        setCompany(companyResult.company);
+        setMembershipRole(companyResult.membership.role);
+        setProfile(companyProfileFromDetail(companyResult.company));
         setJobs(nextJobs);
       } catch (loadError) {
         if (!cancelled)
@@ -64,19 +93,55 @@ export function CompanyHubView({ companyId }: { companyId: string }) {
     };
   }, [companyId, router]);
 
+  async function saveProfile(event: React.FormEvent) {
+    event.preventDefault();
+    if (!profile) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const updated = await apiRequest<CompanyDetail>(`/api/companies/${companyId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(toCompanyProfilePayload(profile)),
+      });
+      setCompany(updated);
+      setProfile(companyProfileFromDetail(updated));
+      setEditing(false);
+      toast.add({
+        type: 'success',
+        title: 'Company updated',
+        description: 'Company profile and industries were saved.',
+      });
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to update company.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   if (loading)
     return (
       <div className="space-y-6">
         <Skeleton className="h-16 w-80" />
         <Skeleton className="h-72" />
+        <Skeleton className="h-72" />
       </div>
     );
+
+  if (!company || !profile)
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>Unable to load company</AlertTitle>
+        <AlertDescription>{error ?? 'The company is unavailable.'}</AlertDescription>
+      </Alert>
+    );
+
+  const canEdit = membershipRole != null && EDIT_ROLES.has(membershipRole);
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title={companyName}
-        description="Manage job drafts, published openings, and applicant review for this company."
+        title={company.name}
+        description="Manage company context, job drafts, published openings, and applicant review."
         action={
           <Button render={<Link href={`/recruiter/companies/${companyId}/jobs/new`} />}>
             <Plus />
@@ -86,11 +151,57 @@ export function CompanyHubView({ companyId }: { companyId: string }) {
       />
       {error ? (
         <Alert variant="destructive">
-          <AlertTitle>Unable to load company</AlertTitle>
+          <AlertTitle>Company action failed</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
-      {!error && jobs.length === 0 ? (
+      {editing && canEdit ? (
+        <form onSubmit={(event) => void saveProfile(event)}>
+          <Card>
+            <CardHeader>
+              <CardTitle>Edit company profile</CardTitle>
+              <CardDescription>
+                Company context is shared across job discovery, recommendations, and recruiter
+                workflows.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <CompanyProfileFields value={profile} onChange={setProfile} />
+            </CardContent>
+            <CardFooter className="justify-end gap-2 border-t">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving}
+                onClick={() => {
+                  setProfile(companyProfileFromDetail(company));
+                  setEditing(false);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? (
+                  <>
+                    <Spinner />
+                    Saving
+                  </>
+                ) : (
+                  'Save profile'
+                )}
+              </Button>
+            </CardFooter>
+          </Card>
+        </form>
+      ) : (
+        <CompanyProfileCard
+          company={company}
+          membershipRole={membershipRole}
+          canEdit={canEdit}
+          onEdit={() => setEditing(true)}
+        />
+      )}
+      {jobs.length === 0 ? (
         <Empty className="min-h-64 border">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -107,10 +218,102 @@ export function CompanyHubView({ companyId }: { companyId: string }) {
             </Button>
           </EmptyContent>
         </Empty>
-      ) : null}
-      {!error && jobs.length > 0 ? <JobsTable companyId={companyId} jobs={jobs} /> : null}
+      ) : (
+        <JobsTable companyId={companyId} jobs={jobs} />
+      )}
     </div>
   );
+}
+
+function CompanyProfileCard({
+  company,
+  membershipRole,
+  canEdit,
+  onEdit,
+}: {
+  company: CompanyDetail;
+  membershipRole: string | null;
+  canEdit: boolean;
+  onEdit: () => void;
+}) {
+  const size = formatCompanySize(company.companySizeMin, company.companySizeMax);
+  return (
+    <Card>
+      <CardHeader className="flex-row items-start justify-between gap-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <CardTitle>Company profile</CardTitle>
+            {membershipRole ? <Badge variant="outline">{membershipRole}</Badge> : null}
+          </div>
+          <CardDescription>{company.description ?? 'No company description yet.'}</CardDescription>
+        </div>
+        {canEdit ? (
+          <Button variant="outline" size="sm" onClick={onEdit}>
+            <Pencil />
+            Edit profile
+          </Button>
+        ) : null}
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <div className="grid gap-4 md:grid-cols-3">
+          <ProfileValue
+            label="Headquarters"
+            value={company.headquartersAddress ?? 'Not specified'}
+          />
+          <ProfileValue label="Company size" value={size} />
+          <ProfileValue
+            label="Website"
+            value={
+              company.websiteUrl ? (
+                <a
+                  className="underline underline-offset-4"
+                  href={company.websiteUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {company.websiteUrl}
+                </a>
+              ) : (
+                'Not specified'
+              )
+            }
+          />
+        </div>
+        <Separator />
+        <div>
+          <div className="mb-2 text-xs font-medium text-muted-foreground">Industries</div>
+          {company.industries.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {company.industries.map((industry) => (
+                <Badge key={industry.id} variant="secondary">
+                  {industry.name}
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">No industries specified.</p>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ProfileValue({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div>
+      <div className="text-xs font-medium text-muted-foreground">{label}</div>
+      <div className="mt-1 break-words text-sm font-medium">{value}</div>
+    </div>
+  );
+}
+
+function formatCompanySize(min: number | null, max: number | null) {
+  if (min != null && max != null)
+    return `${min.toLocaleString()}–${max.toLocaleString()} employees`;
+  if (min != null) return `${min.toLocaleString()}+ employees`;
+  if (max != null) return `Up to ${max.toLocaleString()} employees`;
+  return 'Not specified';
 }
 
 function JobsTable({ companyId, jobs }: { companyId: string; jobs: ManagedJobListItem[] }) {
