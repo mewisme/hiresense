@@ -1,3 +1,8 @@
 services:
   ai:
     gpus: all
+    environment:
+      EMBEDDING_ENABLED: ${EMBEDDING_ENABLED:-true}
+      EMBEDDING_EAGER_LOAD: ${EMBEDDING_EAGER_LOAD:-true}
+      EMBEDDING_DEVICE: ${EMBEDDING_DEVICE:-cuda}
+      EMBEDDING_DTYPE: ${EMBEDDING_DTYPE:-float16}
