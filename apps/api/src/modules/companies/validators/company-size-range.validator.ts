@@ -5,8 +5,8 @@ import {
 } from 'class-validator';
 
 interface CompanySizeRangeInput {
-  companySizeMin?: number;
-  companySizeMax?: number;
+  companySizeMin?: number | null;
+  companySizeMax?: number | null;
 }
 
 export function IsValidCompanySizeRange(
@@ -30,7 +30,7 @@ export function IsValidCompanySizeRange(
 
           const max = object.companySizeMax;
 
-          if (min === undefined || max === undefined) {
+          if (min == null || max == null) {
             return true;
           }
 

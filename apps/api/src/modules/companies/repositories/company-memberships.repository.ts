@@ -71,7 +71,14 @@ export class CompanyMembershipsRepository {
       },
 
       include: {
-        company: true,
+        company: {
+          include: {
+            industries: {
+              include: { industry: true },
+              orderBy: { ordinal: 'asc' },
+            },
+          },
+        },
       },
     });
   }
@@ -89,7 +96,14 @@ export class CompanyMembershipsRepository {
       },
 
       include: {
-        company: true,
+        company: {
+          include: {
+            industries: {
+              include: { industry: true },
+              orderBy: { ordinal: 'asc' },
+            },
+          },
+        },
       },
 
       orderBy: {

@@ -3,12 +3,16 @@ import {
   Injectable,
   InternalServerErrorException,
 } from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client';
+import type { PrismaService } from '../../infrastructure/database/prisma.service';
 
 import { CompanyMembershipsRepository } from './repositories/company-memberships.repository';
 import {
   isCompanyMembershipRole,
   type CompanyMembershipRole,
 } from './types/company-membership.type';
+
+type DbClient = PrismaService | Prisma.TransactionClient;
 
 @Injectable()
 export class CompanyAccessService {
@@ -20,10 +24,12 @@ export class CompanyAccessService {
     userId: string,
     companyId: string,
     allowedRoles?: readonly CompanyMembershipRole[],
+    db?: DbClient,
   ) {
     const membership = await this.membershipsRepository.findActiveWithCompany(
       companyId,
       userId,
+      db,
     );
 
     if (!membership) {

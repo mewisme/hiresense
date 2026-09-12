@@ -2,56 +2,52 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  InternalServerErrorException,
 } from '@nestjs/common';
-
 import { Prisma as PrismaNamespace } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
-
+import { CompanyAccessService } from './company-access.service';
 import type { CreateCompanyDto } from './dto/create-company.dto';
+import type { UpdateCompanyDto } from './dto/update-company.dto';
+import { CompanyIndustriesRepository } from './repositories/company-industries.repository';
 import { CompanyMembershipsRepository } from './repositories/company-memberships.repository';
 import { CompaniesRepository } from './repositories/companies.repository';
+import { IndustriesRepository } from './repositories/industries.repository';
 import { normalizeCompanySlug } from './utils/company-slug.util';
-import { CompanyAccessService } from './company-access.service';
 
-export type Company = Awaited<ReturnType<CompaniesRepository['create']>>;
+const COMPANY_PROFILE_EDIT_ROLES = ['OWNER', 'ADMIN', 'RECRUITER'] as const;
+
+type CompanyWithIndustries = NonNullable<
+  Awaited<ReturnType<CompaniesRepository['findByIdWithIndustries']>>
+>;
 
 @Injectable()
 export class CompaniesService {
   constructor(
     private readonly prisma: PrismaService,
-
     private readonly companiesRepository: CompaniesRepository,
-
     private readonly membershipsRepository: CompanyMembershipsRepository,
-
+    private readonly companyIndustriesRepository: CompanyIndustriesRepository,
+    private readonly industriesRepository: IndustriesRepository,
     private readonly companyAccessService: CompanyAccessService,
   ) {}
 
-  async createCompany(userId: string, dto: CreateCompanyDto): Promise<Company> {
+  async createCompany(userId: string, dto: CreateCompanyDto) {
     const slug = dto.slug ?? normalizeCompanySlug(dto.name);
-
-    if (!slug) {
+    if (!slug)
       throw new BadRequestException('Company name cannot produce a valid slug');
-    }
 
     try {
       return await this.prisma.$transaction(async (tx) => {
         const company = await this.companiesRepository.create(
           {
             name: dto.name,
-
             slug,
-
             description: dto.description,
-
             websiteUrl: dto.websiteUrl,
-
             headquartersAddress: dto.headquartersAddress,
-
             companySizeMin: dto.companySizeMin,
-
             companySizeMax: dto.companySizeMax,
-
             createdByUserId: userId,
           },
           tx,
@@ -60,34 +56,124 @@ export class CompaniesService {
         await this.membershipsRepository.create(
           {
             companyId: company.id,
-
             userId,
-
             role: 'OWNER',
-
             status: 'ACTIVE',
-
             joinedAt: new Date(),
           },
           tx,
         );
 
-        return company;
+        if (dto.industries?.length) {
+          const industries = await this.industriesRepository.upsertByNames(
+            dto.industries,
+            tx,
+          );
+          await this.companyIndustriesRepository.replace(
+            company.id,
+            industries.map((industry) => industry.id),
+            tx,
+          );
+        }
+
+        const hydrated = await this.companiesRepository.findByIdWithIndustries(
+          company.id,
+          tx,
+        );
+        if (!hydrated)
+          throw new InternalServerErrorException(
+            'Company disappeared after creation',
+          );
+        return this.toCompanyResponse(hydrated);
       });
     } catch (error) {
       if (
         error instanceof PrismaNamespace.PrismaClientKnownRequestError &&
         error.code === 'P2002'
-      ) {
+      )
         throw new ConflictException('Company slug is already in use');
-      }
-
       throw error;
     }
   }
 
-  getMyCompanies(userId: string) {
-    return this.membershipsRepository.findActiveByUserId(userId);
+  async updateCompany(
+    userId: string,
+    companyId: string,
+    dto: UpdateCompanyDto,
+  ) {
+    if (Object.values(dto).every((value) => value === undefined))
+      throw new BadRequestException(
+        'At least one company field must be provided',
+      );
+
+    return this.prisma.$transaction(async (tx) => {
+      const membership =
+        await this.companyAccessService.requireActiveMembership(
+          userId,
+          companyId,
+          COMPANY_PROFILE_EDIT_ROLES,
+          tx,
+        );
+      const nextMin =
+        dto.companySizeMin !== undefined
+          ? dto.companySizeMin
+          : membership.company.companySizeMin;
+      const nextMax =
+        dto.companySizeMax !== undefined
+          ? dto.companySizeMax
+          : membership.company.companySizeMax;
+      if (nextMin != null && nextMax != null && nextMin > nextMax)
+        throw new BadRequestException(
+          'companySizeMin must be less than or equal to companySizeMax',
+        );
+
+      await this.companiesRepository.update(
+        companyId,
+        {
+          name: dto.name,
+          description: dto.description,
+          websiteUrl: dto.websiteUrl,
+          headquartersAddress: dto.headquartersAddress,
+          companySizeMin: dto.companySizeMin,
+          companySizeMax: dto.companySizeMax,
+        },
+        tx,
+      );
+
+      if (dto.industries !== undefined) {
+        const industries = await this.industriesRepository.upsertByNames(
+          dto.industries,
+          tx,
+        );
+        await this.companyIndustriesRepository.replace(
+          companyId,
+          industries.map((industry) => industry.id),
+          tx,
+        );
+      }
+
+      const company = await this.companiesRepository.findByIdWithIndustries(
+        companyId,
+        tx,
+      );
+      if (!company)
+        throw new InternalServerErrorException(
+          'Company disappeared after update',
+        );
+      return this.toCompanyResponse(company);
+    });
+  }
+
+  async getMyCompanies(userId: string) {
+    const memberships =
+      await this.membershipsRepository.findActiveByUserId(userId);
+    return memberships.map((membership) => ({
+      id: membership.id,
+      role: membership.role,
+      status: membership.status,
+      joinedAt: membership.joinedAt,
+      company: this.toCompanyResponse(membership.company),
+    }));
   }
 
   async getCompanyForMember(userId: string, companyId: string) {
@@ -95,19 +181,35 @@ export class CompaniesService {
       userId,
       companyId,
     );
-
     return {
-      company: membership.company,
-
+      company: this.toCompanyResponse(membership.company),
       membership: {
         id: membership.id,
-
         role: membership.role,
-
         status: membership.status,
-
         joinedAt: membership.joinedAt,
       },
+    };
+  }
+
+  private toCompanyResponse(company: CompanyWithIndustries) {
+    return {
+      id: company.id,
+      name: company.name,
+      slug: company.slug,
+      description: company.description,
+      websiteUrl: company.websiteUrl,
+      headquartersAddress: company.headquartersAddress,
+      companySizeMin: company.companySizeMin,
+      companySizeMax: company.companySizeMax,
+      status: company.status,
+      createdAt: company.createdAt,
+      updatedAt: company.updatedAt,
+      industries: company.industries.map((item) => ({
+        id: item.industry.id,
+        name: item.industry.name,
+        normalizedName: item.industry.normalizedName,
+      })),
     };
   }
 }

@@ -9,14 +9,23 @@ export interface CreateCompanyInput {
   name: string;
   slug: string;
 
-  description?: string;
-  websiteUrl?: string;
-  headquartersAddress?: string;
+  description?: string | null;
+  websiteUrl?: string | null;
+  headquartersAddress?: string | null;
 
-  companySizeMin?: number;
-  companySizeMax?: number;
+  companySizeMin?: number | null;
+  companySizeMax?: number | null;
 
   createdByUserId: string;
+}
+
+export interface UpdateCompanyInput {
+  name?: string;
+  description?: string | null;
+  websiteUrl?: string | null;
+  headquartersAddress?: string | null;
+  companySizeMin?: number | null;
+  companySizeMax?: number | null;
 }
 
 @Injectable()
@@ -35,6 +44,18 @@ export class CompaniesRepository {
     return db.company.findUnique({
       where: {
         slug,
+      },
+    });
+  }
+
+  findByIdWithIndustries(id: string, db: DbClient = this.prisma) {
+    return db.company.findUnique({
+      where: { id },
+      include: {
+        industries: {
+          include: { industry: true },
+          orderBy: { ordinal: 'asc' },
+        },
       },
     });
   }
@@ -60,6 +81,13 @@ export class CompaniesRepository {
 
         status: 'ACTIVE',
       },
+    });
+  }
+
+  update(id: string, input: UpdateCompanyInput, db: DbClient = this.prisma) {
+    return db.company.update({
+      where: { id },
+      data: { ...input, updatedAt: new Date() },
     });
   }
 }
