@@ -172,11 +172,17 @@ describe('toApplicationMatchRunResponse', () => {
   it('preserves null scores and unmatched resume skills', () => {
     const run = matchRun();
     run.overallScore = null;
+    run.components[0].rawScore = null;
+    run.components[0].weightedScore = null;
     run.skillResults[0].similarityScore = null;
     run.skillResults[0].resumeSkillId = null;
     run.skillResults[0].resumeSkill = null;
     const response = toApplicationMatchRunResponse(run);
     expect(response.overallScore).toBeNull();
+    expect(response.components[0]).toMatchObject({
+      rawScore: null,
+      weightedScore: null,
+    });
     expect(response.skills[0]).toMatchObject({
       similarityScore: null,
       resumeSkill: null,

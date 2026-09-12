@@ -19,7 +19,7 @@ export interface BaselineOverallComponentScore {
 }
 
 export interface BaselineOverallMatchScore {
-  formulaVersion: typeof BASELINE_OVERALL_MATCH_FORMULA_VERSION;
+  formulaVersion: string;
   score: number | null;
   status: 'COMPLETE' | 'PARTIAL' | 'UNKNOWN';
   configuredWeightTotal: string;
@@ -32,6 +32,7 @@ export class BaselineOverallMatchingService {
   score(
     pipelineConfig: unknown,
     inputs: readonly BaselineOverallComponentInput[],
+    formulaVersion: string = BASELINE_OVERALL_MATCH_FORMULA_VERSION,
   ): BaselineOverallMatchScore {
     const configured = this.parseWeights(pipelineConfig);
     const inputByCode = new Map(
@@ -90,7 +91,7 @@ export class BaselineOverallMatchingService {
         ? 'COMPLETE'
         : 'PARTIAL';
     return {
-      formulaVersion: BASELINE_OVERALL_MATCH_FORMULA_VERSION,
+      formulaVersion,
       score,
       status,
       configuredWeightTotal: configuredWeightTotal.toString(),

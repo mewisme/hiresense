@@ -39,6 +39,8 @@ interface MatchResultPanelProps {
 
 const componentLabels: Record<string, string> = {
   SKILL: 'Skills',
+  SKILL_EXACT: 'Exact skills',
+  SKILL_SEMANTIC: 'Semantic skills',
   EXPERIENCE: 'Experience',
   EDUCATION: 'Education',
 };
@@ -107,7 +109,11 @@ export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
                     {formatScore(component.rawScore)}
                   </span>
                 </div>
-                <Progress value={Math.max(0, Math.min(100, component.rawScore))} />
+                <Progress
+                  value={
+                    component.rawScore == null ? 0 : Math.max(0, Math.min(100, component.rawScore))
+                  }
+                />
                 <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
                   <span>Weight {(component.weight * 100).toFixed(0)}%</span>
                   <Tooltip>

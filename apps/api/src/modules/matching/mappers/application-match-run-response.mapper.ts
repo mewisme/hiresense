@@ -37,9 +37,12 @@ export function toApplicationMatchRunResponse(run: ApplicationMatchRunResult) {
     components: run.components.map((component) => ({
       id: component.id,
       code: component.componentCode,
-      rawScore: Number(component.rawScore),
+      rawScore: component.rawScore == null ? null : Number(component.rawScore),
       weight: Number(component.weight),
-      weightedScore: Number(component.weightedScore),
+      weightedScore:
+        component.weightedScore == null
+          ? null
+          : Number(component.weightedScore),
       details: component.details,
     })),
     skills: run.skillResults.map((result) => ({

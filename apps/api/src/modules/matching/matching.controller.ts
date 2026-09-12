@@ -40,6 +40,21 @@ export class MatchingController {
     );
   }
 
+  @Post('hybrid-runs')
+  async runHybrid(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Param('applicationId', ParseUUIDPipe) applicationId: string,
+  ) {
+    return toApplicationMatchRunResponse(
+      await this.matchingService.runHybridForRecruiter(
+        companyId,
+        applicationId,
+        user.id,
+      ),
+    );
+  }
+
   @Get('current')
   async getCurrent(
     @CurrentUser() user: AuthenticatedUser,

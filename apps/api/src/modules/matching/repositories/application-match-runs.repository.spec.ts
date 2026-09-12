@@ -145,6 +145,34 @@ describe('ApplicationMatchRunsRepository', () => {
     expect(applicationUpdateMany).not.toHaveBeenCalled();
   });
 
+  it('persists unavailable hybrid components as null instead of zero', async () => {
+    const { repository, componentCreateMany } = createRepository();
+    await repository.persistSucceeded(
+      'run',
+      'application',
+      90,
+      [
+        {
+          componentCode: 'SKILL_SEMANTIC',
+          rawScore: null,
+          weight: '0',
+          weightedScore: null,
+          details: { status: 'NOT_APPLICABLE' },
+        },
+      ],
+      [],
+    );
+    expect(componentCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          componentCode: 'SKILL_SEMANTIC',
+          rawScore: null,
+          weightedScore: null,
+        }),
+      ],
+    });
+  });
+
   it('aborts the transaction when the run cannot transition from processing', async () => {
     const { repository, applicationUpdateMany } = createRepository({
       completeCount: 0,

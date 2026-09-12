@@ -16,7 +16,7 @@ export interface MatchResult {
 }
 
 export type MatchRunStatus = AiRunStatus;
-export type MatchSkillStatus = 'MATCHED' | 'PARTIAL' | 'MISSING';
+export type MatchSkillStatus = 'MATCHED' | 'PARTIAL' | 'UNKNOWN' | 'MISSING';
 
 export interface ApplicationMatchRunResponse {
   id: string;
@@ -51,9 +51,9 @@ export interface ApplicationMatchRunResponse {
   components: Array<{
     id: string;
     code: string;
-    rawScore: number;
+    rawScore: number | null;
     weight: number;
-    weightedScore: number;
+    weightedScore: number | null;
     details: unknown;
   }>;
   skills: Array<{

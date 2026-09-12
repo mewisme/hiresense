@@ -50,9 +50,9 @@ export interface CreateApplicationMatchRunInput {
 
 export interface PersistMatchScoreComponentInput {
   componentCode: string;
-  rawScore: number;
+  rawScore: number | null;
   weight: string;
-  weightedScore: number;
+  weightedScore: number | null;
   details?: Prisma.InputJsonValue;
 }
 
@@ -129,9 +129,15 @@ export class ApplicationMatchRunsRepository {
           data: components.map((component) => ({
             matchRunId: id,
             componentCode: component.componentCode,
-            rawScore: new Prisma.Decimal(component.rawScore),
+            rawScore:
+              component.rawScore == null
+                ? null
+                : new Prisma.Decimal(component.rawScore),
             weight: new Prisma.Decimal(component.weight),
-            weightedScore: new Prisma.Decimal(component.weightedScore),
+            weightedScore:
+              component.weightedScore == null
+                ? null
+                : new Prisma.Decimal(component.weightedScore),
             ...(component.details !== undefined
               ? { details: component.details }
               : {}),

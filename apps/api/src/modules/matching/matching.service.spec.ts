@@ -7,6 +7,7 @@ import {
   type ApplicationMatchRunResult,
 } from './repositories/application-match-runs.repository';
 import { ApplicationBaselineMatchingService } from './services/application-baseline-matching.service';
+import { ApplicationHybridMatchingService } from './services/application-hybrid-matching.service';
 import { ApplicationSemanticSkillMatchingService } from './services/application-semantic-skill-matching.service';
 
 const companyId = '0198c8e8-0000-7000-8000-000000000001';
@@ -44,6 +45,9 @@ function createService(
   const runSemantic = jest.fn(
     async () => ({ id: matchRunId }) as ApplicationMatchRunResult,
   );
+  const runHybrid = jest.fn(
+    async () => ({ id: matchRunId }) as ApplicationMatchRunResult,
+  );
   const service = new MatchingService(
     { getForRecruiter, getMine } as unknown as ApplicationsService,
     {
@@ -51,6 +55,7 @@ function createService(
       findByIdForApplication,
     } as unknown as ApplicationMatchRunsRepository,
     { run } as unknown as ApplicationBaselineMatchingService,
+    { run: runHybrid } as unknown as ApplicationHybridMatchingService,
     { run: runSemantic } as unknown as ApplicationSemanticSkillMatchingService,
   );
   return {
@@ -60,6 +65,7 @@ function createService(
     findCurrentByApplicationId,
     findByIdForApplication,
     run,
+    runHybrid,
     runSemantic,
   };
 }
@@ -94,6 +100,22 @@ describe('MatchingService', () => {
     expect(runSemantic).toHaveBeenCalledWith(applicationId);
     expect(getForRecruiter.mock.invocationCallOrder[0]).toBeLessThan(
       runSemantic.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('authorizes company application access before starting a hybrid run', async () => {
+    const { service, getForRecruiter, runHybrid } = createService();
+    await expect(
+      service.runHybridForRecruiter(companyId, applicationId, userId),
+    ).resolves.toMatchObject({ id: matchRunId });
+    expect(getForRecruiter).toHaveBeenCalledWith(
+      companyId,
+      applicationId,
+      userId,
+    );
+    expect(runHybrid).toHaveBeenCalledWith(applicationId);
+    expect(getForRecruiter.mock.invocationCallOrder[0]).toBeLessThan(
+      runHybrid.mock.invocationCallOrder[0],
     );
   });
 

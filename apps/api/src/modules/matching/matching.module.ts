@@ -9,6 +9,7 @@ import { MatchingService } from './matching.service';
 import { ApplicationMatchRunsRepository } from './repositories/application-match-runs.repository';
 import { MatchingRepository } from './repositories/matching.repository';
 import { ApplicationBaselineMatchingService } from './services/application-baseline-matching.service';
+import { ApplicationHybridMatchingService } from './services/application-hybrid-matching.service';
 import { ApplicationSkillMatchingService } from './services/application-skill-matching.service';
 import { ApplicationSemanticSkillMatchingService } from './services/application-semantic-skill-matching.service';
 import { BaselineEducationMatchingService } from './services/baseline-education-matching.service';
@@ -36,6 +37,7 @@ import { JobSkillRequirementsService } from './services/job-skill-requirements.s
     BaselineOverallMatchingService,
     ApplicationSkillMatchingService,
     ApplicationBaselineMatchingService,
+    ApplicationHybridMatchingService,
     ApplicationSemanticSkillMatchingService,
   ],
   exports: [
@@ -49,6 +51,7 @@ import { JobSkillRequirementsService } from './services/job-skill-requirements.s
     BaselineOverallMatchingService,
     ApplicationSkillMatchingService,
     ApplicationBaselineMatchingService,
+    ApplicationHybridMatchingService,
     ApplicationSemanticSkillMatchingService,
   ],
 })
