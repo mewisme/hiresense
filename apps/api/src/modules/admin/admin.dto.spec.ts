@@ -5,6 +5,7 @@ import {
   AdminApplicationsQueryDto,
   AdminAiRunsQueryDto,
   AdminJobsQueryDto,
+  AdminUserStatusDto,
   AdminUsersQueryDto,
 } from './admin.dto';
 
@@ -49,5 +50,24 @@ describe('Admin DTOs', () => {
     });
     expect(await validate(jobs)).toHaveLength(0);
     expect(await validate(applications)).toHaveLength(0);
+  });
+
+  it('validates explicit user status confirmation and trims reason', async () => {
+    const dto = plainToInstance(AdminUserStatusDto, {
+      status: 'DISABLED',
+      confirmation: 'DISABLE',
+      reason: '  support request  ',
+    });
+    expect(await validate(dto)).toHaveLength(0);
+    expect(dto.reason).toBe('support request');
+  });
+
+  it('rejects unsupported user status controls', async () => {
+    const dto = plainToInstance(AdminUserStatusDto, {
+      status: 'DELETED',
+      confirmation: 'DELETE',
+      reason: 'x',
+    });
+    expect((await validate(dto)).length).toBe(3);
   });
 });

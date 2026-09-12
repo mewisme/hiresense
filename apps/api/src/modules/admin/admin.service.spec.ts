@@ -1,4 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
+import { BadRequestException } from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client';
+import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AdminRepository } from './admin.repository';
 import { AdminService } from './admin.service';
@@ -15,6 +18,18 @@ function createService() {
   const listApplications = jest.fn<AdminRepository['listApplications']>();
   const listAiRuns = jest.fn<AdminRepository['listAiRuns']>();
   const listAuditEvents = jest.fn<AuditService['list']>();
+  const recordAuditEvent = jest.fn<AuditService['record']>();
+  const lockUserById = jest.fn<AdminRepository['lockUserById']>();
+  const findUserOperationalById =
+    jest.fn<AdminRepository['findUserOperationalById']>();
+  const updateUserStatus = jest.fn<AdminRepository['updateUserStatus']>();
+  const revokeActiveUserSessions =
+    jest.fn<AdminRepository['revokeActiveUserSessions']>();
+  const transaction = {} as Prisma.TransactionClient;
+  const $transaction = jest.fn(
+    async (callback: (tx: Prisma.TransactionClient) => unknown) =>
+      callback(transaction),
+  );
   const repository = {
     getOverview,
     listUsers,
@@ -23,11 +38,20 @@ function createService() {
     listJobs,
     listApplications,
     listAiRuns,
+    lockUserById,
+    findUserOperationalById,
+    updateUserStatus,
+    revokeActiveUserSessions,
   } as unknown as AdminRepository;
   return {
-    service: new AdminService(repository, {
-      list: listAuditEvents,
-    } as unknown as AuditService),
+    service: new AdminService(
+      repository,
+      {
+        list: listAuditEvents,
+        record: recordAuditEvent,
+      } as unknown as AuditService,
+      { $transaction } as unknown as PrismaService,
+    ),
     mocks: {
       getOverview,
       listUsers,
@@ -37,6 +61,13 @@ function createService() {
       listApplications,
       listAiRuns,
       listAuditEvents,
+      recordAuditEvent,
+      lockUserById,
+      findUserOperationalById,
+      updateUserStatus,
+      revokeActiveUserSessions,
+      $transaction,
+      transaction,
     },
   };
 }
@@ -179,5 +210,75 @@ describe('AdminService', () => {
     expect(result.items[0]).toEqual(
       expect.objectContaining({ action: 'ADMIN_USER_DISABLED' }),
     );
+  });
+
+  it('disables an account, revokes sessions, and audits atomically', async () => {
+    const { service, mocks } = createService();
+    mocks.lockUserById.mockResolvedValue(true);
+    mocks.findUserOperationalById.mockResolvedValue({
+      id: 'user-1',
+      email: 'user@example.com',
+      status: 'ACTIVE',
+      userRoles: [{ role: { code: 'CANDIDATE' } }],
+    });
+    mocks.updateUserStatus.mockResolvedValue({} as never);
+    mocks.revokeActiveUserSessions.mockResolvedValue(2);
+    mocks.recordAuditEvent.mockResolvedValue({} as never);
+
+    const result = await service.changeUserStatus('admin-1', 'user-1', {
+      status: 'DISABLED',
+      confirmation: 'DISABLE',
+      reason: 'support request',
+    });
+
+    expect(mocks.updateUserStatus).toHaveBeenCalledWith(
+      'user-1',
+      'DISABLED',
+      mocks.transaction,
+    );
+    expect(mocks.revokeActiveUserSessions).toHaveBeenCalledWith(
+      'user-1',
+      expect.any(Date),
+      mocks.transaction,
+    );
+    expect(mocks.recordAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorUserId: 'admin-1',
+        action: 'ADMIN_USER_DISABLED',
+        entityType: 'USER',
+        entityId: 'user-1',
+        metadata: expect.objectContaining({ sessionsRevoked: 2 }),
+      }),
+      mocks.transaction,
+    );
+    expect(result).toEqual(
+      expect.objectContaining({ status: 'DISABLED', sessionsRevoked: 2 }),
+    );
+  });
+
+  it('rejects changing the current admin account', async () => {
+    const { service, mocks } = createService();
+
+    await expect(
+      service.changeUserStatus('admin-1', 'admin-1', {
+        status: 'DISABLED',
+        confirmation: 'DISABLE',
+        reason: 'test',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mocks.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects a status change without matching confirmation', async () => {
+    const { service, mocks } = createService();
+
+    await expect(
+      service.changeUserStatus('admin-1', 'user-1', {
+        status: 'ACTIVE',
+        confirmation: 'DISABLE',
+        reason: 'restore access',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mocks.$transaction).not.toHaveBeenCalled();
   });
 });

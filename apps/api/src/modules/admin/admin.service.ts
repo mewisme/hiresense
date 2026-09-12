@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import type {
   AdminApplicationsQueryDto,
@@ -6,6 +11,7 @@ import type {
   AdminAuditEventsQueryDto,
   AdminCompaniesQueryDto,
   AdminJobsQueryDto,
+  AdminUserStatusDto,
   AdminUsersQueryDto,
 } from './admin.dto';
 import { AdminRepository } from './admin.repository';
@@ -28,6 +34,7 @@ export class AdminService {
   constructor(
     private readonly adminRepository: AdminRepository,
     private readonly auditService: AuditService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async getOverview() {
@@ -132,5 +139,81 @@ export class AdminService {
       items: result.items,
       pagination: pagination(query.page, query.limit, result.total),
     };
+  }
+
+  async changeUserStatus(
+    actorUserId: string,
+    userId: string,
+    dto: AdminUserStatusDto,
+  ) {
+    if (actorUserId === userId)
+      throw new BadRequestException(
+        'Admin cannot change their own account status',
+      );
+    const expectedConfirmation = dto.status === 'ACTIVE' ? 'ENABLE' : 'DISABLE';
+    if (dto.confirmation !== expectedConfirmation)
+      throw new BadRequestException(
+        `Confirmation must be ${expectedConfirmation}`,
+      );
+
+    return this.prisma.$transaction(async (tx) => {
+      const exists = await this.adminRepository.lockUserById(userId, tx);
+      if (!exists) throw new NotFoundException('User not found');
+      const user = await this.adminRepository.findUserOperationalById(
+        userId,
+        tx,
+      );
+      if (!user) throw new NotFoundException('User not found');
+      if (user.status === 'DELETED')
+        throw new BadRequestException(
+          'Deleted accounts cannot be reactivated or disabled',
+        );
+      if (dto.status === 'ACTIVE' && user.status !== 'DISABLED')
+        throw new BadRequestException('Only disabled accounts can be enabled');
+      if (
+        dto.status === 'DISABLED' &&
+        user.status !== 'ACTIVE' &&
+        user.status !== 'PENDING_VERIFICATION'
+      )
+        throw new BadRequestException(
+          'Account cannot be disabled from its current status',
+        );
+
+      await this.adminRepository.updateUserStatus(userId, dto.status, tx);
+      const sessionsRevoked =
+        dto.status === 'DISABLED'
+          ? await this.adminRepository.revokeActiveUserSessions(
+              userId,
+              new Date(),
+              tx,
+            )
+          : 0;
+      await this.auditService.record(
+        {
+          actorUserId,
+          action:
+            dto.status === 'ACTIVE'
+              ? 'ADMIN_USER_ENABLED'
+              : 'ADMIN_USER_DISABLED',
+          entityType: 'USER',
+          entityId: userId,
+          metadata: {
+            previousStatus: user.status,
+            nextStatus: dto.status,
+            reason: dto.reason,
+            sessionsRevoked,
+          },
+        },
+        tx,
+      );
+
+      return {
+        id: user.id,
+        email: user.email,
+        status: dto.status,
+        roles: user.userRoles.map((item) => item.role.code),
+        sessionsRevoked,
+      };
+    });
   }
 }

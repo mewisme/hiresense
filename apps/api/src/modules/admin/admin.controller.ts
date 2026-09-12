@@ -1,11 +1,22 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Query,
+} from '@nestjs/common';
 import { Auth } from '../auth/decorators/auth.decorator';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import {
   AdminApplicationsQueryDto,
   AdminAiRunsQueryDto,
   AdminAuditEventsQueryDto,
   AdminCompaniesQueryDto,
   AdminJobsQueryDto,
+  AdminUserStatusDto,
   AdminUsersQueryDto,
 } from './admin.dto';
 import { AdminService } from './admin.service';
@@ -23,6 +34,15 @@ export class AdminController {
   @Get('users')
   listUsers(@Query() query: AdminUsersQueryDto) {
     return this.adminService.listUsers(query);
+  }
+
+  @Patch('users/:userId/status')
+  changeUserStatus(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @Body() dto: AdminUserStatusDto,
+  ) {
+    return this.adminService.changeUserStatus(actor.id, userId, dto);
   }
 
   @Get('companies')

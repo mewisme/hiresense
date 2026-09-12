@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { Prisma } from '../../generated/prisma/client';
+import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import type {
   AdminApplicationsQueryDto,
@@ -8,6 +8,8 @@ import type {
   AdminJobsQueryDto,
   AdminUsersQueryDto,
 } from './admin.dto';
+
+type DbClient = PrismaService | Prisma.TransactionClient;
 
 @Injectable()
 export class AdminRepository {
@@ -67,6 +69,45 @@ export class AdminRepository {
       this.prisma.user.count({ where }),
     ]);
     return { items, total };
+  }
+
+  async lockUserById(userId: string, db: Prisma.TransactionClient) {
+    const rows = await db.$queryRaw<Array<{ id: string }>>(
+      Prisma.sql`SELECT id FROM users WHERE id = CAST(${userId} AS uuid) FOR UPDATE`,
+    );
+    return rows.length > 0;
+  }
+
+  findUserOperationalById(userId: string, db: DbClient = this.prisma) {
+    return db.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        status: true,
+        userRoles: { select: { role: { select: { code: true } } } },
+      },
+    });
+  }
+
+  updateUserStatus(
+    userId: string,
+    status: 'ACTIVE' | 'DISABLED',
+    db: DbClient = this.prisma,
+  ) {
+    return db.user.update({ where: { id: userId }, data: { status } });
+  }
+
+  async revokeActiveUserSessions(
+    userId: string,
+    revokedAt: Date,
+    db: DbClient = this.prisma,
+  ) {
+    const result = await db.authSession.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt },
+    });
+    return result.count;
   }
 
   async listCompanies(query: AdminCompaniesQueryDto) {

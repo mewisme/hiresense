@@ -1,5 +1,15 @@
 import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
 
 const USER_STATUSES = [
   'ACTIVE',
@@ -89,3 +99,17 @@ export class AdminAiRunsQueryDto extends AdminPaginationQueryDto {
 }
 
 export class AdminAuditEventsQueryDto extends AdminPaginationQueryDto {}
+
+export class AdminUserStatusDto {
+  @IsIn(['ACTIVE', 'DISABLED'])
+  status!: 'ACTIVE' | 'DISABLED';
+
+  @IsIn(['ENABLE', 'DISABLE'])
+  confirmation!: 'ENABLE' | 'DISABLE';
+
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(3)
+  @MaxLength(500)
+  reason!: string;
+}

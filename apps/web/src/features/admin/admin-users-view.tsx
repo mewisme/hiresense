@@ -3,6 +3,17 @@
 import { useEffect, useState } from 'react';
 import { Users } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@hiresense/ui/components/alert-dialog';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
@@ -20,6 +31,7 @@ import {
   SelectValue,
 } from '@hiresense/ui/components/select';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
+import { Textarea } from '@hiresense/ui/components/textarea';
 import {
   Table,
   TableBody,
@@ -30,17 +42,19 @@ import {
 } from '@hiresense/ui/components/table';
 import { PageHeader } from '@/components/page/page-header';
 import type { AdminPage, AdminUserItem } from '@/features/admin/types';
-import { apiRequest } from '@/lib/api-client';
+import { apiRequest, useAuthSession } from '@/lib/api-client';
 
 const STATUSES = ['ACTIVE', 'DISABLED', 'PENDING_VERIFICATION', 'DELETED'] as const;
 
 export function AdminUsersView() {
+  const session = useAuthSession();
   const [items, setItems] = useState<AdminUserItem[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -65,7 +79,7 @@ export function AdminUsersView() {
     return () => {
       cancelled = true;
     };
-  }, [page, status]);
+  }, [page, refreshKey, status]);
 
   return (
     <div className="space-y-6">
@@ -124,6 +138,7 @@ export function AdminUsersView() {
                 <TableHead>Status</TableHead>
                 <TableHead>Created</TableHead>
                 <TableHead>Last login</TableHead>
+                <TableHead className="text-right">Action</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -142,6 +157,16 @@ export function AdminUsersView() {
                   </TableCell>
                   <TableCell>{formatDate(item.createdAt)}</TableCell>
                   <TableCell>{item.lastLoginAt ? formatDate(item.lastLoginAt) : 'Never'}</TableCell>
+                  <TableCell className="text-right">
+                    {item.id === session?.user.id ? (
+                      <span className="text-xs text-muted-foreground">Current admin</span>
+                    ) : (
+                      <UserStatusAction
+                        item={item}
+                        onChanged={() => setRefreshKey((value) => value + 1)}
+                      />
+                    )}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -150,6 +175,97 @@ export function AdminUsersView() {
       ) : null}
       <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
     </div>
+  );
+}
+
+function UserStatusAction({ item, onChanged }: { item: AdminUserItem; onChanged: () => void }) {
+  const canDisable = item.status === 'ACTIVE' || item.status === 'PENDING_VERIFICATION';
+  const canEnable = item.status === 'DISABLED';
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!canDisable && !canEnable)
+    return <span className="text-xs text-muted-foreground">Unavailable</span>;
+  const enabling = canEnable;
+  const label = enabling ? 'Enable' : 'Disable';
+
+  async function submit() {
+    const trimmedReason = reason.trim();
+    if (trimmedReason.length < 3) return;
+    setPending(true);
+    setError(null);
+    try {
+      await apiRequest(`/api/admin/users/${item.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: enabling ? 'ACTIVE' : 'DISABLED',
+          confirmation: enabling ? 'ENABLE' : 'DISABLE',
+          reason: trimmedReason,
+        }),
+      });
+      setOpen(false);
+      setReason('');
+      onChanged();
+    } catch (submitError) {
+      setError(
+        submitError instanceof Error
+          ? submitError.message
+          : `Unable to ${label.toLowerCase()} user.`,
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) {
+          setReason('');
+          setError(null);
+        }
+      }}
+    >
+      <AlertDialogTrigger
+        render={<Button variant={enabling ? 'outline' : 'destructive'} size="sm" />}
+      >
+        {label}
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {label} {item.email}?
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {enabling
+              ? 'The account can authenticate again, but previously revoked sessions stay revoked.'
+              : 'The account is blocked immediately and all active sessions are revoked.'}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <Textarea
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          placeholder="Required operational reason"
+          maxLength={500}
+          disabled={pending}
+          aria-label={`${label} reason`}
+        />
+        {error ? <p className="text-xs text-destructive">{error}</p> : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant={enabling ? 'default' : 'destructive'}
+            disabled={pending || reason.trim().length < 3}
+            onClick={() => void submit()}
+          >
+            {pending ? `${label}...` : `Confirm ${label.toLowerCase()}`}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
