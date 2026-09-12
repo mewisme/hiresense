@@ -322,4 +322,118 @@ describe('AiClientService', () => {
     });
     fetchMock.mockRestore();
   });
+
+  it('validates semantic matching evidence, thresholds and model identity', async () => {
+    const evidenceText = 'Phân tích báo cáo tài chính';
+    const payload = {
+      profile: {
+        provider: 'sentence-transformers',
+        model: 'BAAI/bge-m3',
+        revision: 'revision-123',
+        device: 'cpu',
+        dtype: 'float32',
+        outputDimension: 1024,
+        maxLength: 8192,
+        normalized: true,
+        configHash: 'c'.repeat(64),
+      },
+      thresholds: { matched: 0.8, partial: 0.65 },
+      results: [
+        {
+          requirementId: 'financial-analysis',
+          requirementInputHash: createHash('sha256')
+            .update('Financial analysis', 'utf8')
+            .digest('hex'),
+          status: 'MATCHED',
+          similarity: 0.91,
+          normalizedScore: 91,
+          evidence: {
+            id: 'experience-1',
+            text: evidenceText,
+            kind: 'EXPERIENCE',
+            inputHash: createHash('sha256')
+              .update(evidenceText, 'utf8')
+              .digest('hex'),
+          },
+        },
+      ],
+    };
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const service = createService();
+
+    await expect(
+      service.semanticMatch({
+        requirements: [
+          {
+            id: 'financial-analysis',
+            text: 'Financial analysis',
+            kind: 'SKILL',
+          },
+        ],
+        evidence: [
+          { id: 'experience-1', text: evidenceText, kind: 'EXPERIENCE' },
+        ],
+      }),
+    ).resolves.toEqual(payload);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      'http://ai:8000/v2/matching/semantic',
+    );
+    fetchMock.mockRestore();
+  });
+
+  it('rejects semantic matching evidence that is not from the request', async () => {
+    const payload = {
+      profile: {
+        provider: 'sentence-transformers',
+        model: 'BAAI/bge-m3',
+        revision: 'revision-123',
+        device: 'cpu',
+        dtype: 'float32',
+        outputDimension: 1024,
+        maxLength: 8192,
+        normalized: true,
+        configHash: 'd'.repeat(64),
+      },
+      thresholds: { matched: 0.8, partial: 0.65 },
+      results: [
+        {
+          requirementId: 'python',
+          requirementInputHash: createHash('sha256')
+            .update('Python', 'utf8')
+            .digest('hex'),
+          status: 'MATCHED',
+          similarity: 0.99,
+          normalizedScore: 99,
+          evidence: {
+            id: 'invented',
+            text: 'invented evidence',
+            kind: 'SKILL',
+            inputHash: 'e'.repeat(64),
+          },
+        },
+      ],
+    };
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const service = createService();
+
+    await expect(
+      service.semanticMatch({
+        requirements: [{ id: 'python', text: 'Python', kind: 'SKILL' }],
+        evidence: [{ id: 'resume-python', text: 'Python', kind: 'SKILL' }],
+      }),
+    ).rejects.toMatchObject<Partial<AiClientError>>({
+      code: 'AI_INVALID_RESPONSE',
+    });
+    fetchMock.mockRestore();
+  });
 });

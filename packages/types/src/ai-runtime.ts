@@ -218,23 +218,45 @@ export interface EmbeddingResponse {
   embeddings: EmbeddingItem[];
 }
 
-export interface SemanticTextInput {
+export type SemanticRequirementKind = 'SKILL' | 'RESPONSIBILITY' | 'DOMAIN' | 'OTHER';
+export type SemanticEvidenceKind =
+  'SKILL' | 'RESPONSIBILITY' | 'EXPERIENCE' | 'SECTION' | 'SUMMARY' | 'OTHER';
+export type SemanticMatchStatus = 'MATCHED' | 'PARTIAL' | 'UNKNOWN' | 'MISSING';
+
+export interface SemanticRequirement {
   id: string;
   text: string;
+  kind: SemanticRequirementKind;
 }
 
-export interface SemanticSimilarityRequest {
-  query: SemanticTextInput;
-  candidates: SemanticTextInput[];
-  model?: string;
+export interface SemanticEvidence {
+  id: string;
+  text: string;
+  kind: SemanticEvidenceKind;
 }
 
-export interface SemanticSimilarityScore {
-  candidateId: string;
-  similarity: number;
+export interface SemanticMatchRequest {
+  requirements: SemanticRequirement[];
+  evidence: SemanticEvidence[];
+  matchedThreshold?: number;
+  partialThreshold?: number;
 }
 
-export interface SemanticSimilarityResponse {
-  model: AiModelIdentity;
-  scores: SemanticSimilarityScore[];
+export interface SemanticMatchedEvidence extends SemanticEvidence {
+  inputHash: string;
+}
+
+export interface SemanticMatchResult {
+  requirementId: string;
+  requirementInputHash: string;
+  status: SemanticMatchStatus;
+  similarity: number | null;
+  normalizedScore: number | null;
+  evidence: SemanticMatchedEvidence | null;
+}
+
+export interface SemanticMatchResponse {
+  profile: EmbeddingProfileIdentity;
+  thresholds: { matched: number; partial: number };
+  results: SemanticMatchResult[];
 }

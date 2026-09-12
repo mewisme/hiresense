@@ -7,6 +7,8 @@ import type {
   JobIntelligenceV1Response,
   ResumeIntelligenceV2Request,
   ResumeIntelligenceV2Response,
+  SemanticMatchRequest,
+  SemanticMatchResponse,
 } from '@hiresense/types';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -168,6 +170,23 @@ export class AiClientService {
       throw new AiClientError(
         'AI_INVALID_RESPONSE',
         'AI service returned an invalid embedding response',
+      );
+    return payload;
+  }
+
+  async semanticMatch(
+    input: SemanticMatchRequest,
+    metadata?: AiRequestMetadata,
+  ): Promise<SemanticMatchResponse> {
+    const payload = await this.postJson(
+      '/v2/matching/semantic',
+      input,
+      metadata,
+    );
+    if (!this.isSemanticMatchResponse(payload, input))
+      throw new AiClientError(
+        'AI_INVALID_RESPONSE',
+        'AI service returned an invalid semantic matching response',
       );
     return payload;
   }
@@ -555,19 +574,8 @@ export class AiClientService {
     )
       return false;
 
+    if (!this.isEmbeddingProfileIdentity(profile)) return false;
     const identity = profile as Record<string, unknown>;
-    if (
-      typeof identity.provider !== 'string' ||
-      typeof identity.model !== 'string' ||
-      typeof identity.revision !== 'string' ||
-      typeof identity.device !== 'string' ||
-      typeof identity.dtype !== 'string' ||
-      !this.isPositiveInteger(identity.outputDimension) ||
-      !this.isPositiveInteger(identity.maxLength) ||
-      typeof identity.normalized !== 'boolean' ||
-      !this.isSha256(identity.configHash)
-    )
-      return false;
 
     return result.embeddings.every((item, index) => {
       if (!item || typeof item !== 'object') return false;
@@ -585,6 +593,107 @@ export class AiClientService {
         )
       );
     });
+  }
+
+  private isSemanticMatchResponse(
+    value: unknown,
+    request: SemanticMatchRequest,
+  ): value is SemanticMatchResponse {
+    if (!value || typeof value !== 'object') return false;
+    const result = value as Record<string, unknown>;
+    if (!this.isEmbeddingProfileIdentity(result.profile)) return false;
+    if (!result.thresholds || typeof result.thresholds !== 'object')
+      return false;
+    const thresholds = result.thresholds as Record<string, unknown>;
+    const expectedMatched = request.matchedThreshold ?? 0.8;
+    const expectedPartial = request.partialThreshold ?? 0.65;
+    if (
+      thresholds.matched !== expectedMatched ||
+      thresholds.partial !== expectedPartial
+    )
+      return false;
+    if (
+      !Array.isArray(result.results) ||
+      result.results.length !== request.requirements.length
+    )
+      return false;
+
+    const requirementById = new Map(
+      request.requirements.map((item) => [item.id, item] as const),
+    );
+    const evidenceById = new Map(
+      request.evidence.map((item) => [item.id, item] as const),
+    );
+    const seen = new Set<string>();
+    return result.results.every((item) => {
+      if (!item || typeof item !== 'object') return false;
+      const match = item as Record<string, unknown>;
+      if (
+        typeof match.requirementId !== 'string' ||
+        !requirementById.has(match.requirementId) ||
+        seen.has(match.requirementId) ||
+        !this.isSha256(match.requirementInputHash) ||
+        !['MATCHED', 'PARTIAL', 'UNKNOWN', 'MISSING'].includes(
+          typeof match.status === 'string' ? match.status : '',
+        )
+      )
+        return false;
+      const requirement = requirementById.get(match.requirementId);
+      if (
+        !requirement ||
+        match.requirementInputHash !== this.sha256(requirement.text)
+      )
+        return false;
+      seen.add(match.requirementId);
+      if (match.similarity === null) {
+        return (
+          match.status === 'UNKNOWN' &&
+          match.normalizedScore === null &&
+          match.evidence === null
+        );
+      }
+      if (
+        typeof match.similarity !== 'number' ||
+        !Number.isFinite(match.similarity) ||
+        match.similarity < -1 ||
+        match.similarity > 1 ||
+        typeof match.normalizedScore !== 'number' ||
+        !Number.isFinite(match.normalizedScore) ||
+        match.normalizedScore < 0 ||
+        match.normalizedScore > 100 ||
+        !match.evidence ||
+        typeof match.evidence !== 'object'
+      )
+        return false;
+      const evidence = match.evidence as Record<string, unknown>;
+      const source =
+        typeof evidence.id === 'string'
+          ? evidenceById.get(evidence.id)
+          : undefined;
+      return (
+        !!source &&
+        evidence.text === source.text &&
+        evidence.kind === source.kind &&
+        this.isSha256(evidence.inputHash) &&
+        evidence.inputHash === this.sha256(source.text)
+      );
+    });
+  }
+
+  private isEmbeddingProfileIdentity(value: unknown): boolean {
+    if (!value || typeof value !== 'object') return false;
+    const identity = value as Record<string, unknown>;
+    return (
+      typeof identity.provider === 'string' &&
+      typeof identity.model === 'string' &&
+      typeof identity.revision === 'string' &&
+      typeof identity.device === 'string' &&
+      typeof identity.dtype === 'string' &&
+      this.isPositiveInteger(identity.outputDimension) &&
+      this.isPositiveInteger(identity.maxLength) &&
+      typeof identity.normalized === 'boolean' &&
+      this.isSha256(identity.configHash)
+    );
   }
 
   private isJobPriority(value: unknown): boolean {
