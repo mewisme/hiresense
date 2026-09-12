@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import type {
+  AdminApplicationsQueryDto,
   AdminAiRunsQueryDto,
   AdminCompaniesQueryDto,
+  AdminJobsQueryDto,
   AdminUsersQueryDto,
 } from './admin.dto';
 import { AdminRepository } from './admin.repository';
@@ -73,6 +75,33 @@ export class AdminService {
         createdAt: company.createdAt,
         updatedAt: company.updatedAt,
       })),
+      pagination: pagination(query.page, query.limit, result.total),
+    };
+  }
+
+  async listJobs(query: AdminJobsQueryDto) {
+    const result = await this.adminRepository.listJobs(query);
+    return {
+      items: result.items.map((job) => ({
+        id: job.id,
+        slug: job.slug,
+        status: job.status,
+        company: job.company,
+        currentPublishedVersion:
+          job.job_versions_jobs_current_published_version_id_idTojob_versions,
+        applicationCount: job._count.applications,
+        firstPublishedAt: job.firstPublishedAt,
+        closedAt: job.closedAt,
+        createdAt: job.createdAt,
+      })),
+      pagination: pagination(query.page, query.limit, result.total),
+    };
+  }
+
+  async listApplications(query: AdminApplicationsQueryDto) {
+    const result = await this.adminRepository.listApplications(query);
+    return {
+      items: result.items,
       pagination: pagination(query.page, query.limit, result.total),
     };
   }

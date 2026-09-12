@@ -41,6 +41,45 @@ export interface AdminCompanyItem {
   updatedAt: string;
 }
 
+export interface AdminJobItem {
+  id: string;
+  slug: string;
+  status: string;
+  company: { id: string; name: string; slug: string };
+  currentPublishedVersion: {
+    id: string;
+    versionNo: number;
+    title: string;
+    publishedAt: string | null;
+  } | null;
+  applicationCount: number;
+  firstPublishedAt: string | null;
+  closedAt: string | null;
+  createdAt: string;
+}
+
+export interface AdminApplicationItem {
+  id: string;
+  source: string;
+  appliedAt: string;
+  withdrawnAt: string | null;
+  createdAt: string;
+  candidateProfile: {
+    id: string;
+    fullName: string;
+    user: { email: string };
+  };
+  currentStage: { id: string; code: string; name: string; isTerminal: boolean };
+  job: { id: string; slug: string; company: { id: string; name: string } };
+  jobVersion: { id: string; versionNo: number; title: string };
+  currentMatchRun: {
+    id: string;
+    status: string;
+    errorCode: string | null;
+    pipelineVersion: { code: string; semanticVersion: string };
+  } | null;
+}
+
 export interface AdminAiRunItem {
   id: string;
   type: 'RESUME_PARSE' | 'JOB_INTELLIGENCE' | 'APPLICATION_MATCH';

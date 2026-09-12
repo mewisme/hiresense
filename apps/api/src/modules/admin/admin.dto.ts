@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 
 const USER_STATUSES = [
   'ACTIVE',
@@ -8,6 +8,13 @@ const USER_STATUSES = [
   'DELETED',
 ] as const;
 const COMPANY_STATUSES = ['ACTIVE', 'SUSPENDED', 'ARCHIVED'] as const;
+const JOB_STATUSES = [
+  'DRAFT',
+  'PUBLISHED',
+  'PAUSED',
+  'CLOSED',
+  'ARCHIVED',
+] as const;
 const AI_RUN_STATUSES = [
   'PENDING',
   'PROCESSING',
@@ -45,6 +52,30 @@ export class AdminCompaniesQueryDto extends AdminPaginationQueryDto {
   @IsOptional()
   @IsIn(COMPANY_STATUSES)
   status?: (typeof COMPANY_STATUSES)[number];
+}
+
+export class AdminJobsQueryDto extends AdminPaginationQueryDto {
+  @IsOptional()
+  @IsIn(JOB_STATUSES)
+  status?: (typeof JOB_STATUSES)[number];
+
+  @IsOptional()
+  @IsUUID()
+  companyId?: string;
+}
+
+export class AdminApplicationsQueryDto extends AdminPaginationQueryDto {
+  @IsOptional()
+  @IsUUID()
+  companyId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  jobId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  stageId?: string;
 }
 
 export class AdminAiRunsQueryDto extends AdminPaginationQueryDto {

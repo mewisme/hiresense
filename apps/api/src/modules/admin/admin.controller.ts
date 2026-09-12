@@ -1,8 +1,10 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { Auth } from '../auth/decorators/auth.decorator';
 import {
+  AdminApplicationsQueryDto,
   AdminAiRunsQueryDto,
   AdminCompaniesQueryDto,
+  AdminJobsQueryDto,
   AdminUsersQueryDto,
 } from './admin.dto';
 import { AdminService } from './admin.service';
@@ -25,6 +27,16 @@ export class AdminController {
   @Get('companies')
   listCompanies(@Query() query: AdminCompaniesQueryDto) {
     return this.adminService.listCompanies(query);
+  }
+
+  @Get('jobs')
+  listJobs(@Query() query: AdminJobsQueryDto) {
+    return this.adminService.listJobs(query);
+  }
+
+  @Get('applications')
+  listApplications(@Query() query: AdminApplicationsQueryDto) {
+    return this.adminService.listApplications(query);
   }
 
   @Get('ai-runs')

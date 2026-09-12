@@ -1,7 +1,12 @@
 import { describe, expect, it } from '@jest/globals';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { AdminAiRunsQueryDto, AdminUsersQueryDto } from './admin.dto';
+import {
+  AdminApplicationsQueryDto,
+  AdminAiRunsQueryDto,
+  AdminJobsQueryDto,
+  AdminUsersQueryDto,
+} from './admin.dto';
 
 describe('Admin DTOs', () => {
   it('applies safe pagination defaults', async () => {
@@ -29,5 +34,20 @@ describe('Admin DTOs', () => {
       type: 'VECTOR',
     });
     expect((await validate(dto)).length).toBe(2);
+  });
+
+  it('accepts scoped job and application inspection filters', async () => {
+    const id = '0198f4e1-7c2a-7bcd-8123-123456789abc';
+    const jobs = plainToInstance(AdminJobsQueryDto, {
+      companyId: id,
+      status: 'PUBLISHED',
+    });
+    const applications = plainToInstance(AdminApplicationsQueryDto, {
+      companyId: id,
+      jobId: id,
+      stageId: id,
+    });
+    expect(await validate(jobs)).toHaveLength(0);
+    expect(await validate(applications)).toHaveLength(0);
   });
 });

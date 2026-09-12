@@ -1,8 +1,11 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import type {
+  AdminApplicationsQueryDto,
   AdminAiRunsQueryDto,
   AdminCompaniesQueryDto,
+  AdminJobsQueryDto,
   AdminUsersQueryDto,
 } from './admin.dto';
 
@@ -85,6 +88,94 @@ export class AdminRepository {
         take: query.limit,
       }),
       this.prisma.company.count({ where }),
+    ]);
+    return { items, total };
+  }
+
+  async listJobs(query: AdminJobsQueryDto) {
+    const where: Prisma.JobWhereInput = {
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.companyId ? { companyId: query.companyId } : {}),
+    };
+    const [items, total] = await Promise.all([
+      this.prisma.job.findMany({
+        where,
+        select: {
+          id: true,
+          slug: true,
+          status: true,
+          firstPublishedAt: true,
+          closedAt: true,
+          createdAt: true,
+          company: { select: { id: true, name: true, slug: true } },
+          job_versions_jobs_current_published_version_id_idTojob_versions: {
+            select: {
+              id: true,
+              versionNo: true,
+              title: true,
+              publishedAt: true,
+            },
+          },
+          _count: { select: { applications: true } },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
+      this.prisma.job.count({ where }),
+    ]);
+    return { items, total };
+  }
+
+  async listApplications(query: AdminApplicationsQueryDto) {
+    const where: Prisma.ApplicationWhereInput = {
+      ...(query.jobId ? { jobId: query.jobId } : {}),
+      ...(query.stageId ? { currentStageId: query.stageId } : {}),
+      ...(query.companyId ? { job: { companyId: query.companyId } } : {}),
+    };
+    const [items, total] = await Promise.all([
+      this.prisma.application.findMany({
+        where,
+        select: {
+          id: true,
+          source: true,
+          appliedAt: true,
+          withdrawnAt: true,
+          createdAt: true,
+          candidateProfile: {
+            select: {
+              id: true,
+              fullName: true,
+              user: { select: { email: true } },
+            },
+          },
+          currentStage: {
+            select: { id: true, code: true, name: true, isTerminal: true },
+          },
+          job: {
+            select: {
+              id: true,
+              slug: true,
+              company: { select: { id: true, name: true } },
+            },
+          },
+          jobVersion: { select: { id: true, versionNo: true, title: true } },
+          currentMatchRun: {
+            select: {
+              id: true,
+              status: true,
+              errorCode: true,
+              pipelineVersion: {
+                select: { code: true, semanticVersion: true },
+              },
+            },
+          },
+        },
+        orderBy: [{ appliedAt: 'desc' }, { id: 'desc' }],
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
+      this.prisma.application.count({ where }),
     ]);
     return { items, total };
   }

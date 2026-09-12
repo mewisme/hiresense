@@ -76,6 +76,8 @@ const adminNavigation: NavigationItem[] = [
   { href: '/admin', label: 'Overview', icon: Home },
   { href: '/admin/users', label: 'Users', icon: Users },
   { href: '/admin/companies', label: 'Companies', icon: Building2 },
+  { href: '/admin/jobs', label: 'Jobs', icon: BriefcaseBusiness },
+  { href: '/admin/applications', label: 'Applications', icon: FileCheck2 },
   { href: '/admin/ai-runs', label: 'AI runs', icon: Activity },
 ];
 
@@ -105,6 +107,8 @@ function getPageTitle(pathname: string, role: AppRole) {
     if (pathname === '/admin') return 'Overview';
     if (pathname === '/admin/users') return 'Users';
     if (pathname === '/admin/companies') return 'Companies';
+    if (pathname === '/admin/jobs') return 'Jobs';
+    if (pathname === '/admin/applications') return 'Applications';
     if (pathname === '/admin/ai-runs') return 'AI runs';
     return 'Administration';
   }
