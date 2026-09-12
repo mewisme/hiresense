@@ -1,14 +1,12 @@
 import { normalizeSkillName } from '../../skills/utils/skill-name.util';
 
-export interface ResumeSkillAliasConfigItem {
+export interface SkillAliasConfigItem {
   alias: string;
   normalizedAlias: string;
   targetNormalizedName: string;
 }
 
-export function readResumeSkillAliases(
-  config: unknown,
-): ResumeSkillAliasConfigItem[] {
+export function readSkillAliases(config: unknown): SkillAliasConfigItem[] {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return [];
 
   const skillAliases = (config as Record<string, unknown>).skillAliases;
@@ -19,7 +17,7 @@ export function readResumeSkillAliases(
   )
     return [];
 
-  const items: ResumeSkillAliasConfigItem[] = [];
+  const items: SkillAliasConfigItem[] = [];
 
   for (const [alias, target] of Object.entries(skillAliases)) {
     if (typeof target !== 'string') continue;
