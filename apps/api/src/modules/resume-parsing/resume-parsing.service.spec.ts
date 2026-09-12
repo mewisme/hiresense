@@ -1,9 +1,9 @@
 import { Readable } from 'node:stream';
 import { describe, expect, it, jest } from '@jest/globals';
 import type { AiClientService } from '../../infrastructure/ai/ai-client.service';
+import type { AiPipelineVersionsRepository } from '../../infrastructure/ai/repositories/ai-pipeline-versions.repository';
 import type { PrismaService } from '../../infrastructure/database/prisma.service';
 import type { FileStorageService } from '../files/file-storage.service';
-import type { AiPipelineVersionsRepository } from './repositories/ai-pipeline-versions.repository';
 import type { ResumeEducationsRepository } from './repositories/resume-educations.repository';
 import type { ResumeExperiencesRepository } from './repositories/resume-experiences.repository';
 import type { ResumeParseRunsRepository } from './repositories/resume-parse-runs.repository';

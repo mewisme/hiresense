@@ -3,7 +3,6 @@ import { AiClientModule } from '../../infrastructure/ai/ai-client.module';
 import { AuthModule } from '../auth/auth.module';
 import { CandidatesModule } from '../candidates/candidates.module';
 import { FilesModule } from '../files/files.module';
-import { AiPipelineVersionsRepository } from './repositories/ai-pipeline-versions.repository';
 import { ResumeEducationsRepository } from './repositories/resume-educations.repository';
 import { ResumeExperiencesRepository } from './repositories/resume-experiences.repository';
 import { ResumeParseRunsRepository } from './repositories/resume-parse-runs.repository';
@@ -26,7 +25,6 @@ import { ResumeSkillExtractionService } from './resume-skill-extraction.service'
   providers: [
     ResumeParsingService,
     ResumeSkillExtractionService,
-    AiPipelineVersionsRepository,
     ResumeParsingSourceRepository,
     ResumeParseRunsRepository,
     ResumeSkillsRepository,

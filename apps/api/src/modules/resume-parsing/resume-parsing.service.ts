@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { AiClientError } from '../../infrastructure/ai/ai-client.error';
 import { AiClientService } from '../../infrastructure/ai/ai-client.service';
+import { AiPipelineVersionsRepository } from '../../infrastructure/ai/repositories/ai-pipeline-versions.repository';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { FileStorageService } from '../files/file-storage.service';
 import { RESUME_MAX_FILE_SIZE_BYTES } from '../resumes/utils/resume-file.util';
@@ -14,7 +15,6 @@ import {
   RESUME_PARSER_PIPELINE_CODE,
   RESUME_PARSER_PIPELINE_TYPE,
 } from './constants/resume-parsing.constants';
-import { AiPipelineVersionsRepository } from './repositories/ai-pipeline-versions.repository';
 import { ResumeEducationsRepository } from './repositories/resume-educations.repository';
 import { ResumeExperiencesRepository } from './repositories/resume-experiences.repository';
 import { ResumeParseRunsRepository } from './repositories/resume-parse-runs.repository';

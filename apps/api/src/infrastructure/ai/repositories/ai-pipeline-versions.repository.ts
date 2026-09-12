@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '../../../generated/prisma/client';
-import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { PrismaService } from '../../database/prisma.service';
 
 type DbClient = PrismaService | Prisma.TransactionClient;
 
