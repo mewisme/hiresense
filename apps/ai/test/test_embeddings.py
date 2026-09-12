@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 from app.api.embeddings import create_embeddings
 from app.api.embeddings import router as embeddings_router
+from app.core.metrics import AiMetrics
 from app.core.settings import EmbeddingSettings
 from app.embeddings.base import EmbeddingProviderResult
 from app.embeddings.profiles import EmbeddingProfileError, resolve_embedding_profile
@@ -143,6 +144,24 @@ class EmbeddingRuntimeTests(IsolatedAsyncioTestCase):
         )
         await runtime.initialize()
         self.assertTrue(runtime.is_ready())
+
+    async def test_runtime_metrics_distinguish_lazy_ready_from_warm_model(self):
+        metrics = AiMetrics()
+        runtime = EmbeddingRuntime(fake_settings(), metrics=metrics)
+
+        initial = metrics.render().decode("utf-8")
+        self.assertIn("hiresense_ai_embedding_runtime_ready 1.0", initial)
+        self.assertIn("hiresense_ai_embedding_model_loaded 0.0", initial)
+
+        await runtime.initialize()
+
+        warm = metrics.render().decode("utf-8")
+        self.assertIn("hiresense_ai_embedding_runtime_ready 1.0", warm)
+        self.assertIn("hiresense_ai_embedding_model_loaded 1.0", warm)
+        self.assertIn(
+            'hiresense_ai_embedding_model_load_duration_seconds_count{result="success"} 1.0',
+            warm,
+        )
 
     async def test_provider_dimension_mismatch_is_rejected(self):
         class BrokenProvider:

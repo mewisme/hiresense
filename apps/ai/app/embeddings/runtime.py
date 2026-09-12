@@ -2,10 +2,11 @@ import asyncio
 import hashlib
 import json
 import math
+import time
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 
-from app.core.metrics import ai_metrics
+from app.core.metrics import AiMetrics, ai_metrics
 from app.core.settings import EmbeddingSettings, embedding_settings
 from app.embeddings.base import EmbeddingProvider, EmbeddingTask
 from app.embeddings.fake import FakeEmbeddingProvider
@@ -40,8 +41,11 @@ class EmbeddingRuntimeResult:
 
 
 class EmbeddingRuntime:
-    def __init__(self, settings: EmbeddingSettings) -> None:
+    def __init__(
+        self, settings: EmbeddingSettings, metrics: AiMetrics = ai_metrics
+    ) -> None:
         self.settings = settings
+        self.metrics = metrics
         self.state = (
             EmbeddingRuntimeState.UNINITIALIZED
             if settings.enabled
@@ -51,10 +55,11 @@ class EmbeddingRuntime:
         self.provider: EmbeddingProvider | None = None
         self.failure: str | None = None
         self._load_lock = asyncio.Lock()
+        self._publish_runtime_state()
 
     async def initialize(self) -> None:
         if not self.settings.enabled:
-            self.state = EmbeddingRuntimeState.DISABLED
+            self._set_state(EmbeddingRuntimeState.DISABLED)
             return
         if self.state is EmbeddingRuntimeState.READY:
             return
@@ -62,32 +67,41 @@ class EmbeddingRuntime:
         async with self._load_lock:
             if self.state is EmbeddingRuntimeState.READY:
                 return
-            self.state = EmbeddingRuntimeState.LOADING
+            self._set_state(EmbeddingRuntimeState.LOADING)
             self.failure = None
+            started_at = time.perf_counter()
+            load_result = "success"
             try:
                 profile = resolve_embedding_profile(self.settings)
                 provider = self._create_provider(profile)
                 await asyncio.to_thread(provider.load)
                 self.profile = profile
                 self.provider = provider
-                self.state = EmbeddingRuntimeState.READY
+                self._set_state(EmbeddingRuntimeState.READY)
             except EmbeddingProfileError as error:
-                self.state = EmbeddingRuntimeState.FAILED
+                load_result = "failure"
+                self._set_state(EmbeddingRuntimeState.FAILED)
                 self.failure = str(error)
                 raise EmbeddingRuntimeError(
                     "EMBEDDING_CONFIG_INVALID", str(error)
                 ) from error
             except EmbeddingRuntimeError as error:
-                self.state = EmbeddingRuntimeState.FAILED
+                load_result = "failure"
+                self._set_state(EmbeddingRuntimeState.FAILED)
                 self.failure = error.message
                 raise
             except Exception as error:
-                self.state = EmbeddingRuntimeState.FAILED
+                load_result = "failure"
+                self._set_state(EmbeddingRuntimeState.FAILED)
                 self.failure = str(error)
                 raise EmbeddingRuntimeError(
                     "EMBEDDING_MODEL_LOAD_FAILED",
                     f"Embedding model failed to load: {error}",
                 ) from error
+            finally:
+                self.metrics.observe_model_load(
+                    time.perf_counter() - started_at, load_result
+                )
 
     async def embed(
         self, texts: list[str], task: EmbeddingTask
@@ -105,7 +119,7 @@ class EmbeddingRuntime:
             )
 
         try:
-            with ai_metrics.measure_model("embedding_encode"):
+            with self.metrics.measure_model("embedding_encode"):
                 result = await asyncio.to_thread(
                     self.provider.encode,
                     texts,
@@ -152,6 +166,16 @@ class EmbeddingRuntime:
         return (
             "EMBEDDING_RUNTIME_LOADING",
             "Embedding runtime is loading",
+        )
+
+    def _set_state(self, state: EmbeddingRuntimeState) -> None:
+        self.state = state
+        self._publish_runtime_state()
+
+    def _publish_runtime_state(self) -> None:
+        self.metrics.set_embedding_runtime_state(
+            ready=self.is_ready(),
+            model_loaded=self.state is EmbeddingRuntimeState.READY,
         )
 
     def _create_provider(self, profile: ResolvedEmbeddingProfile) -> EmbeddingProvider:

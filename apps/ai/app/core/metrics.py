@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
+    Gauge,
     Histogram,
     generate_latest,
 )
@@ -43,6 +44,23 @@ class AiMetrics:
             buckets=_LATENCY_BUCKETS_SECONDS,
             registry=self.registry,
         )
+        self.model_load_duration = Histogram(
+            "hiresense_ai_embedding_model_load_duration_seconds",
+            "Embedding model cold-load latency in seconds.",
+            ("result",),
+            buckets=_LATENCY_BUCKETS_SECONDS,
+            registry=self.registry,
+        )
+        self.embedding_runtime_ready = Gauge(
+            "hiresense_ai_embedding_runtime_ready",
+            "Whether the embedding runtime can currently serve requests.",
+            registry=self.registry,
+        )
+        self.embedding_model_loaded = Gauge(
+            "hiresense_ai_embedding_model_loaded",
+            "Whether the embedding model is currently loaded and warm.",
+            registry=self.registry,
+        )
 
     @contextmanager
     def measure_parser(self, operation: str) -> Iterator[None]:
@@ -53,6 +71,13 @@ class AiMetrics:
     def measure_model(self, operation: str) -> Iterator[None]:
         with self.model_duration.labels(operation=operation).time():
             yield
+
+    def observe_model_load(self, duration_seconds: float, result: str) -> None:
+        self.model_load_duration.labels(result=result).observe(duration_seconds)
+
+    def set_embedding_runtime_state(self, *, ready: bool, model_loaded: bool) -> None:
+        self.embedding_runtime_ready.set(1 if ready else 0)
+        self.embedding_model_loaded.set(1 if model_loaded else 0)
 
     def render(self) -> bytes:
         return generate_latest(self.registry)
