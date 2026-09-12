@@ -1,6 +1,7 @@
 import hashlib
 import math
 from unittest import IsolatedAsyncioTestCase, TestCase
+from unittest.mock import MagicMock, patch
 
 from app.api.embeddings import create_embeddings
 from app.api.embeddings import router as embeddings_router
@@ -11,6 +12,9 @@ from app.embeddings.runtime import (
     EmbeddingRuntime,
     EmbeddingRuntimeError,
     EmbeddingRuntimeState,
+)
+from app.embeddings.sentence_transformers_provider import (
+    SentenceTransformersEmbeddingProvider,
 )
 from app.schemas.embedding import EmbeddingRequest
 from pydantic import ValidationError
@@ -56,8 +60,8 @@ class EmbeddingProfileTests(TestCase):
                 )
             )
 
-    def test_jina_requires_explicit_pinned_revision(self):
-        with self.assertRaisesRegex(EmbeddingProfileError, "pinned revision"):
+    def test_jina_requires_explicit_license_acknowledgement(self):
+        with self.assertRaisesRegex(EmbeddingProfileError, "license acknowledgement"):
             resolve_embedding_profile(
                 EmbeddingSettings(
                     enabled=True,
@@ -65,6 +69,21 @@ class EmbeddingProfileTests(TestCase):
                     model="jinaai/jina-embeddings-v3",
                 )
             )
+
+    def test_jina_maps_retrieval_prompts_when_license_is_acknowledged(self):
+        profile = resolve_embedding_profile(
+            EmbeddingSettings(
+                enabled=True,
+                provider="fake",
+                model="jinaai/jina-embeddings-v3",
+                output_dimension=512,
+                allow_restricted_license=True,
+            )
+        )
+        self.assertEqual(profile.output_dimension, 512)
+        self.assertEqual(profile.query_prompt_name, "retrieval.query")
+        self.assertEqual(profile.document_prompt_name, "retrieval.passage")
+        self.assertTrue(profile.trust_remote_code)
 
     def test_custom_model_requires_explicit_identity_and_limits(self):
         with self.assertRaisesRegex(EmbeddingProfileError, "pinned revision"):
@@ -159,3 +178,106 @@ class EmbeddingRuntimeTests(IsolatedAsyncioTestCase):
         self.assertEqual(serialized["task"], "retrieval_document")
         self.assertEqual(len(serialized["embeddings"][0]["inputHash"]), 64)
         self.assertEqual(len(serialized["embeddings"][0]["vector"]), 8)
+
+
+class SentenceTransformersProviderTests(TestCase):
+    def test_load_and_encode_use_resolved_runtime_configuration(self):
+        profile = resolve_embedding_profile(
+            EmbeddingSettings(
+                enabled=True,
+                provider="sentence-transformers",
+                model="acme/custom-model",
+                revision="rev-123",
+                device="cpu",
+                dtype="float32",
+                max_length=256,
+                output_dimension=4,
+                normalize=True,
+            )
+        )
+        model = MagicMock()
+        model.encode.return_value = [[0.1, 0.2, 0.3, 0.4]]
+
+        with patch(
+            "sentence_transformers.SentenceTransformer", return_value=model
+        ) as factory:
+            provider = SentenceTransformersEmbeddingProvider(profile)
+            provider.load()
+            result = provider.encode(
+                ["Financial analyst"],
+                task="generic",
+                batch_size=3,
+                max_length=128,
+                output_dimension=4,
+                normalize=True,
+            )
+
+        factory.assert_called_once()
+        kwargs = factory.call_args.kwargs
+        self.assertEqual(factory.call_args.args, ("acme/custom-model",))
+        self.assertEqual(kwargs["device"], "cpu")
+        self.assertEqual(kwargs["revision"], "rev-123")
+        self.assertEqual(kwargs["truncate_dim"], 4)
+        self.assertEqual(kwargs["model_kwargs"]["dtype"].__str__(), "torch.float32")
+        self.assertEqual(model.max_seq_length, 128)
+        model.encode.assert_called_once_with(
+            ["Financial analyst"],
+            batch_size=3,
+            show_progress_bar=False,
+            convert_to_numpy=True,
+            convert_to_tensor=False,
+            normalize_embeddings=True,
+            truncate_dim=4,
+        )
+        self.assertEqual(result.vectors, [[0.1, 0.2, 0.3, 0.4]])
+
+    def test_jina_retrieval_task_uses_task_adapter_and_prompt(self):
+        profile = resolve_embedding_profile(
+            EmbeddingSettings(
+                enabled=True,
+                provider="sentence-transformers",
+                model="jinaai/jina-embeddings-v3",
+                revision="ab036b023d30b4d1138c4c3bfa9f0c445ab455d6",
+                device="cpu",
+                output_dimension=512,
+                allow_restricted_license=True,
+            )
+        )
+        provider = SentenceTransformersEmbeddingProvider(profile)
+        model = MagicMock()
+        model.encode.return_value = [[0.1]]
+        provider.model = model
+
+        provider.encode(
+            ["Ứng viên kế toán"],
+            task="retrieval_query",
+            batch_size=1,
+            max_length=512,
+            output_dimension=512,
+            normalize=True,
+        )
+
+        self.assertEqual(
+            model.encode.call_args.kwargs["prompt_name"], "retrieval.query"
+        )
+        self.assertEqual(model.encode.call_args.kwargs["task"], "retrieval.query")
+
+    def test_explicit_cuda_device_fails_when_cuda_is_unavailable(self):
+        profile = resolve_embedding_profile(
+            EmbeddingSettings(
+                enabled=True,
+                provider="sentence-transformers",
+                model="acme/custom-model",
+                revision="rev-123",
+                device="cuda",
+                max_length=128,
+                output_dimension=4,
+            )
+        )
+        provider = SentenceTransformersEmbeddingProvider(profile)
+
+        with (
+            patch("torch.cuda.is_available", return_value=False),
+            self.assertRaisesRegex(RuntimeError, "CUDA is unavailable"),
+        ):
+            provider.load()

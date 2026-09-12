@@ -13,6 +13,8 @@ class EmbeddingModelProfile:
     trust_remote_code: bool
     license_name: str
     commercial_use_note: str | None = None
+    query_prompt_name: str | None = None
+    document_prompt_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +32,8 @@ class ResolvedEmbeddingProfile:
     trust_remote_code: bool
     license_name: str
     commercial_use_note: str | None
+    query_prompt_name: str | None
+    document_prompt_name: str | None
 
 
 BGE_M3 = EmbeddingModelProfile(
@@ -44,7 +48,7 @@ BGE_M3 = EmbeddingModelProfile(
 
 JINA_EMBEDDINGS_V3 = EmbeddingModelProfile(
     model="jinaai/jina-embeddings-v3",
-    revision=None,
+    revision="ab036b023d30b4d1138c4c3bfa9f0c445ab455d6",
     default_dimension=1024,
     supported_dimensions=(32, 64, 128, 256, 512, 768, 1024),
     max_length=8192,
@@ -54,6 +58,8 @@ JINA_EMBEDDINGS_V3 = EmbeddingModelProfile(
         "Public model license is non-commercial; production/commercial deployment "
         "requires appropriate licensing rights."
     ),
+    query_prompt_name="retrieval.query",
+    document_prompt_name="retrieval.passage",
 )
 
 KNOWN_PROFILES = {
@@ -123,10 +129,15 @@ def resolve_embedding_profile(settings: EmbeddingSettings) -> ResolvedEmbeddingP
         if settings.trust_remote_code is not None
         else known.trust_remote_code
     )
-    if known is JINA_EMBEDDINGS_V3 and not trust_remote_code:
-        raise EmbeddingProfileError(
-            "jinaai/jina-embeddings-v3 currently requires trust_remote_code=true"
-        )
+    if known is JINA_EMBEDDINGS_V3:
+        if not trust_remote_code:
+            raise EmbeddingProfileError(
+                "jinaai/jina-embeddings-v3 currently requires trust_remote_code=true"
+            )
+        if not settings.allow_restricted_license:
+            raise EmbeddingProfileError(
+                "jinaai/jina-embeddings-v3 requires explicit restricted-license acknowledgement"
+            )
 
     profile = replace(known, revision=revision)
     return ResolvedEmbeddingProfile(
@@ -143,4 +154,6 @@ def resolve_embedding_profile(settings: EmbeddingSettings) -> ResolvedEmbeddingP
         trust_remote_code=trust_remote_code,
         license_name=profile.license_name,
         commercial_use_note=profile.commercial_use_note,
+        query_prompt_name=profile.query_prompt_name,
+        document_prompt_name=profile.document_prompt_name,
     )

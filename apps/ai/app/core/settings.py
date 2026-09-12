@@ -32,6 +32,7 @@ class EmbeddingSettings(BaseSettings):
         default_factory=lambda: Path(os.getenv("HF_HOME", ".cache/huggingface"))
     )
     trust_remote_code: bool | None = None
+    allow_restricted_license: bool = False
 
 
 embedding_settings = EmbeddingSettings()
