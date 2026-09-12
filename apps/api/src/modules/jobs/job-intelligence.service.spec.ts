@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it, jest } from '@jest/globals';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { AiClientService } from '../../infrastructure/ai/ai-client.service';
+import type { AiRunPolicyService } from '../../infrastructure/ai/ai-run-policy.service';
 import type { AiPipelineVersionsRepository } from '../../infrastructure/ai/repositories/ai-pipeline-versions.repository';
 import type { PrismaService } from '../../infrastructure/database/prisma.service';
 import type { SkillDictionaryService } from '../skills/skill-dictionary.service';
@@ -161,10 +162,16 @@ function createService(
   const completed = run();
   const findByIdWithPipeline = jest.fn(async () => completed);
   const extractJobIntelligence = jest.fn(async () => intelligence);
+  const isStale = jest.fn(() => false);
+  const staleFailure = jest.fn(() => ({
+    code: 'AI_RUN_STALE',
+    message: 'AI run exceeded the recovery threshold',
+  }));
 
   const service = new JobIntelligenceService(
     { $transaction: transaction } as unknown as PrismaService,
     { extractJobIntelligence } as unknown as AiClientService,
+    { isStale, staleFailure } as unknown as AiRunPolicyService,
     { findActiveByCodeAndType } as unknown as AiPipelineVersionsRepository,
     { prepare: prepareDictionary } as unknown as SkillDictionaryService,
     { lockActiveOwnedById, findActiveOwnedById } as unknown as JobsRepository,
@@ -201,6 +208,8 @@ function createService(
       markFailed,
       findByIdWithPipeline,
       extractJobIntelligence,
+      isStale,
+      staleFailure,
     },
   };
 }
@@ -275,6 +284,44 @@ describe('JobIntelligenceService', () => {
       service.analyze(companyId, jobId, jobVersionId, userId, { force: true }),
     ).resolves.toEqual({ run: processing, reused: true });
     expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('fails a stale in-flight run and creates a replacement', async () => {
+    const stale = run({ status: 'PROCESSING', completedAt: null });
+    const { service, mocks } = createService({ latest: stale });
+    mocks.isStale.mockReturnValue(true);
+
+    await expect(
+      service.analyze(companyId, jobId, jobVersionId, userId),
+    ).resolves.toMatchObject({ reused: false });
+    expect(mocks.markFailed).toHaveBeenCalledWith(
+      stale.id,
+      {
+        errorCode: 'AI_RUN_STALE',
+        errorMessage: 'AI run exceeded the recovery threshold',
+      },
+      expect.anything(),
+    );
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.extractJobIntelligence).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails a stale orphan even when the current source identity changed', async () => {
+    const stale = run({
+      status: 'PROCESSING',
+      completedAt: null,
+      sourceHash: hashJson(sourceSnapshot({ description: 'Old description' })),
+    });
+    const { service, mocks } = createService({ latest: stale });
+    mocks.isStale.mockReturnValue(true);
+
+    await service.analyze(companyId, jobId, jobVersionId, userId);
+    expect(mocks.markFailed).toHaveBeenCalledWith(
+      stale.id,
+      expect.objectContaining({ errorCode: 'AI_RUN_STALE' }),
+      expect.anything(),
+    );
+    expect(mocks.create).toHaveBeenCalledTimes(1);
   });
 
   it('creates a new run when draft source changes without changing JobVersion id', async () => {

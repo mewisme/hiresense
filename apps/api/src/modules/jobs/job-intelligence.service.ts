@@ -9,6 +9,7 @@ import {
 import type { Prisma } from '../../generated/prisma/client';
 import { AiClientError } from '../../infrastructure/ai/ai-client.error';
 import { AiClientService } from '../../infrastructure/ai/ai-client.service';
+import { AiRunPolicyService } from '../../infrastructure/ai/ai-run-policy.service';
 import { AiPipelineVersionsRepository } from '../../infrastructure/ai/repositories/ai-pipeline-versions.repository';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { SkillDictionaryService } from '../skills/skill-dictionary.service';
@@ -36,6 +37,7 @@ export class JobIntelligenceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly aiClientService: AiClientService,
+    private readonly aiRunPolicyService: AiRunPolicyService,
     private readonly aiPipelineVersionsRepository: AiPipelineVersionsRepository,
     private readonly skillDictionaryService: SkillDictionaryService,
     private readonly jobsRepository: JobsRepository,
@@ -147,10 +149,23 @@ export class JobIntelligenceService {
       const identityMatches =
         latest?.sourceHash === identity.sourceHash &&
         latest.dictionaryHash === identity.dictionaryHash;
+      const staleInFlight = latest
+        ? this.aiRunPolicyService.isStale(latest)
+        : false;
+
+      if (latest && staleInFlight) {
+        const failure = this.aiRunPolicyService.staleFailure();
+        await this.jobIntelligenceRunsRepository.markFailed(
+          latest.id,
+          { errorCode: failure.code, errorMessage: failure.message },
+          tx,
+        );
+      }
 
       if (
         latest &&
         identityMatches &&
+        !staleInFlight &&
         (['PENDING', 'PROCESSING'].includes(latest.status) ||
           (!force && latest.status === 'SUCCEEDED'))
       ) {

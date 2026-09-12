@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import { describe, expect, it, jest } from '@jest/globals';
 import type { AiClientService } from '../../infrastructure/ai/ai-client.service';
+import type { AiRunPolicyService } from '../../infrastructure/ai/ai-run-policy.service';
 import type { AiPipelineVersionsRepository } from '../../infrastructure/ai/repositories/ai-pipeline-versions.repository';
 import type { PrismaService } from '../../infrastructure/database/prisma.service';
 import type { FileStorageService } from '../files/file-storage.service';
@@ -44,6 +45,11 @@ function createService(latest: { id: string; status: string }) {
   const createExperiences = jest.fn();
   const createEducations = jest.fn();
   const open = jest.fn();
+  const isStale = jest.fn(() => false);
+  const staleFailure = jest.fn(() => ({
+    code: 'AI_RUN_STALE',
+    message: 'AI run exceeded the recovery threshold',
+  }));
 
   findLatestByResumeVersionAndPipeline.mockResolvedValue(latest as never);
   findByIdWithResult.mockResolvedValue(latest as never);
@@ -57,6 +63,7 @@ function createService(latest: { id: string; status: string }) {
       extractResumeText,
       extractResumeIntelligence,
     } as unknown as AiClientService,
+    { isStale, staleFailure } as unknown as AiRunPolicyService,
     { open } as unknown as FileStorageService,
     {
       findActiveByCodeAndType: jest.fn(async () => pipeline),
@@ -97,6 +104,8 @@ function createService(latest: { id: string; status: string }) {
     createExperiences,
     createEducations,
     open,
+    isStale,
+    staleFailure,
   };
 }
 
@@ -201,5 +210,73 @@ describe('ResumeParsingService reparse lifecycle', () => {
     ).resolves.toEqual({ parseRun: processing, reused: true });
     expect(create).not.toHaveBeenCalled();
     expect(markProcessing).not.toHaveBeenCalled();
+  });
+
+  it('fails a stale in-flight run and replaces it with a new run', async () => {
+    const stale = {
+      id: '0198c8e8-0000-7000-8000-000000000005',
+      status: 'PROCESSING',
+    };
+    const next = {
+      id: '0198c8e8-0000-7000-8000-000000000007',
+      status: 'PENDING',
+    };
+    const completed = { ...next, status: 'SUCCEEDED' };
+    const mocks = createService(stale);
+    mocks.isStale.mockReturnValue(true);
+    mocks.create.mockResolvedValue(next as never);
+    mocks.findLatestByResumeVersionAndPipeline
+      .mockResolvedValueOnce(stale as never)
+      .mockResolvedValueOnce(next as never);
+    mocks.findByIdWithResult.mockResolvedValue(completed as never);
+    mocks.open.mockResolvedValue({
+      stream: Readable.from([Buffer.from('pdf')]),
+    } as never);
+    mocks.extractResumeText.mockResolvedValue({
+      text: 'Resume',
+      pageCount: 1,
+      textLength: 6,
+      warnings: [],
+    } as never);
+    mocks.prepareDictionary.mockResolvedValue({
+      skills: [],
+      aliases: [],
+      canonicalById: new Map(),
+    } as never);
+    mocks.extractResumeIntelligence.mockResolvedValue({
+      version: '2',
+      detectedLanguage: 'en',
+      sections: [],
+      skills: [],
+      experiences: [],
+      educations: [],
+      experienceSummary: { summedMonths: 0, uniqueMonths: 0 },
+      warnings: [],
+    } as never);
+    mocks.resolveMatches.mockReturnValue([] as never);
+    mocks.createSkills.mockResolvedValue(undefined as never);
+    mocks.createExperiences.mockResolvedValue(undefined as never);
+    mocks.createEducations.mockResolvedValue(undefined as never);
+
+    await expect(
+      mocks.service.parseForCandidate(
+        source.resumeId,
+        source.id,
+        '0198c8e8-0000-7000-8000-000000000006',
+      ),
+    ).resolves.toEqual({ parseRun: completed, reused: false });
+    expect(mocks.markFailed).toHaveBeenCalledWith(
+      stale.id,
+      {
+        errorCode: 'AI_RUN_STALE',
+        errorMessage: 'AI run exceeded the recovery threshold',
+      },
+      expect.anything(),
+    );
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.markProcessing).toHaveBeenCalledWith(
+      next.id,
+      expect.any(Date),
+    );
   });
 });

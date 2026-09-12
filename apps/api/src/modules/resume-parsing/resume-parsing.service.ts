@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { AiClientError } from '../../infrastructure/ai/ai-client.error';
 import { AiClientService } from '../../infrastructure/ai/ai-client.service';
+import { AiRunPolicyService } from '../../infrastructure/ai/ai-run-policy.service';
 import { AiPipelineVersionsRepository } from '../../infrastructure/ai/repositories/ai-pipeline-versions.repository';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { FileStorageService } from '../files/file-storage.service';
@@ -30,6 +31,7 @@ export class ResumeParsingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly aiClientService: AiClientService,
+    private readonly aiRunPolicyService: AiRunPolicyService,
     private readonly fileStorageService: FileStorageService,
     private readonly aiPipelineVersionsRepository: AiPipelineVersionsRepository,
     private readonly resumeParsingSourceRepository: ResumeParsingSourceRepository,
@@ -146,9 +148,22 @@ export class ResumeParsingService {
           pipeline.id,
           tx,
         );
+      const staleInFlight = latest
+        ? this.aiRunPolicyService.isStale(latest)
+        : false;
+
+      if (latest && staleInFlight) {
+        const failure = this.aiRunPolicyService.staleFailure();
+        await this.resumeParseRunsRepository.markFailed(
+          latest.id,
+          { errorCode: failure.code, errorMessage: failure.message },
+          tx,
+        );
+      }
 
       if (
         latest &&
+        !staleInFlight &&
         (['PENDING', 'PROCESSING'].includes(latest.status) ||
           (!force && latest.status === 'SUCCEEDED'))
       ) {
