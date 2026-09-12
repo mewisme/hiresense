@@ -57,6 +57,7 @@ services:
       EMBEDDING_MODEL_CACHE_DIR: /models/huggingface
       EMBEDDING_TRUST_REMOTE_CODE: ${EMBEDDING_TRUST_REMOTE_CODE:-false}
       EMBEDDING_ALLOW_RESTRICTED_LICENSE: ${EMBEDDING_ALLOW_RESTRICTED_LICENSE:-false}
+      LOG_LEVEL: ${AI_LOG_LEVEL:-INFO}
     volumes:
       - ai_model_cache:/models
     healthcheck:
@@ -82,6 +83,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 4000
+      LOG_LEVEL: ${API_LOG_LEVEL:-info}
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-hiresense}?schema=public
       AI_SERVICE_URL: http://ai:8000
       AI_SERVICE_TIMEOUT_MS: ${AI_SERVICE_TIMEOUT_MS:-30000}
