@@ -114,14 +114,14 @@ export function RecruiterApplicationResultView({
     setError(null);
     try {
       setResult(
-        await apiRequest<ApplicationMatchRunResponse>(`${basePath}/matching/runs`, {
+        await apiRequest<ApplicationMatchRunResponse>(`${basePath}/matching/hybrid-runs`, {
           method: 'POST',
         }),
       );
       toast.add({
         type: 'success',
         title: 'Analysis complete',
-        description: 'The current baseline match result has been refreshed.',
+        description: 'The current evidence-backed match result has been refreshed.',
       });
     } catch (runError) {
       setError(

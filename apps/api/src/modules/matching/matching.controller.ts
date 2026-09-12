@@ -22,6 +22,7 @@ export class MatchingController {
         applicationId,
         user.id,
       ),
+      { includeDiagnostics: true },
     );
   }
 
@@ -37,6 +38,7 @@ export class MatchingController {
         applicationId,
         user.id,
       ),
+      { includeDiagnostics: true },
     );
   }
 
@@ -52,6 +54,7 @@ export class MatchingController {
         applicationId,
         user.id,
       ),
+      { includeDiagnostics: true },
     );
   }
 
@@ -67,6 +70,7 @@ export class MatchingController {
         applicationId,
         user.id,
       ),
+      { includeDiagnostics: true },
     );
   }
 
@@ -84,6 +88,7 @@ export class MatchingController {
         matchRunId,
         user.id,
       ),
+      { includeDiagnostics: true },
     );
   }
 }

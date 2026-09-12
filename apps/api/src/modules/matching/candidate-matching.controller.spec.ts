@@ -19,9 +19,9 @@ describe('CandidateMatchingController', () => {
       createdAt: new Date('2026-08-27T00:00:00.000Z'),
       pipelineVersion: {
         id: 'pipeline',
-        code: 'baseline-match-v1',
+        code: 'matching-hybrid-v2',
         pipelineType: 'MATCHING',
-        semanticVersion: '1.0.0',
+        semanticVersion: '2.0.0',
         codeRevision: null,
       },
       resumeParseRun: {
@@ -33,7 +33,29 @@ describe('CandidateMatchingController', () => {
         completedAt: null,
         createdAt: new Date('2026-08-27T00:00:00.000Z'),
       },
-      components: [],
+      components: [
+        {
+          id: 'component',
+          matchRunId: 'run',
+          componentCode: 'SKILL_SEMANTIC',
+          rawScore: { toString: () => '72' },
+          weight: { toString: () => '0.15' },
+          weightedScore: { toString: () => '10.8' },
+          details: {
+            status: 'SCORED',
+            sourceIdentity: {
+              semanticProfile: {
+                provider: 'sentence-transformers',
+                model: 'BAAI/bge-m3',
+                revision: 'secret-revision',
+                outputDimension: 1024,
+                configHash: 'a'.repeat(64),
+              },
+            },
+          },
+          createdAt: new Date('2026-08-27T00:00:01.000Z'),
+        },
+      ],
       skillResults: [],
     }));
     const controller = new CandidateMatchingController({
@@ -59,7 +81,9 @@ describe('CandidateMatchingController', () => {
         id: 'run',
         applicationId: 'application',
         overallScore: 82.5,
+        explainability: expect.objectContaining({ semanticModel: null }),
       }),
     );
+    expect(result.components[0]?.details).toBeNull();
   });
 });

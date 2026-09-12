@@ -56,10 +56,80 @@ function formatDate(value: string | null) {
     : '—';
 }
 
+type MatchComponent = ApplicationMatchRunResponse['components'][number];
+type MatchSkill = ApplicationMatchRunResponse['skills'][number];
+
+function ComponentExplanation({ component }: { component: MatchComponent }) {
+  const explanation = component.explanation;
+  if (component.rawScore == null)
+    return (
+      <p className="mt-3 text-xs text-muted-foreground">
+        {explanation.status === 'NOT_APPLICABLE'
+          ? 'Not applicable for this CV; its weight is redistributed across scored components.'
+          : 'Not enough structured evidence to score this component; it is not treated as zero.'}
+      </p>
+    );
+  if (explanation.semantic)
+    return (
+      <p className="mt-3 text-xs text-muted-foreground">
+        {explanation.semantic.matchedCount} matched · {explanation.semantic.partialCount} partial ·{' '}
+        {explanation.semantic.unknownCount} unknown from {explanation.semantic.evaluatedCount}{' '}
+        semantic checks
+      </p>
+    );
+  if (explanation.experience)
+    return (
+      <p className="mt-3 text-xs text-muted-foreground">
+        {explanation.experience.knownExperienceMonths == null
+          ? 'Experience duration could not be quantified.'
+          : `${explanation.experience.knownExperienceMonths} mo unique experience${explanation.experience.requiredMinMonths == null ? '' : ` · ${explanation.experience.requiredMinMonths} mo required`}`}
+      </p>
+    );
+  if (explanation.education)
+    return (
+      <p className="mt-3 text-xs text-muted-foreground">
+        {explanation.education.highestDegree ?? 'Degree not normalized'}
+        {explanation.education.requiredMinDegree
+          ? ` · ${explanation.education.requiredMinDegree} required`
+          : ''}
+      </p>
+    );
+  return null;
+}
+
+function SkillEvidence({
+  skill,
+  audience,
+}: {
+  skill: MatchSkill;
+  audience: 'candidate' | 'recruiter';
+}) {
+  if (skill.evidenceText)
+    return (
+      <>
+        {skill.resumeSkill ? (
+          <span className="font-medium text-foreground">{skill.resumeSkill.name} — </span>
+        ) : null}
+        <span>{skill.evidenceText}</span>
+      </>
+    );
+  if (skill.status === 'UNKNOWN')
+    return audience === 'recruiter'
+      ? 'No compatible structured CV evidence was available; review the source CV manually.'
+      : 'The submitted CV did not provide enough structured evidence to evaluate this requirement.';
+  if (skill.status === 'MISSING')
+    return audience === 'recruiter'
+      ? 'No matching evidence met the configured threshold. This is a review signal, not proof that the candidate lacks the capability.'
+      : 'No matching evidence in the submitted CV met the analysis threshold.';
+  return 'No supporting evidence text was recorded for this requirement.';
+}
+
 export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
   const matched = result.skills.filter((skill) => skill.status === 'MATCHED').length;
   const partial = result.skills.filter((skill) => skill.status === 'PARTIAL').length;
+  const unknown = result.skills.filter((skill) => skill.status === 'UNKNOWN').length;
   const missing = result.skills.filter((skill) => skill.status === 'MISSING').length;
+  const isHybrid = result.explainability.kind === 'HYBRID';
 
   return (
     <section className="space-y-6">
@@ -80,8 +150,8 @@ export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
               </AlertTitle>
               <AlertDescription>
                 {audience === 'recruiter'
-                  ? 'Use this result as supporting evidence. HireSense does not automatically hire or reject candidates.'
-                  : 'This score summarizes how the submitted CV matches the structured job requirements.'}
+                  ? 'This is a decision-support fit score, not a hiring probability. Review the requirement evidence before making a decision.'
+                  : 'This score summarizes evidence from the submitted CV against structured job requirements. It is not a hiring decision or probability.'}
               </AlertDescription>
             </Alert>
           </CardContent>
@@ -90,15 +160,31 @@ export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
           <CardHeader>
             <CardTitle>Score breakdown</CardTitle>
             <CardDescription>
-              Deterministic V1 components and their configured contribution.
+              {isHybrid
+                ? 'Deterministic constraints and semantic fallback evidence with effective weights.'
+                : 'Deterministic V1 components and their configured contribution.'}
             </CardDescription>
             <CardAction>
-              <Badge variant="outline">
-                {result.pipeline.code} · v{result.pipeline.semanticVersion}
-              </Badge>
+              <div className="flex items-center gap-2">
+                {audience === 'recruiter' && result.explainability.semanticModel ? (
+                  <Tooltip>
+                    <TooltipTrigger render={<Badge variant="secondary" className="cursor-help" />}>
+                      {result.explainability.semanticModel.model.replace(/^.*\//, '')} ·{' '}
+                      {result.explainability.semanticModel.outputDimension}d
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {result.explainability.semanticModel.provider} · revision{' '}
+                      {result.explainability.semanticModel.revision.slice(0, 12)}
+                    </TooltipContent>
+                  </Tooltip>
+                ) : null}
+                <Badge variant="outline">
+                  {result.pipeline.code} · v{result.pipeline.semanticVersion}
+                </Badge>
+              </div>
             </CardAction>
           </CardHeader>
-          <CardContent className="grid gap-4 lg:grid-cols-3">
+          <CardContent className="grid gap-4 lg:grid-cols-2 xl:grid-cols-4">
             {result.components.map((component) => (
               <div key={component.id} className="rounded-lg border p-4">
                 <div className="mb-2 flex items-center justify-between gap-3">
@@ -115,7 +201,13 @@ export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
                   }
                 />
                 <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Weight {(component.weight * 100).toFixed(0)}%</span>
+                  <span>
+                    Weight {(component.weight * 100).toFixed(0)}%
+                    {component.explanation.configuredWeight != null &&
+                    Math.abs(component.explanation.configuredWeight - component.weight) > 0.0001
+                      ? ` of ${(component.explanation.configuredWeight * 100).toFixed(0)}% configured`
+                      : ''}
+                  </span>
                   <Tooltip>
                     <TooltipTrigger
                       render={
@@ -127,6 +219,7 @@ export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
                     <TooltipContent>Weighted contribution to the overall score</TooltipContent>
                   </Tooltip>
                 </div>
+                <ComponentExplanation component={component} />
               </div>
             ))}
             {result.components.length === 0 ? (
@@ -138,6 +231,18 @@ export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
         </Card>
       </div>
 
+      {result.explainability.warnings.length > 0 ? (
+        <Alert>
+          <Info />
+          <AlertTitle>Some evidence could not be scored</AlertTitle>
+          <AlertDescription>
+            {audience === 'recruiter'
+              ? 'Review the unavailable components and CV evidence manually; missing structured data is not treated as a zero score.'
+              : 'Some information in the submitted CV could not be evaluated. Missing structured evidence is not treated as proof that a qualification is absent.'}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
       <Card>
         <CardHeader>
           <CardTitle>Requirement evidence</CardTitle>
@@ -147,6 +252,7 @@ export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
           <div className="mt-2 flex gap-2">
             <StatusBadge status="MATCHED" label={`${matched} matched`} />
             <StatusBadge status="PARTIAL" label={`${partial} partial`} />
+            {unknown > 0 ? <StatusBadge status="UNKNOWN" label={`${unknown} unknown`} /> : null}
             <StatusBadge status="MISSING" label={`${missing} missing`} />
           </div>
         </CardHeader>
@@ -170,7 +276,12 @@ export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
                 <TableBody>
                   {result.skills.map((skill) => (
                     <TableRow key={skill.id}>
-                      <TableCell className="font-medium">{skill.requirement.name}</TableCell>
+                      <TableCell className="font-medium">
+                        <div>{skill.requirement.name}</div>
+                        <Badge variant="outline" className="mt-1 text-[10px]">
+                          {skill.signal === 'SEMANTIC' ? 'Semantic evidence' : 'Exact evidence'}
+                        </Badge>
+                      </TableCell>
                       <TableCell>
                         <StatusBadge status={skill.status} label={skill.status.toLowerCase()} />
                       </TableCell>
@@ -180,16 +291,7 @@ export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
                         </Badge>
                       </TableCell>
                       <TableCell className="max-w-lg whitespace-normal text-muted-foreground">
-                        {skill.resumeSkill ? (
-                          <>
-                            <span className="font-medium text-foreground">
-                              {skill.resumeSkill.name}
-                            </span>
-                            {skill.evidenceText ? ` — ${skill.evidenceText}` : ''}
-                          </>
-                        ) : (
-                          'No normalized matching skill was found in the submitted CV.'
-                        )}
+                        <SkillEvidence skill={skill} audience={audience} />
                       </TableCell>
                       <TableCell className="text-right text-muted-foreground">
                         {skill.requirement.minExperienceMonths != null
@@ -340,8 +442,8 @@ export function MatchResultEmpty({
         <EmptyTitle>No analysis result yet</EmptyTitle>
         <EmptyDescription>
           {recruiter
-            ? 'Run the deterministic baseline analysis to create a reproducible score, component breakdown, and requirement evidence. Matching does not run automatically on apply.'
-            : 'Matching is recruiter-triggered in V1. Your score appears here after a recruiter runs the baseline analysis.'}
+            ? 'Run the evidence-backed analysis to create a versioned score, component breakdown, and requirement evidence. Matching does not run automatically on apply.'
+            : 'Your fit analysis appears here after a recruiter runs the evidence-backed matching workflow.'}
         </EmptyDescription>
       </EmptyHeader>
       {recruiter && onRun ? (

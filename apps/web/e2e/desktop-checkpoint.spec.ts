@@ -121,7 +121,7 @@ test('recruiter happy path runs analysis and advances stage', async ({ page }) =
   await expectDesktopLayout(page);
   await page.getByRole('button', { name: 'Run analysis' }).first().click();
   await expect(page.getByText('Overall match')).toBeVisible();
-  await expect(page.getByText('Requirement evidence')).toBeVisible();
+  await expect(page.getByText('Requirement evidence', { exact: true })).toBeVisible();
   await expect(page.getByText('Analysis complete')).toBeVisible();
   await page.getByLabel('Next stage').click();
   await page.getByRole('option', { name: 'Screening' }).click();
@@ -136,7 +136,7 @@ test('candidate sees recruiter-updated stage and explainable result', async ({ p
   await expect(page.getByText('Screening', { exact: true })).toBeVisible();
   await expect(page.getByText('Overall match')).toBeVisible();
   await expect(page.getByText('Score breakdown')).toBeVisible();
-  await expect(page.getByText('Requirement evidence')).toBeVisible();
+  await expect(page.getByText('Requirement evidence', { exact: true })).toBeVisible();
   await expectDesktopLayout(page);
 });
 

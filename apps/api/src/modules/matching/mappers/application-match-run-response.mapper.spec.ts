@@ -177,7 +177,9 @@ describe('toApplicationMatchRunResponse', () => {
     run.skillResults[0].similarityScore = null;
     run.skillResults[0].resumeSkillId = null;
     run.skillResults[0].resumeSkill = null;
-    const response = toApplicationMatchRunResponse(run);
+    const response = toApplicationMatchRunResponse(run, {
+      includeDiagnostics: true,
+    });
     expect(response.overallScore).toBeNull();
     expect(response.components[0]).toMatchObject({
       rawScore: null,
@@ -187,6 +189,110 @@ describe('toApplicationMatchRunResponse', () => {
       similarityScore: null,
       resumeSkill: null,
     });
+  });
+
+  it('preserves a legitimate zero overall score', () => {
+    const run = matchRun();
+    run.overallScore = new Prisma.Decimal('0');
+    expect(toApplicationMatchRunResponse(run).overallScore).toBe(0);
+  });
+
+  it('exposes typed hybrid semantic attribution and model diagnostics', () => {
+    const run = matchRun();
+    run.pipelineVersion.code = 'matching-hybrid-v2';
+    run.pipelineVersion.semanticVersion = '2.0.0';
+    run.skillResults[0].similarityScore = new Prisma.Decimal('0.72');
+    run.components = [
+      {
+        ...run.components[0],
+        componentCode: 'SKILL_SEMANTIC',
+        rawScore: new Prisma.Decimal('72'),
+        weight: new Prisma.Decimal('0.15'),
+        weightedScore: new Prisma.Decimal('10.8'),
+        details: {
+          formulaVersion: 'skill-semantic-cosine-v1',
+          status: 'SCORED',
+          configuredWeight: '0.15',
+          effectiveWeight: '0.15',
+          matchedThreshold: 0.7,
+          partialThreshold: 0.6,
+          evaluatedCount: 1,
+          matchedCount: 1,
+          partialCount: 0,
+          unknownCount: 0,
+          attribution: [
+            {
+              jobVersionSkillId: run.skillResults[0].jobVersionSkillId,
+              status: 'MATCHED',
+              requirementInputHash: 'a'.repeat(64),
+              evidenceInputHash: 'b'.repeat(64),
+            },
+          ],
+          sourceIdentity: {
+            semanticProfile: {
+              provider: 'sentence-transformers',
+              model: 'BAAI/bge-m3',
+              revision: 'revision-1',
+              outputDimension: 1024,
+              configHash: 'c'.repeat(64),
+            },
+          },
+        },
+      },
+    ];
+
+    const response = toApplicationMatchRunResponse(run, {
+      includeDiagnostics: true,
+    });
+    expect(response.explainability).toMatchObject({
+      kind: 'HYBRID',
+      scoreMeaning: 'DECISION_SUPPORT_FIT',
+      semanticModel: {
+        provider: 'sentence-transformers',
+        model: 'BAAI/bge-m3',
+        revision: 'revision-1',
+        outputDimension: 1024,
+      },
+      warnings: [],
+    });
+    expect(response.components[0]).toMatchObject({
+      explanation: {
+        status: 'SCORED',
+        configuredWeight: 0.15,
+        effectiveWeight: 0.15,
+        semantic: {
+          matchedThreshold: 0.7,
+          partialThreshold: 0.6,
+          evaluatedCount: 1,
+          matchedCount: 1,
+          partialCount: 0,
+          unknownCount: 0,
+        },
+      },
+    });
+    expect(response.skills[0].signal).toBe('SEMANTIC');
+  });
+
+  it('omits raw matching diagnostics from the candidate-safe response', () => {
+    const run = matchRun();
+    run.pipelineVersion.code = 'matching-hybrid-v2';
+    run.components[0].details = {
+      status: 'SCORED',
+      sourceIdentity: {
+        semanticProfile: {
+          provider: 'sentence-transformers',
+          model: 'BAAI/bge-m3',
+          revision: 'revision-1',
+          outputDimension: 1024,
+          configHash: 'c'.repeat(64),
+        },
+      },
+    };
+
+    const response = toApplicationMatchRunResponse(run);
+    expect(response.explainability.semanticModel).toBeNull();
+    expect(response.components[0].details).toBeNull();
+    expect(response.components[0].explanation.status).toBe('SCORED');
   });
 
   it('omits malformed persisted resume intelligence', () => {
