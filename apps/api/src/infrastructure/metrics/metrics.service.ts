@@ -3,6 +3,11 @@ import { Counter, Histogram, Registry } from '@prometheus-io/client';
 import type { Request } from 'express';
 
 const HTTP_LABELS = ['method', 'route', 'status_code'] as const;
+const EXTERNAL_PROVIDER_FAILURE_LABELS = [
+  'provider',
+  'operation',
+  'reason',
+] as const;
 const HTTP_DURATION_BUCKETS_SECONDS = [
   0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
 ];
@@ -30,6 +35,12 @@ export class MetricsService {
     buckets: HTTP_DURATION_BUCKETS_SECONDS,
     registers: [this.registry],
   });
+  private readonly externalProviderFailures = new Counter({
+    name: 'hiresense_api_external_provider_failures_total',
+    help: 'Final external provider operation failures after retries are exhausted.',
+    labelNames: EXTERNAL_PROVIDER_FAILURE_LABELS,
+    registers: [this.registry],
+  });
 
   observeHttpRequest(metric: HttpRequestMetric) {
     const labels = {
@@ -39,6 +50,14 @@ export class MetricsService {
     };
     this.httpRequests.inc(labels);
     this.httpRequestDuration.observe(labels, metric.durationSeconds);
+  }
+
+  observeExternalProviderFailure(
+    provider: string,
+    operation: string,
+    reason: string,
+  ) {
+    this.externalProviderFailures.inc({ provider, operation, reason });
   }
 
   render() {

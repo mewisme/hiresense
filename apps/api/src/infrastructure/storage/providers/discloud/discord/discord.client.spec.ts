@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { ConfigService } from '@nestjs/config';
+import { MetricsService } from '../../../../metrics/metrics.service';
 import { DiscordClient } from './discord.client';
 import { DiscordAttachmentGoneError } from './discord.errors';
 
@@ -51,6 +52,14 @@ function authorization(
   return headers?.Authorization;
 }
 
+function createClient(maxAttempts = 5) {
+  const metrics = new MetricsService();
+  return {
+    client: new DiscordClient(createConfigService(maxAttempts), metrics),
+    metrics,
+  };
+}
+
 describe('DiscordClient', () => {
   afterEach(() => jest.restoreAllMocks());
 
@@ -61,7 +70,7 @@ describe('DiscordClient', () => {
       .mockResolvedValueOnce(uploadResponse('message-2', 'attachment-2'))
       .mockResolvedValueOnce(uploadResponse('message-3', 'attachment-3'))
       .mockResolvedValueOnce(uploadResponse('message-4', 'attachment-4'));
-    const client = new DiscordClient(createConfigService());
+    const { client } = createClient();
 
     await client.uploadChunk('1.chunk', Buffer.from('1'));
     await client.uploadChunk('2.chunk', Buffer.from('2'));
@@ -79,7 +88,7 @@ describe('DiscordClient', () => {
       .mockResolvedValueOnce(new Response('failed-a', { status: 500 }))
       .mockResolvedValueOnce(new Response('failed-b', { status: 502 }))
       .mockResolvedValueOnce(uploadResponse('message-1', 'attachment-1'));
-    const client = new DiscordClient(createConfigService());
+    const { client, metrics } = createClient();
 
     await expect(
       client.uploadChunk('chunk.bin', Buffer.from('abc')),
@@ -92,6 +101,7 @@ describe('DiscordClient', () => {
       'Bot token-b',
       'Bot token-c',
     ]);
+    await expect(metrics.render()).resolves.not.toContain('provider="discord"');
   });
 
   it('moves to the next bot when the current bot is rate limited', async () => {
@@ -104,7 +114,7 @@ describe('DiscordClient', () => {
         }),
       )
       .mockResolvedValueOnce(uploadResponse('message-1', 'attachment-1'));
-    const client = new DiscordClient(createConfigService());
+    const { client } = createClient();
 
     await client.uploadChunk('chunk.bin', Buffer.from('abc'));
     expect([0, 1].map((index) => authorization(fetchMock, index))).toEqual([
@@ -120,7 +130,7 @@ describe('DiscordClient', () => {
       .mockResolvedValueOnce(new Response('failed-b', { status: 500 }))
       .mockResolvedValueOnce(new Response('failed-c', { status: 500 }))
       .mockResolvedValueOnce(uploadResponse('message-1', 'attachment-1'));
-    const client = new DiscordClient(createConfigService());
+    const { client } = createClient();
 
     await client.uploadChunk('chunk.bin', Buffer.from('abc'));
     expect(
@@ -134,12 +144,15 @@ describe('DiscordClient', () => {
       .mockResolvedValueOnce(new Response('failed-a', { status: 500 }))
       .mockResolvedValueOnce(new Response('failed-b', { status: 500 }))
       .mockResolvedValueOnce(new Response('failed-c', { status: 500 }));
-    const client = new DiscordClient(createConfigService(3));
+    const { client, metrics } = createClient(3);
 
     await expect(
       client.uploadChunk('chunk.bin', Buffer.from('abc')),
     ).rejects.toThrow();
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    await expect(metrics.render()).resolves.toContain(
+      'hiresense_api_external_provider_failures_total{provider="discord",operation="upload_chunk",reason="server_error"} 1',
+    );
   });
 
   it('reads a message with any available bot and finds the exact attachment', async () => {
@@ -166,7 +179,7 @@ describe('DiscordClient', () => {
           { status: 200, headers: { 'content-type': 'application/json' } },
         ),
       );
-    const client = new DiscordClient(createConfigService());
+    const { client } = createClient();
 
     await expect(
       client.getAttachmentUrl('message-1', 'attachment-b'),
@@ -184,11 +197,14 @@ describe('DiscordClient', () => {
         headers: { 'content-type': 'application/json' },
       }),
     );
-    const client = new DiscordClient(createConfigService());
+    const { client, metrics } = createClient();
 
     await expect(
       client.getAttachmentUrl('message-1', 'missing'),
     ).rejects.toBeInstanceOf(DiscordAttachmentGoneError);
+    await expect(metrics.render()).resolves.toContain(
+      'hiresense_api_external_provider_failures_total{provider="discord",operation="get_attachment_url",reason="attachment_gone"} 1',
+    );
   });
 
   it('deletes a message with another available bot when one bot cannot delete it', async () => {
@@ -198,7 +214,7 @@ describe('DiscordClient', () => {
         new Response('missing permission', { status: 403 }),
       )
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
-    const client = new DiscordClient(createConfigService());
+    const { client } = createClient();
 
     await expect(client.deleteMessage('message-1')).resolves.toBeUndefined();
     expect([0, 1].map((index) => authorization(fetchMock, index))).toEqual([

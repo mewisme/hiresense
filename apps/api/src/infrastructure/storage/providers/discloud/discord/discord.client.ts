@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { DiscloudBotConfig } from '../../../../../config/storage.config';
+import { MetricsService } from '../../../../metrics/metrics.service';
 import { DiscordApiError, DiscordAttachmentGoneError } from './discord.errors';
 import type { DiscordMessage, DiscordUploadResult } from './discord.types';
 import { Logger } from '@nestjs/common';
@@ -19,7 +20,10 @@ export class DiscordClient {
   private nextBotIndex = 0;
   private readonly logger = new Logger(DiscordClient.name);
 
-  constructor(configService: ConfigService) {
+  constructor(
+    configService: ConfigService,
+    private readonly metricsService: MetricsService,
+  ) {
     this.baseUrl = configService
       .getOrThrow<string>('storage.discloud.apiBaseUrl')
       .replace(/\/+$/, '');
@@ -90,6 +94,7 @@ export class DiscordClient {
       }
     }
 
+    this.recordFailure('upload_chunk', lastError);
     if (lastError instanceof Error) throw lastError;
     throw new Error(`Discord upload failed after ${this.maxAttempts} attempts`);
   }
@@ -98,45 +103,76 @@ export class DiscordClient {
     messageId: string,
     attachmentId: string,
   ): Promise<string> {
-    const response = await this.executeAcrossBots(
-      (bot) =>
-        this.fetchWithTimeout(
-          `${this.baseUrl}/channels/${this.channelId}/messages/${messageId}`,
-          {
-            method: 'GET',
-            headers: { Authorization: `Bot ${bot.token}` },
-          },
-        ),
-      `Failed to read Discord message ${messageId}`,
-      [404],
-    );
+    try {
+      const response = await this.executeAcrossBots(
+        (bot) =>
+          this.fetchWithTimeout(
+            `${this.baseUrl}/channels/${this.channelId}/messages/${messageId}`,
+            {
+              method: 'GET',
+              headers: { Authorization: `Bot ${bot.token}` },
+            },
+          ),
+        `Failed to read Discord message ${messageId}`,
+        [404],
+      );
 
-    if (response.status === 404)
-      throw new DiscordAttachmentGoneError(messageId);
+      if (response.status === 404)
+        throw new DiscordAttachmentGoneError(messageId);
 
-    const message = await this.readMessage(response);
-    const attachment = message.attachments.find(
-      (item) => item.id === attachmentId,
-    );
-    if (!attachment) throw new DiscordAttachmentGoneError(messageId);
-    return attachment.url;
+      const message = await this.readMessage(response);
+      const attachment = message.attachments.find(
+        (item) => item.id === attachmentId,
+      );
+      if (!attachment) throw new DiscordAttachmentGoneError(messageId);
+      return attachment.url;
+    } catch (error) {
+      this.recordFailure('get_attachment_url', error);
+      throw error;
+    }
   }
 
   async deleteMessage(messageId: string): Promise<void> {
-    const response = await this.executeAcrossBots(
-      (bot) =>
-        this.fetchWithTimeout(
-          `${this.baseUrl}/channels/${this.channelId}/messages/${messageId}`,
-          {
-            method: 'DELETE',
-            headers: { Authorization: `Bot ${bot.token}` },
-          },
-        ),
-      `Failed to delete Discord message ${messageId}`,
-      [404],
-    );
+    try {
+      const response = await this.executeAcrossBots(
+        (bot) =>
+          this.fetchWithTimeout(
+            `${this.baseUrl}/channels/${this.channelId}/messages/${messageId}`,
+            {
+              method: 'DELETE',
+              headers: { Authorization: `Bot ${bot.token}` },
+            },
+          ),
+        `Failed to delete Discord message ${messageId}`,
+        [404],
+      );
 
-    if (response.status === 404) return;
+      if (response.status === 404) return;
+    } catch (error) {
+      this.recordFailure('delete_message', error);
+      throw error;
+    }
+  }
+
+  private recordFailure(operation: string, error: unknown): void {
+    this.metricsService.observeExternalProviderFailure(
+      'discord',
+      operation,
+      this.failureReason(error),
+    );
+  }
+
+  private failureReason(error: unknown): string {
+    if (error instanceof DiscordAttachmentGoneError) return 'attachment_gone';
+    if (error instanceof DiscordApiError) {
+      if (error.statusCode === 429) return 'rate_limited';
+      if (error.statusCode >= 500) return 'server_error';
+      if (error.statusCode >= 400) return 'client_error';
+      return 'invalid_response';
+    }
+    if (error instanceof Error && error.name === 'AbortError') return 'timeout';
+    if (error instanceof TypeError) return 'network_error';
+    return 'unknown';
   }
 
   private nextBot(): RuntimeDiscordBot {
