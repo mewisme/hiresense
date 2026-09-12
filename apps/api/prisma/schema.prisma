@@ -42,6 +42,9 @@ model User {
   recruiterProfile             RecruiterProfile?
   createdResumeVersions        ResumeVersion[]           @relation("ResumeVersionCreatedBy")
   requestedJobIntelligenceRuns JobIntelligenceRun[]      @relation("JobIntelligenceRequestedBy")
+  scheduledInterviews          Interview[]               @relation("InterviewScheduledBy")
+  assignedInterviews           Interview[]               @relation("InterviewInterviewer")
+  interviewEvents              InterviewEvent[]          @relation("InterviewEventActor")
   userRoles                    UserRole[]
 
   @@map("users")
@@ -450,6 +453,7 @@ model Application {
   currentMatchRunId  String?                   @map("current_match_run_id") @db.Uuid
   matchRuns          ApplicationMatchRun[]     @relation("ApplicationMatchRuns")
   history            ApplicationStageHistory[]
+  interviews         Interview[]
   candidateProfile   CandidateProfile          @relation(fields: [candidateProfileId], references: [id], onUpdate: NoAction, map: "applications_candidate_profile_id_fk")
   currentMatchRun    ApplicationMatchRun?      @relation("ApplicationCurrentMatchRun", fields: [currentMatchRunId, id], references: [id, applicationId], onUpdate: NoAction, map: "applications_current_match_run_belongs_to_application_fk")
   currentStage       RecruitmentStage          @relation(fields: [currentStageId], references: [id], onUpdate: NoAction, map: "applications_current_stage_id_fk")
@@ -461,6 +465,45 @@ model Application {
   @@index([candidateProfileId, appliedAt(sort: Desc)], map: "applications_candidate_applied_idx")
   @@index([jobId, currentStageId, appliedAt(sort: Desc)], map: "applications_job_stage_applied_idx")
   @@map("applications")
+}
+
+model Interview {
+  id                String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  applicationId     String           @map("application_id") @db.Uuid
+  scheduledByUserId String           @map("scheduled_by_user_id") @db.Uuid
+  interviewerUserId String           @map("interviewer_user_id") @db.Uuid
+  startsAt          DateTime         @map("starts_at") @db.Timestamptz(6)
+  endsAt            DateTime         @map("ends_at") @db.Timestamptz(6)
+  timezone          String
+  status            String           @default("SCHEDULED")
+  cancelledAt       DateTime?        @map("cancelled_at") @db.Timestamptz(6)
+  createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime         @default(now()) @map("updated_at") @db.Timestamptz(6)
+  application       Application      @relation(fields: [applicationId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "interviews_application_id_fk")
+  scheduledBy       User             @relation("InterviewScheduledBy", fields: [scheduledByUserId], references: [id], onUpdate: NoAction, map: "interviews_scheduled_by_user_id_fk")
+  interviewer       User             @relation("InterviewInterviewer", fields: [interviewerUserId], references: [id], onUpdate: NoAction, map: "interviews_interviewer_user_id_fk")
+  events            InterviewEvent[]
+
+  @@index([applicationId, startsAt], map: "interviews_application_starts_idx")
+  @@index([interviewerUserId, startsAt], map: "interviews_interviewer_starts_idx")
+  @@map("interviews")
+}
+
+model InterviewEvent {
+  id          String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  interviewId String    @map("interview_id") @db.Uuid
+  actorUserId String    @map("actor_user_id") @db.Uuid
+  eventType   String    @map("event_type")
+  startsAt    DateTime? @map("starts_at") @db.Timestamptz(6)
+  endsAt      DateTime? @map("ends_at") @db.Timestamptz(6)
+  timezone    String?
+  note        String?
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  interview   Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "interview_events_interview_id_fk")
+  actor       User      @relation("InterviewEventActor", fields: [actorUserId], references: [id], onUpdate: NoAction, map: "interview_events_actor_user_id_fk")
+
+  @@index([interviewId, createdAt], map: "interview_events_interview_created_idx")
+  @@map("interview_events")
 }
 
 model ApplicationStageHistory {

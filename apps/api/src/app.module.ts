@@ -22,6 +22,7 @@ import { ResumesModule } from './modules/resumes/resumes.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { ApplicationsModule } from './modules/applications/applications.module';
 import { MatchingModule } from './modules/matching/matching.module';
+import { InterviewsModule } from './modules/interviews/interviews.module';
 import { HealthController } from './health.controller';
 
 @Module({
@@ -46,6 +47,7 @@ import { HealthController } from './health.controller';
     JobsModule,
     ApplicationsModule,
     MatchingModule,
+    InterviewsModule,
   ],
   controllers: [HealthController],
 })
