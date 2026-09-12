@@ -5,16 +5,64 @@ import { runWithRequestId } from '../../common/request-context';
 import { AiClientError } from './ai-client.error';
 import { AiClientService } from './ai-client.service';
 
-function createService() {
+function createService(timeoutMs = 1000) {
   const config = {
     getOrThrow: jest.fn((key: string) =>
-      key === 'ai.baseUrl' ? 'http://ai:8000/' : 1000,
+      key === 'ai.baseUrl' ? 'http://ai:8000/' : timeoutMs,
     ),
   } as unknown as ConfigService;
   return new AiClientService(config);
 }
 
 describe('AiClientService', () => {
+  it('checks AI readiness through the shared timeout transport', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ status: 'ready' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const service = createService();
+
+    await expect(service.checkReady()).resolves.toBeUndefined();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('http://ai:8000/ready');
+    fetchMock.mockRestore();
+  });
+
+  it('maps an AI readiness timeout to a stable error', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const error = new Error('aborted');
+            error.name = 'AbortError';
+            reject(error);
+          });
+        }),
+    );
+    const service = createService(5);
+
+    await expect(service.checkReady()).rejects.toMatchObject<
+      Partial<AiClientError>
+    >({
+      code: 'AI_TIMEOUT',
+      message: 'AI service request timed out after 5ms',
+    });
+    fetchMock.mockRestore();
+  });
+
+  it('maps an unreachable AI service to a stable unavailable error', async () => {
+    const fetchMock = jest
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new TypeError('connection refused'));
+    const service = createService();
+
+    await expect(service.checkReady()).rejects.toMatchObject<
+      Partial<AiClientError>
+    >({ code: 'AI_UNAVAILABLE', message: 'connection refused' });
+    fetchMock.mockRestore();
+  });
+
   it('reuses the JSON transport and sends a request id', async () => {
     const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ skills: [] }), {

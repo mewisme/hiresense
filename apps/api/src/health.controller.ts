@@ -1,9 +1,13 @@
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
+import { AiClientService } from './infrastructure/ai/ai-client.service';
 import { PrismaService } from './infrastructure/database/prisma.service';
 
 @Controller('health')
 export class HealthController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly aiClientService: AiClientService,
+  ) {}
 
   @Get()
   check() {
@@ -13,12 +17,14 @@ export class HealthController {
   @Get('ready')
   async ready() {
     try {
-      await this.prisma.$queryRaw`SELECT 1`;
-      return { status: 'ready', dependencies: { database: 'ok' } };
+      await Promise.all([
+        this.prisma.$queryRaw`SELECT 1`,
+        this.aiClientService.checkReady(),
+      ]);
+      return { status: 'ready' };
     } catch {
       throw new ServiceUnavailableException({
         status: 'not_ready',
-        dependencies: { database: 'unavailable' },
       });
     }
   }

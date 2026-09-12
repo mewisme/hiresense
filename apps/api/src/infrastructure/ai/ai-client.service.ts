@@ -43,6 +43,19 @@ export class AiClientService {
     this.timeoutMs = configService.getOrThrow<number>('ai.timeoutMs');
   }
 
+  async checkReady(metadata?: AiRequestMetadata): Promise<void> {
+    const payload = await this.request('/ready', { method: 'GET' }, metadata);
+    if (
+      !payload ||
+      typeof payload !== 'object' ||
+      (payload as Record<string, unknown>).status !== 'ready'
+    )
+      throw new AiClientError(
+        'AI_INVALID_RESPONSE',
+        'AI service returned an invalid readiness response',
+      );
+  }
+
   async extractResumeText(
     input: ExtractResumeTextInput,
     metadata?: AiRequestMetadata,
