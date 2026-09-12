@@ -12,6 +12,7 @@ import type {
 } from '@hiresense/types';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { getRequestId } from '../../common/request-context';
 import { AiClientError } from './ai-client.error';
 import type {
   ExtractResumeTextInput,
@@ -298,7 +299,10 @@ export class AiClientService {
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
     const headers = new Headers(init.headers);
     if (!headers.has('x-request-id'))
-      headers.set('x-request-id', metadata?.requestId ?? randomUUID());
+      headers.set(
+        'x-request-id',
+        metadata?.requestId ?? getRequestId() ?? randomUUID(),
+      );
 
     try {
       const response = await fetch(`${this.baseUrl}${path}`, {

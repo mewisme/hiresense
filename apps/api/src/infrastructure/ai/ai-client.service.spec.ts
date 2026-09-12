@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, jest } from '@jest/globals';
 import type { ConfigService } from '@nestjs/config';
+import { runWithRequestId } from '../../common/request-context';
 import { AiClientError } from './ai-client.error';
 import { AiClientService } from './ai-client.service';
 
@@ -33,6 +34,23 @@ describe('AiClientService', () => {
     expect(new Headers(init?.headers).get('content-type')).toBe(
       'application/json',
     );
+    fetchMock.mockRestore();
+  });
+
+  it('propagates request context when metadata is omitted', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ skills: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const service = createService();
+
+    await runWithRequestId('req-context', () =>
+      service.extractResumeSkills({ text: 'hello', skills: [], aliases: [] }),
+    );
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(new Headers(init?.headers).get('x-request-id')).toBe('req-context');
     fetchMock.mockRestore();
   });
 
