@@ -3,7 +3,7 @@ import math
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import MagicMock, patch
 
-from app.api.embeddings import create_embeddings
+from app.api.embeddings import create_embeddings, get_embedding_profile
 from app.api.embeddings import router as embeddings_router
 from app.core.metrics import AiMetrics
 from app.core.settings import EmbeddingSettings
@@ -230,6 +230,24 @@ class EmbeddingRuntimeTests(IsolatedAsyncioTestCase):
         self.assertEqual(serialized["task"], "retrieval_document")
         self.assertEqual(len(serialized["embeddings"][0]["inputHash"]), 64)
         self.assertEqual(len(serialized["embeddings"][0]["vector"]), 8)
+
+    async def test_profile_endpoint_resolves_identity_without_loading_model(self):
+        runtime = EmbeddingRuntime(fake_settings())
+
+        response = await get_embedding_profile(runtime)
+        serialized = response.model_dump(by_alias=True)
+
+        self.assertEqual(runtime.state, EmbeddingRuntimeState.UNINITIALIZED)
+        self.assertIsNone(runtime.provider)
+        self.assertEqual(serialized["model"], "test/fake-embeddings")
+        self.assertEqual(serialized["outputDimension"], 8)
+        self.assertEqual(len(serialized["configHash"]), 64)
+        self.assertTrue(
+            any(
+                getattr(route, "path", None) == "/embeddings/profile"
+                for route in embeddings_router.routes
+            )
+        )
 
 
 class SentenceTransformersProviderTests(TestCase):

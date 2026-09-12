@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type {
   AiRequestMetadata,
+  EmbeddingProfileIdentity,
   EmbeddingRequest,
   EmbeddingResponse,
   JobIntelligenceV1Request,
@@ -186,6 +187,22 @@ export class AiClientService {
         'AI service returned an invalid embedding response',
       );
     return payload;
+  }
+
+  async getEmbeddingProfile(
+    metadata?: AiRequestMetadata,
+  ): Promise<EmbeddingProfileIdentity> {
+    const payload = await this.request(
+      '/v2/embeddings/profile',
+      { method: 'GET' },
+      metadata,
+    );
+    if (!this.isEmbeddingProfileIdentity(payload))
+      throw new AiClientError(
+        'AI_INVALID_RESPONSE',
+        'AI service returned an invalid embedding profile response',
+      );
+    return payload as EmbeddingProfileIdentity;
   }
 
   async semanticMatch(

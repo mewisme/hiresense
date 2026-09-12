@@ -1,0 +1,112 @@
+import type { EmbeddingProfileIdentity, EmbeddingTask } from '@hiresense/types';
+import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import { AiClientService } from '../ai/ai-client.service';
+import { EmbeddingRepository } from './embedding.repository';
+import {
+  embeddingIdentityHash,
+  sha256,
+  type EmbeddingOwner,
+  type EmbeddingRecordRef,
+  type EmbeddingUnit,
+} from './embedding.types';
+
+@Injectable()
+export class EmbeddingPersistenceService {
+  constructor(
+    private readonly aiClient: AiClientService,
+    private readonly repository: EmbeddingRepository,
+  ) {}
+
+  async getProfile(): Promise<EmbeddingProfileIdentity> {
+    return this.aiClient.getEmbeddingProfile();
+  }
+
+  async ensure(
+    owner: EmbeddingOwner,
+    units: readonly EmbeddingUnit[],
+    task: EmbeddingTask,
+    profile: EmbeddingProfileIdentity,
+  ): Promise<EmbeddingRecordRef[]> {
+    if (units.length === 0) return [];
+    const identities = units.map((unit) => ({
+      unit,
+      sourceHash: sha256(unit.text),
+      identityHash: embeddingIdentityHash(owner, unit, task, profile),
+    }));
+    const existing = await this.repository.findCurrentByIdentityHashes(
+      identities.map((item) => item.identityHash),
+    );
+    const existingByIdentity = new Map(
+      existing.map((item) => [item.identityHash, item] as const),
+    );
+    const missing = identities.filter(
+      (item) => !existingByIdentity.has(item.identityHash),
+    );
+    if (missing.length > 0) {
+      const response = await this.aiClient.embed({
+        texts: missing.map((item) => item.unit.text),
+        task,
+      });
+      this.assertSameProfile(profile, response.profile);
+      if (response.task !== task)
+        throw new InternalServerErrorException('Embedding task mismatch');
+      const persisted = await this.repository.persist(
+        owner,
+        task,
+        profile,
+        missing.map((item, index) => {
+          const embedding = response.embeddings[index];
+          if (!embedding || embedding.inputHash !== item.sourceHash)
+            throw new InternalServerErrorException(
+              'Embedding input hash mismatch',
+            );
+          return {
+            identityHash: item.identityHash,
+            sourceKey: item.unit.sourceKey,
+            sourceHash: item.sourceHash,
+            granularity: item.unit.granularity,
+            vector: embedding.vector,
+          };
+        }),
+      );
+      persisted.forEach((item) =>
+        existingByIdentity.set(item.identityHash, item),
+      );
+    }
+    return identities.map((item) => {
+      const record = existingByIdentity.get(item.identityHash);
+      if (!record)
+        throw new InternalServerErrorException(
+          'Embedding record could not be resolved',
+        );
+      return record;
+    });
+  }
+
+  findBestCosineMatches(
+    queryIds: readonly string[],
+    documentIds: readonly string[],
+  ) {
+    return this.repository.findBestCosineMatches(queryIds, documentIds);
+  }
+
+  private assertSameProfile(
+    expected: EmbeddingProfileIdentity,
+    actual: EmbeddingProfileIdentity,
+  ) {
+    if (
+      expected.provider !== actual.provider ||
+      expected.model !== actual.model ||
+      expected.revision !== actual.revision ||
+      expected.device !== actual.device ||
+      expected.dtype !== actual.dtype ||
+      expected.outputDimension !== actual.outputDimension ||
+      expected.maxLength !== actual.maxLength ||
+      expected.normalized !== actual.normalized ||
+      expected.configHash !== actual.configHash
+    )
+      throw new InternalServerErrorException(
+        'Embedding profile changed during persistence',
+      );
+  }
+}

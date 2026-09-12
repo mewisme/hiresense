@@ -1,7 +1,6 @@
 import type {
   EmbeddingProfileIdentity,
   SemanticEvidence,
-  SemanticMatchResult,
 } from '@hiresense/types';
 import {
   BadRequestException,
@@ -10,7 +9,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
-import { AiClientService } from '../../../infrastructure/ai/ai-client.service';
+import { EmbeddingPersistenceService } from '../../../infrastructure/embeddings/embedding-persistence.service';
+import { sha256 } from '../../../infrastructure/embeddings/embedding.types';
 import { ResumeParseRunsRepository } from '../../resume-parsing/repositories/resume-parse-runs.repository';
 import { readResumeIntelligenceProductView } from '../../resume-parsing/utils/resume-intelligence-output.util';
 import {
@@ -52,6 +52,20 @@ interface SemanticSkillResult extends PersistMatchSkillResultInput {
   evidenceInputHash: string | null;
 }
 
+interface PersistedSemanticMatchResult {
+  requirementId: string;
+  requirementInputHash: string;
+  status: 'MATCHED' | 'PARTIAL' | 'UNKNOWN' | 'MISSING';
+  similarity: number | null;
+  normalizedScore: number | null;
+  evidence: {
+    id: string;
+    text: string;
+    kind: SemanticEvidence['kind'];
+    inputHash: string;
+  } | null;
+}
+
 @Injectable()
 export class ApplicationSemanticSkillMatchingService {
   constructor(
@@ -60,7 +74,7 @@ export class ApplicationSemanticSkillMatchingService {
     private readonly jobSkillRequirementsService: JobSkillRequirementsService,
     private readonly applicationMatchRunsRepository: ApplicationMatchRunsRepository,
     private readonly baselineSkillMatchingService: BaselineSkillMatchingService,
-    private readonly aiClientService: AiClientService,
+    private readonly embeddingPersistence: EmbeddingPersistenceService,
   ) {}
 
   async preview(applicationId: string) {
@@ -226,23 +240,18 @@ export class ApplicationSemanticSkillMatchingService {
     const semantic =
       missing.length === 0
         ? null
-        : await this.aiClientService.semanticMatch({
-            requirements: missing.map((item) => ({
+        : await this.matchWithPersistedEmbeddings(
+            application.jobVersionId,
+            parseRun.id,
+            missing.map((item) => ({
               id: item.jobVersionSkillId,
               text:
                 requirementById.get(item.jobVersionSkillId)?.name ??
                 item.skillId,
-              kind: 'SKILL',
             })),
             evidence,
-            matchedThreshold: pipelineConfig.matchedThreshold,
-            partialThreshold: pipelineConfig.partialThreshold,
-          });
-    if (semantic)
-      this.assertCompatibleEmbeddingProfile(
-        semantic.profile,
-        pipelineConfig.embeddingProfile,
-      );
+            pipelineConfig,
+          );
     const semanticByRequirement = new Map(
       semantic?.results.map((item) => [item.requirementId, item] as const) ??
         [],
@@ -335,9 +344,101 @@ export class ApplicationSemanticSkillMatchingService {
     return evidence;
   }
 
+  private async matchWithPersistedEmbeddings(
+    jobVersionId: string,
+    resumeParseRunId: string,
+    requirements: readonly { id: string; text: string }[],
+    evidence: readonly SemanticEvidence[],
+    config: SemanticPipelineConfig,
+  ): Promise<{
+    profile: EmbeddingProfileIdentity;
+    results: PersistedSemanticMatchResult[];
+  }> {
+    const profile = await this.embeddingPersistence.getProfile();
+    this.assertCompatibleEmbeddingProfile(profile, config.embeddingProfile);
+    const queryRecords = await this.embeddingPersistence.ensure(
+      { sourceType: 'JOB_VERSION', jobVersionId, resumeParseRunId: null },
+      requirements.map((item) => ({
+        sourceKey: `job-skill:${item.id}`,
+        granularity: 'SKILL_REQUIREMENT',
+        text: item.text,
+      })),
+      'retrieval_query',
+      profile,
+    );
+    if (evidence.length === 0)
+      return {
+        profile,
+        results: requirements.map((item) => ({
+          requirementId: item.id,
+          requirementInputHash: sha256(item.text),
+          status: 'UNKNOWN',
+          similarity: null,
+          normalizedScore: null,
+          evidence: null,
+        })),
+      };
+
+    const documentRecords = await this.embeddingPersistence.ensure(
+      { sourceType: 'RESUME_PARSE_RUN', resumeParseRunId, jobVersionId: null },
+      evidence.map((item) => ({
+        sourceKey: item.id,
+        granularity: item.kind,
+        text: item.text,
+      })),
+      'retrieval_document',
+      profile,
+    );
+    const matches = await this.embeddingPersistence.findBestCosineMatches(
+      queryRecords.map((item) => item.id),
+      documentRecords.map((item) => item.id),
+    );
+    const matchByQuery = new Map(
+      matches.map((item) => [item.querySourceKey, item] as const),
+    );
+    const evidenceById = new Map(
+      evidence.map((item) => [item.id, item] as const),
+    );
+    return {
+      profile,
+      results: requirements.map((item) => {
+        const match = matchByQuery.get(`job-skill:${item.id}`);
+        if (!match)
+          throw new InternalServerErrorException(
+            'Persisted embedding match could not be resolved',
+          );
+        const matchedEvidence = evidenceById.get(match.documentSourceKey);
+        if (!matchedEvidence)
+          throw new InternalServerErrorException(
+            'Persisted embedding evidence could not be resolved',
+          );
+        const similarity = Math.max(-1, Math.min(1, match.similarity));
+        return {
+          requirementId: item.id,
+          requirementInputHash: sha256(item.text),
+          status:
+            similarity >= config.matchedThreshold
+              ? 'MATCHED'
+              : similarity >= config.partialThreshold
+                ? 'PARTIAL'
+                : 'MISSING',
+          similarity,
+          normalizedScore:
+            Math.round(Math.max(0, Math.min(1, similarity)) * 10000) / 100,
+          evidence: {
+            id: matchedEvidence.id,
+            text: matchedEvidence.text,
+            kind: matchedEvidence.kind,
+            inputHash: sha256(matchedEvidence.text),
+          },
+        };
+      }),
+    };
+  }
+
   private mapSemanticResult(
     requirement: JobSkillRequirement,
-    result: SemanticMatchResult,
+    result: PersistedSemanticMatchResult,
     resumeSkillId: string | null,
   ): SemanticSkillResult {
     return {

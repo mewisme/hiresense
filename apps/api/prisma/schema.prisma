@@ -391,6 +391,7 @@ model JobVersion {
   skills                                                  JobVersionSkill[]
   locations                                               JobVersionLocation[]
   intelligenceRuns                                        JobIntelligenceRun[]
+  embeddings                                              EmbeddingRecord[]
   createdBy                                               User                  @relation("JobVersionCreatedBy", fields: [createdByUserId], references: [id], onUpdate: NoAction, map: "job_versions_created_by_user_id_fk")
   job                                                     Job                   @relation("JobVersions", fields: [jobId], references: [id], onUpdate: NoAction, map: "job_versions_job_id_fk")
   jobs_jobs_current_published_version_id_idTojob_versions Job[]                 @relation("jobs_current_published_version_id_idTojob_versions")
@@ -601,6 +602,7 @@ model ResumeParseRun {
   matchRuns         ApplicationMatchRun[]
   educations        ResumeEducation[]
   experiences       ResumeExperience[]
+  embeddings        EmbeddingRecord[]
   pipelineVersion   AiPipelineVersion     @relation(fields: [pipelineVersionId], references: [id], onUpdate: NoAction, map: "resume_parse_runs_pipeline_version_id_fk")
   resumeVersion     ResumeVersion         @relation(fields: [resumeVersionId], references: [id], onUpdate: NoAction, map: "resume_parse_runs_resume_version_id_fk")
   skills            ResumeSkill[]
@@ -720,4 +722,37 @@ model MatchSkillResult {
   @@unique([matchRunId, jobVersionSkillId], map: "match_skill_results_match_run_skill_uq")
   @@index([matchRunId, status], map: "match_skill_results_run_status_idx")
   @@map("match_skill_results")
+}
+
+model EmbeddingRecord {
+  id               String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  identityHash     String                @unique(map: "embedding_records_identity_hash_uq") @map("identity_hash") @db.Char(64)
+  sourceType       String                @map("source_type") @db.VarChar(32)
+  resumeParseRunId String?               @map("resume_parse_run_id") @db.Uuid
+  jobVersionId     String?               @map("job_version_id") @db.Uuid
+  sourceKey        String                @map("source_key") @db.VarChar(255)
+  granularity      String                @db.VarChar(64)
+  sourceHash       String                @map("source_hash") @db.Char(64)
+  task             String                @db.VarChar(32)
+  provider         String                @db.VarChar(128)
+  model            String                @db.VarChar(255)
+  revision         String                @db.VarChar(128)
+  device           String                @db.VarChar(32)
+  dtype            String                @db.VarChar(32)
+  dimension        Int
+  maxLength        Int                   @map("max_length")
+  normalized       Boolean
+  configHash       String                @map("config_hash") @db.Char(64)
+  embedding        Unsupported("vector")
+  supersededAt     DateTime?             @map("superseded_at") @db.Timestamptz(6)
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  resumeParseRun   ResumeParseRun?       @relation(fields: [resumeParseRunId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "embedding_records_resume_parse_run_id_fk")
+  jobVersion       JobVersion?           @relation(fields: [jobVersionId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "embedding_records_job_version_id_fk")
+
+  @@unique([resumeParseRunId, sourceKey, task, provider, model, revision], map: "embedding_records_resume_source_current_uq", where: raw("((superseded_at IS NULL) AND (resume_parse_run_id IS NOT NULL))"))
+  @@unique([jobVersionId, sourceKey, task, provider, model, revision], map: "embedding_records_job_source_current_uq", where: raw("((superseded_at IS NULL) AND (job_version_id IS NOT NULL))"))
+  @@index([resumeParseRunId, supersededAt], map: "embedding_records_resume_current_idx")
+  @@index([jobVersionId, supersededAt], map: "embedding_records_job_current_idx")
+  @@index([provider, model, revision, configHash, task], map: "embedding_records_profile_idx")
+  @@map("embedding_records")
 }

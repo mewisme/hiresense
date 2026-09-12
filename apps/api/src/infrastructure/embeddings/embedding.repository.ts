@@ -1,0 +1,110 @@
+import type { EmbeddingProfileIdentity, EmbeddingTask } from '@hiresense/types';
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '../../generated/prisma/client';
+import { PrismaService } from '../database/prisma.service';
+import type {
+  EmbeddingOwner,
+  EmbeddingRecordRef,
+  EmbeddingSimilarityMatch,
+  PersistEmbeddingInput,
+} from './embedding.types';
+
+@Injectable()
+export class EmbeddingRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async findCurrentByIdentityHashes(
+    identityHashes: readonly string[],
+  ): Promise<EmbeddingRecordRef[]> {
+    if (identityHashes.length === 0) return [];
+    return this.prisma.$queryRaw<EmbeddingRecordRef[]>(Prisma.sql`
+      SELECT id, identity_hash AS "identityHash", source_key AS "sourceKey", source_hash AS "sourceHash"
+      FROM embedding_records
+      WHERE identity_hash IN (${Prisma.join(identityHashes)}) AND superseded_at IS NULL
+    `);
+  }
+
+  async persist(
+    owner: EmbeddingOwner,
+    task: EmbeddingTask,
+    profile: EmbeddingProfileIdentity,
+    items: readonly PersistEmbeddingInput[],
+  ): Promise<EmbeddingRecordRef[]> {
+    if (items.length === 0) return [];
+    return this.prisma.$transaction(async (tx) => {
+      const result: EmbeddingRecordRef[] = [];
+      for (const item of items) {
+        const ownerFilter =
+          owner.sourceType === 'JOB_VERSION'
+            ? Prisma.sql`job_version_id = CAST(${owner.jobVersionId} AS uuid)`
+            : Prisma.sql`resume_parse_run_id = CAST(${owner.resumeParseRunId} AS uuid)`;
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE embedding_records
+          SET superseded_at = now()
+          WHERE ${ownerFilter}
+            AND source_key = ${item.sourceKey}
+            AND task = ${task}
+            AND provider = ${profile.provider}
+            AND model = ${profile.model}
+            AND revision = ${profile.revision}
+            AND superseded_at IS NULL
+            AND identity_hash <> ${item.identityHash}
+        `);
+        const vector = `[${item.vector.join(',')}]`;
+        const rows = await tx.$queryRaw<EmbeddingRecordRef[]>(Prisma.sql`
+          INSERT INTO embedding_records (
+            identity_hash, source_type, resume_parse_run_id, job_version_id, source_key, granularity, source_hash,
+            task, provider, model, revision, device, dtype, dimension, max_length, normalized, config_hash, embedding
+          ) VALUES (
+            ${item.identityHash}, ${owner.sourceType},
+            ${owner.resumeParseRunId ? Prisma.sql`CAST(${owner.resumeParseRunId} AS uuid)` : Prisma.sql`NULL`},
+            ${owner.jobVersionId ? Prisma.sql`CAST(${owner.jobVersionId} AS uuid)` : Prisma.sql`NULL`},
+            ${item.sourceKey}, ${item.granularity}, ${item.sourceHash}, ${task}, ${profile.provider}, ${profile.model},
+            ${profile.revision}, ${profile.device}, ${profile.dtype}, ${profile.outputDimension}, ${profile.maxLength},
+            ${profile.normalized}, ${profile.configHash}, CAST(${vector} AS vector)
+          )
+          ON CONFLICT (identity_hash) DO UPDATE SET superseded_at = NULL
+          RETURNING id, identity_hash AS "identityHash", source_key AS "sourceKey", source_hash AS "sourceHash"
+        `);
+        const row = rows[0];
+        if (!row) throw new Error('Embedding record could not be persisted');
+        result.push(row);
+      }
+      return result;
+    });
+  }
+
+  async findBestCosineMatches(
+    queryIds: readonly string[],
+    documentIds: readonly string[],
+  ): Promise<EmbeddingSimilarityMatch[]> {
+    if (queryIds.length === 0 || documentIds.length === 0) return [];
+    return this.prisma.$queryRaw<EmbeddingSimilarityMatch[]>(Prisma.sql`
+      WITH ranked AS (
+        SELECT
+          q.source_key AS query_source_key,
+          d.source_key AS document_source_key,
+          GREATEST(-1.0, LEAST(1.0, 1.0 - (q.embedding <=> d.embedding)))::double precision AS similarity,
+          row_number() OVER (PARTITION BY q.id ORDER BY q.embedding <=> d.embedding, d.id) AS rank
+        FROM embedding_records q
+        CROSS JOIN embedding_records d
+        WHERE q.id IN (${Prisma.join(queryIds.map((id) => Prisma.sql`CAST(${id} AS uuid)`))})
+          AND d.id IN (${Prisma.join(documentIds.map((id) => Prisma.sql`CAST(${id} AS uuid)`))})
+          AND q.superseded_at IS NULL
+          AND d.superseded_at IS NULL
+          AND q.task = 'retrieval_query'
+          AND d.task = 'retrieval_document'
+          AND q.provider = d.provider
+          AND q.model = d.model
+          AND q.revision = d.revision
+          AND q.config_hash = d.config_hash
+          AND q.dimension = d.dimension
+          AND q.normalized = d.normalized
+      )
+      SELECT query_source_key AS "querySourceKey", document_source_key AS "documentSourceKey", similarity
+      FROM ranked
+      WHERE rank = 1
+      ORDER BY query_source_key
+    `);
+  }
+}

@@ -103,6 +103,19 @@ class EmbeddingRuntime:
                     time.perf_counter() - started_at, load_result
                 )
 
+    def describe_profile(self) -> tuple[ResolvedEmbeddingProfile, str]:
+        if not self.settings.enabled:
+            raise EmbeddingRuntimeError(
+                "EMBEDDINGS_DISABLED", "Embedding runtime is disabled"
+            )
+        try:
+            profile = self.profile or resolve_embedding_profile(self.settings)
+        except EmbeddingProfileError as error:
+            raise EmbeddingRuntimeError(
+                "EMBEDDING_CONFIG_INVALID", str(error)
+            ) from error
+        return profile, self._config_hash(profile)
+
     async def embed(
         self, texts: list[str], task: EmbeddingTask
     ) -> EmbeddingRuntimeResult:

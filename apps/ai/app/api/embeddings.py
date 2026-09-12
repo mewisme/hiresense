@@ -17,6 +17,34 @@ from app.schemas.embedding import (
 router = APIRouter(prefix="/embeddings", tags=["embeddings-v2"])
 
 
+def _profile_identity(runtime: EmbeddingRuntime) -> EmbeddingProfileIdentity:
+    profile, config_hash = runtime.describe_profile()
+    return EmbeddingProfileIdentity(
+        provider=profile.provider,
+        model=profile.model,
+        revision=profile.revision,
+        device=profile.device,
+        dtype=profile.dtype,
+        output_dimension=profile.output_dimension,
+        max_length=profile.max_length,
+        normalized=profile.normalize,
+        config_hash=config_hash,
+    )
+
+
+@router.get("/profile", response_model=EmbeddingProfileIdentity)
+async def get_embedding_profile(
+    runtime: Annotated[EmbeddingRuntime, Depends(get_embedding_runtime)],
+) -> EmbeddingProfileIdentity:
+    try:
+        return _profile_identity(runtime)
+    except EmbeddingRuntimeError as error:
+        raise HTTPException(
+            status_code=_status_for_error(error.code),
+            detail={"code": error.code, "message": error.message},
+        ) from error
+
+
 @router.post("", response_model=EmbeddingResponse)
 async def create_embeddings(
     payload: EmbeddingRequest,

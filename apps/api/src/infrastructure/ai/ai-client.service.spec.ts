@@ -350,6 +350,34 @@ describe('AiClientService', () => {
     fetchMock.mockRestore();
   });
 
+  it('loads the embedding profile identity without running inference', async () => {
+    const payload = {
+      provider: 'sentence-transformers',
+      model: 'BAAI/bge-m3',
+      revision: 'revision-123',
+      device: 'cpu',
+      dtype: 'float32',
+      outputDimension: 1024,
+      maxLength: 8192,
+      normalized: true,
+      configHash: 'd'.repeat(64),
+    };
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const service = createService();
+
+    await expect(service.getEmbeddingProfile()).resolves.toEqual(payload);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      'http://ai:8000/v2/embeddings/profile',
+    );
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'GET' });
+    fetchMock.mockRestore();
+  });
+
   it('rejects embedding responses with mismatched vector dimensions', async () => {
     const text = 'Backend engineer';
     const payload = {

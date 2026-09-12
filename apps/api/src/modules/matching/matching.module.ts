@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AiClientModule } from '../../infrastructure/ai/ai-client.module';
+import { EmbeddingModule } from '../../infrastructure/embeddings/embedding.module';
 import { ApplicationsModule } from '../applications/applications.module';
 import { AuthModule } from '../auth/auth.module';
 import { ResumeParsingModule } from '../resume-parsing/resume-parsing.module';
@@ -24,6 +25,7 @@ import { JobSkillRequirementsService } from './services/job-skill-requirements.s
     ApplicationsModule,
     ResumeParsingModule,
     AiClientModule,
+    EmbeddingModule,
   ],
   controllers: [MatchingController, CandidateMatchingController],
   providers: [
