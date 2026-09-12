@@ -1,12 +1,22 @@
 from fastapi import APIRouter
+
+from app.core.metrics import ai_metrics
 from app.parsers.resume_education import extract_resume_educations
-from app.schemas.resume_education import ResumeEducationExtractionRequest, ResumeEducationExtractionResponse, ResumeEducationItem
+from app.schemas.resume_education import (
+    ResumeEducationExtractionRequest,
+    ResumeEducationExtractionResponse,
+    ResumeEducationItem,
+)
 
-router = APIRouter(prefix='/resume', tags=['resume'])
+router = APIRouter(prefix="/resume", tags=["resume"])
 
-@router.post('/extract-educations', response_model=ResumeEducationExtractionResponse)
-def extract_educations(payload: ResumeEducationExtractionRequest) -> ResumeEducationExtractionResponse:
-    result = extract_resume_educations(payload.text)
+
+@router.post("/extract-educations", response_model=ResumeEducationExtractionResponse)
+def extract_educations(
+    payload: ResumeEducationExtractionRequest,
+) -> ResumeEducationExtractionResponse:
+    with ai_metrics.measure_parser("resume_educations"):
+        result = extract_resume_educations(payload.text)
 
     return ResumeEducationExtractionResponse(
         educations=[

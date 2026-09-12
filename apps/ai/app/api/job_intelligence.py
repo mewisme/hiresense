@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from app.core.metrics import ai_metrics
 from app.parsers.job_intelligence import extract_job_intelligence
 from app.parsers.skill_dictionary import SkillAliasEntry, SkillDictionaryEntry
 from app.schemas.job_intelligence import (
@@ -17,23 +18,24 @@ router = APIRouter(prefix="/job", tags=["job-v2"])
 
 @router.post("/intelligence", response_model=JobIntelligenceResponse)
 def extract_intelligence(payload: JobIntelligenceRequest) -> JobIntelligenceResponse:
-    result = extract_job_intelligence(
-        payload.title,
-        payload.summary,
-        payload.description,
-        payload.requirements,
-        payload.responsibilities,
-        [
-            SkillDictionaryEntry(
-                id=item.id, name=item.name, normalized_name=item.normalized_name
-            )
-            for item in payload.skills
-        ],
-        [
-            SkillAliasEntry(skill_id=item.skill_id, alias=item.alias)
-            for item in payload.aliases
-        ],
-    )
+    with ai_metrics.measure_parser("job_intelligence"):
+        result = extract_job_intelligence(
+            payload.title,
+            payload.summary,
+            payload.description,
+            payload.requirements,
+            payload.responsibilities,
+            [
+                SkillDictionaryEntry(
+                    id=item.id, name=item.name, normalized_name=item.normalized_name
+                )
+                for item in payload.skills
+            ],
+            [
+                SkillAliasEntry(skill_id=item.skill_id, alias=item.alias)
+                for item in payload.aliases
+            ],
+        )
     return JobIntelligenceResponse(
         detected_language=result.detected_language,
         skills=[

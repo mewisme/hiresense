@@ -5,6 +5,7 @@ import math
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 
+from app.core.metrics import ai_metrics
 from app.core.settings import EmbeddingSettings, embedding_settings
 from app.embeddings.base import EmbeddingProvider, EmbeddingTask
 from app.embeddings.fake import FakeEmbeddingProvider
@@ -104,15 +105,16 @@ class EmbeddingRuntime:
             )
 
         try:
-            result = await asyncio.to_thread(
-                self.provider.encode,
-                texts,
-                task=task,
-                batch_size=self.profile.batch_size,
-                max_length=self.profile.max_length,
-                output_dimension=self.profile.output_dimension,
-                normalize=self.profile.normalize,
-            )
+            with ai_metrics.measure_model("embedding_encode"):
+                result = await asyncio.to_thread(
+                    self.provider.encode,
+                    texts,
+                    task=task,
+                    batch_size=self.profile.batch_size,
+                    max_length=self.profile.max_length,
+                    output_dimension=self.profile.output_dimension,
+                    normalize=self.profile.normalize,
+                )
         except EmbeddingRuntimeError:
             raise
         except Exception as error:

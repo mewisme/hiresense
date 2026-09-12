@@ -1,11 +1,24 @@
 from fastapi import APIRouter
-from app.parsers.skill_dictionary import SkillAliasEntry, SkillDictionaryEntry, extract_skill_dictionary_matches
-from app.schemas.resume_skill import ResumeSkillExtractionRequest, ResumeSkillExtractionResponse, ResumeSkillMatch
 
-router = APIRouter(prefix='/resume', tags=['resume'])
+from app.core.metrics import ai_metrics
+from app.parsers.skill_dictionary import (
+    SkillAliasEntry,
+    SkillDictionaryEntry,
+    extract_skill_dictionary_matches,
+)
+from app.schemas.resume_skill import (
+    ResumeSkillExtractionRequest,
+    ResumeSkillExtractionResponse,
+    ResumeSkillMatch,
+)
 
-@router.post('/extract-skills', response_model=ResumeSkillExtractionResponse)
-def extract_resume_skills(payload: ResumeSkillExtractionRequest) -> ResumeSkillExtractionResponse:
+router = APIRouter(prefix="/resume", tags=["resume"])
+
+
+@router.post("/extract-skills", response_model=ResumeSkillExtractionResponse)
+def extract_resume_skills(
+    payload: ResumeSkillExtractionRequest,
+) -> ResumeSkillExtractionResponse:
     dictionary = [
         SkillDictionaryEntry(
             id=skill.id,
@@ -23,7 +36,8 @@ def extract_resume_skills(payload: ResumeSkillExtractionRequest) -> ResumeSkillE
         for alias in payload.aliases
     ]
 
-    matches = extract_skill_dictionary_matches(payload.text, dictionary, aliases)
+    with ai_metrics.measure_parser("resume_skills"):
+        matches = extract_skill_dictionary_matches(payload.text, dictionary, aliases)
 
     return ResumeSkillExtractionResponse(
         skills=[

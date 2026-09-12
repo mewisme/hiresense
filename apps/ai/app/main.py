@@ -3,10 +3,11 @@ import logging
 import time
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Request, Response, status
 
 from app.api.router import router, v2_router
 from app.core.logging import configure_logging, log_event
+from app.core.metrics import ai_metrics, metrics_content_type
 from app.core.request_context import resolve_request_id
 from app.embeddings.runtime import (
     EmbeddingRuntimeError,
@@ -94,3 +95,10 @@ async def ready() -> dict[str, str]:
             detail={"code": code, "message": message},
         )
     return {"status": "ready"}
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics() -> Response:
+    return Response(
+        content=ai_metrics.render(), headers={"Content-Type": metrics_content_type}
+    )

@@ -1,12 +1,22 @@
 from fastapi import APIRouter
+
+from app.core.metrics import ai_metrics
 from app.parsers.resume_experience import extract_resume_experiences
-from app.schemas.resume_experience import ResumeExperienceExtractionRequest, ResumeExperienceExtractionResponse, ResumeExperienceItem
+from app.schemas.resume_experience import (
+    ResumeExperienceExtractionRequest,
+    ResumeExperienceExtractionResponse,
+    ResumeExperienceItem,
+)
 
-router = APIRouter(prefix='/resume', tags=['resume'])
+router = APIRouter(prefix="/resume", tags=["resume"])
 
-@router.post('/extract-experiences', response_model=ResumeExperienceExtractionResponse)
-def extract_experiences(payload: ResumeExperienceExtractionRequest) -> ResumeExperienceExtractionResponse:
-    result = extract_resume_experiences(payload.text, payload.reference_date)
+
+@router.post("/extract-experiences", response_model=ResumeExperienceExtractionResponse)
+def extract_experiences(
+    payload: ResumeExperienceExtractionRequest,
+) -> ResumeExperienceExtractionResponse:
+    with ai_metrics.measure_parser("resume_experiences"):
+        result = extract_resume_experiences(payload.text, payload.reference_date)
 
     return ResumeExperienceExtractionResponse(
         experiences=[

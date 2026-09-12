@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from app.core.metrics import ai_metrics
 from app.parsers.resume_intelligence import extract_resume_intelligence
 from app.parsers.skill_dictionary import SkillAliasEntry, SkillDictionaryEntry
 from app.schemas.resume_education import ResumeEducationItem
@@ -20,20 +21,21 @@ router = APIRouter(prefix="/resume", tags=["resume-v2"])
 def extract_intelligence(
     payload: ResumeIntelligenceRequest,
 ) -> ResumeIntelligenceResponse:
-    result = extract_resume_intelligence(
-        payload.text,
-        payload.reference_date,
-        [
-            SkillDictionaryEntry(
-                id=item.id, name=item.name, normalized_name=item.normalized_name
-            )
-            for item in payload.skills
-        ],
-        [
-            SkillAliasEntry(skill_id=item.skill_id, alias=item.alias)
-            for item in payload.aliases
-        ],
-    )
+    with ai_metrics.measure_parser("resume_intelligence"):
+        result = extract_resume_intelligence(
+            payload.text,
+            payload.reference_date,
+            [
+                SkillDictionaryEntry(
+                    id=item.id, name=item.name, normalized_name=item.normalized_name
+                )
+                for item in payload.skills
+            ],
+            [
+                SkillAliasEntry(skill_id=item.skill_id, alias=item.alias)
+                for item in payload.aliases
+            ],
+        )
 
     return ResumeIntelligenceResponse(
         detected_language=result.detected_language,
