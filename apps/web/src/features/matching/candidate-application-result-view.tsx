@@ -8,6 +8,7 @@ import { Button } from '@hiresense/ui/components/button';
 import { Card, CardContent } from '@hiresense/ui/components/card';
 import { StatusBadge } from '@/components/page/status-badge';
 import type { CandidateApplicationDetail } from '@/features/applications/types';
+import { ApplicationActivityTimeline } from '@/features/interviews/application-activity-timeline';
 import { CandidateInterviewPanel } from '@/features/interviews/interview-panels';
 import { ApiError, apiRequest } from '@/lib/api-client';
 import {
@@ -105,6 +106,9 @@ export function CandidateApplicationResultView({ applicationId }: { applicationI
         </CardContent>
       </Card>
       <CandidateInterviewPanel applicationId={applicationId} />
+      <ApplicationActivityTimeline
+        endpoint={`/api/candidates/me/applications/${applicationId}/activity`}
+      />
       {result ? <MatchResultPanel result={result} audience="candidate" /> : <MatchResultEmpty />}
     </div>
   );

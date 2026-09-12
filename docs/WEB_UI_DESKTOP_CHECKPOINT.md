@@ -49,7 +49,7 @@ Current desktop widths:
 1920
 ```
 
-The suite records Candidate and Recruiter overview snapshots at all five widths, a Candidate dark-theme reference at 1440px, and the explainable matching/application detail at 1440px. The application detail reference includes the candidate interview schedule surface.
+The suite records Candidate and Recruiter overview snapshots at all five widths, a Candidate dark-theme reference at 1440px, and the explainable matching/application detail at 1440px. The application detail reference includes the candidate interview schedule and application activity timeline surfaces.
 
 The suite also asserts that the desktop document does not introduce unexpected horizontal page overflow and that the sidebar/header/main shell remains visible with usable content width.
 
@@ -82,9 +82,10 @@ Candidate login
 -> verify Screening
 -> verify explainable matching result
 -> verify interview schedule surface
+-> verify application activity timeline
 ```
 
-Recruiter application review also verifies the interview scheduling controls are present without creating persistent browser-test interview data.
+Recruiter application review also verifies the interview scheduling controls and activity timeline are present without creating persistent browser-test interview data. Dynamic activity content is masked in the detail screenshot while its layout remains covered, avoiding timestamp-driven snapshot noise.
 
 Additional shell checks:
 

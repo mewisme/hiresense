@@ -110,6 +110,7 @@ test('candidate happy path reaches seeded application before analysis', async ({
   await expect(page.getByText('Applied', { exact: true })).toBeVisible();
   await expect(page.getByText('No analysis result yet')).toBeVisible();
   await expect(page.getByText('Interviews', { exact: true })).toBeVisible();
+  await expect(page.getByText('Activity', { exact: true })).toBeVisible();
   await expectDesktopLayout(page);
 });
 
@@ -120,6 +121,7 @@ test('recruiter happy path runs analysis and advances stage', async ({ page }) =
   await expect(page.getByRole('heading', { name: 'An Nguyen' })).toBeVisible();
   await expect(page.getByText('Applied', { exact: true })).toBeVisible();
   await expect(page.getByText('Interviews', { exact: true })).toBeVisible();
+  await expect(page.getByText('Activity', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Starts')).toBeVisible();
   await expect(page.getByLabel('Ends')).toBeVisible();
   await expectDesktopLayout(page);
@@ -222,9 +224,12 @@ test('matching detail visual checkpoint 1440px', async ({ page }) => {
   const completedCard = page
     .getByText('Completed', { exact: true })
     .locator('xpath=ancestor::*[@data-slot="card"][1]');
+  const activityCard = page
+    .getByText('Activity', { exact: true })
+    .locator('xpath=ancestor::*[@data-slot="card"][1]');
   await expect(page).toHaveScreenshot('candidate-matching-1440.png', {
     animations: 'disabled',
     fullPage: true,
-    mask: [completedCard],
+    mask: [completedCard, activityCard],
   });
 });
