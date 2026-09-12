@@ -10,8 +10,8 @@ This document freezes the accepted desktop UI direction after the shadcn refacto
 - `@hiresense/ui` is the default and only product UI primitive system.
 - Current visual foundation is shadcn `base-mira` / Base UI / Tailwind CSS 4.
 - Primary shadcn references used for this checkpoint: `sidebar-07`, `dashboard-01`, and `login-03`.
-- Authenticated Candidate and Recruiter routes share the same application-shell architecture.
-- `src/app/candidate/layout.tsx` and `src/app/recruiter/layout.tsx` own authenticated shell composition.
+- Authenticated Candidate, Recruiter, and Admin routes share the same application-shell architecture.
+- `src/app/candidate/layout.tsx`, `src/app/recruiter/layout.tsx`, and `src/app/admin/layout.tsx` own authenticated shell composition.
 - `src/components/app-shell/app-shell.tsx` is the current shell baseline: collapsible sidebar, sticky header, breadcrumb context, account/theme menu, and role/company navigation.
 - Feature screens use semantic shadcn tokens and shared primitives instead of a parallel custom design system.
 
@@ -49,7 +49,7 @@ Current desktop widths:
 1920
 ```
 
-The suite records Candidate and Recruiter overview snapshots at all five widths, a Candidate dark-theme reference at 1440px, and the explainable matching/application detail at 1440px. The application detail reference includes the candidate interview schedule and application activity timeline surfaces.
+The suite records Candidate and Recruiter overview snapshots at all five widths, a Candidate dark-theme reference at 1440px, and the explainable matching/application detail at 1440px. The application detail reference includes the candidate interview schedule and application activity timeline surfaces. Admin pages reuse the same shell and primitives; dedicated admin snapshots should be added once the browser QA fixture includes a deterministic ADMIN identity.
 
 The suite also asserts that the desktop document does not introduce unexpected horizontal page overflow and that the sidebar/header/main shell remains visible with usable content width.
 

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
 import type { LucideIcon } from 'lucide-react';
 import {
+  Activity,
   BriefcaseBusiness,
   Building2,
   ChevronUp,
@@ -16,6 +17,7 @@ import {
   Moon,
   Sun,
   UserRound,
+  Users,
 } from 'lucide-react';
 import { Avatar, AvatarFallback } from '@hiresense/ui/components/avatar';
 import {
@@ -52,7 +54,7 @@ import {
 } from '@hiresense/ui/components/sidebar';
 import { clearAuthSession, useAuthSession } from '@/lib/api-client';
 
-type AppRole = 'candidate' | 'recruiter';
+type AppRole = 'candidate' | 'recruiter' | 'admin';
 
 type NavigationItem = { href: string; label: string; icon: LucideIcon };
 
@@ -68,6 +70,13 @@ const recruiterNavigation: NavigationItem[] = [
   { href: '/recruiter', label: 'Overview', icon: Home },
   { href: '/recruiter/companies', label: 'Companies', icon: Building2 },
   { href: '/recruiter/profile', label: 'Profile', icon: UserRound },
+];
+
+const adminNavigation: NavigationItem[] = [
+  { href: '/admin', label: 'Overview', icon: Home },
+  { href: '/admin/users', label: 'Users', icon: Users },
+  { href: '/admin/companies', label: 'Companies', icon: Building2 },
+  { href: '/admin/ai-runs', label: 'AI runs', icon: Activity },
 ];
 
 function isActivePath(pathname: string, href: string) {
@@ -90,6 +99,14 @@ function getPageTitle(pathname: string, role: AppRole) {
     if (pathname === '/candidate/applications') return 'Applications';
     if (/^\/candidate\/applications\/[^/]+$/.test(pathname)) return 'Application details';
     return 'Candidate';
+  }
+
+  if (role === 'admin') {
+    if (pathname === '/admin') return 'Overview';
+    if (pathname === '/admin/users') return 'Users';
+    if (pathname === '/admin/companies') return 'Companies';
+    if (pathname === '/admin/ai-runs') return 'AI runs';
+    return 'Administration';
   }
 
   if (pathname === '/recruiter') return 'Overview';
@@ -166,7 +183,9 @@ function AccountMenu({ role }: { role: AppRole }) {
   const router = useRouter();
   const session = useAuthSession();
   const { resolvedTheme, setTheme } = useTheme();
-  const email = session?.user.email ?? (role === 'candidate' ? 'Candidate' : 'Recruiter');
+  const roleLabel =
+    role === 'candidate' ? 'Candidate' : role === 'recruiter' ? 'Recruiter' : 'Admin';
+  const email = session?.user.email ?? roleLabel;
   const initials = email.slice(0, 2).toUpperCase();
 
   function signOut() {
@@ -185,9 +204,7 @@ function AccountMenu({ role }: { role: AppRole }) {
               <AvatarFallback>{initials}</AvatarFallback>
             </Avatar>
             <div className="grid min-w-0 flex-1 text-left leading-tight">
-              <span className="truncate font-medium">
-                {role === 'candidate' ? 'Candidate' : 'Recruiter'}
-              </span>
+              <span className="truncate font-medium">{roleLabel}</span>
               <span className="truncate text-[0.625rem] text-muted-foreground">{email}</span>
             </div>
             <ChevronUp className="ml-auto" />
@@ -195,10 +212,12 @@ function AccountMenu({ role }: { role: AppRole }) {
           <DropdownMenuContent side="right" align="end" className="min-w-52">
             <DropdownMenuGroup>
               <DropdownMenuLabel className="truncate">{email}</DropdownMenuLabel>
-              <DropdownMenuItem render={<Link href={`/${role}/profile`} />}>
-                <CircleUserRound />
-                Profile
-              </DropdownMenuItem>
+              {role !== 'admin' ? (
+                <DropdownMenuItem render={<Link href={`/${role}/profile`} />}>
+                  <CircleUserRound />
+                  Profile
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem
                 onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
               >
@@ -220,9 +239,17 @@ function AccountMenu({ role }: { role: AppRole }) {
 
 export function AppShell({ role, children }: { role: AppRole; children: React.ReactNode }) {
   const pathname = usePathname();
-  const navigation = role === 'candidate' ? candidateNavigation : recruiterNavigation;
-  const homeHref = role === 'candidate' ? '/candidate' : '/recruiter';
+  const navigation =
+    role === 'candidate'
+      ? candidateNavigation
+      : role === 'recruiter'
+        ? recruiterNavigation
+        : adminNavigation;
+  const homeHref =
+    role === 'candidate' ? '/candidate' : role === 'recruiter' ? '/recruiter' : '/admin';
   const title = getPageTitle(pathname, role);
+  const roleLabel =
+    role === 'candidate' ? 'Candidate' : role === 'recruiter' ? 'Recruiter' : 'Admin';
 
   return (
     <SidebarProvider>
@@ -241,7 +268,7 @@ export function AppShell({ role, children }: { role: AppRole; children: React.Re
                 <div className="grid min-w-0 flex-1 text-left leading-tight">
                   <span className="truncate text-sm font-semibold">HireSense</span>
                   <span className="truncate text-[0.625rem] text-muted-foreground">
-                    {role === 'candidate' ? 'Candidate workspace' : 'Recruiter workspace'}
+                    {roleLabel} workspace
                   </span>
                 </div>
               </SidebarMenuButton>
@@ -265,9 +292,7 @@ export function AppShell({ role, children }: { role: AppRole; children: React.Re
             <Breadcrumb>
               <BreadcrumbList>
                 <BreadcrumbItem>
-                  <span className="text-muted-foreground">
-                    {role === 'candidate' ? 'Candidate' : 'Recruiter'}
-                  </span>
+                  <span className="text-muted-foreground">{roleLabel}</span>
                 </BreadcrumbItem>
                 <BreadcrumbSeparator />
                 <BreadcrumbItem>

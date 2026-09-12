@@ -34,7 +34,8 @@ export function LoginForm() {
     setError(null);
     try {
       const session = await login(email, password);
-      if (hasRole(session, 'CANDIDATE')) router.push('/candidate');
+      if (hasRole(session, 'ADMIN')) router.push('/admin');
+      else if (hasRole(session, 'CANDIDATE')) router.push('/candidate');
       else if (hasRole(session, 'RECRUITER')) router.push('/recruiter');
       else router.push('/');
     } catch (loginError) {
@@ -50,7 +51,7 @@ export function LoginForm() {
         <CardTitle className="text-xl">
           <h1>Welcome back</h1>
         </CardTitle>
-        <CardDescription>Sign in with your Candidate or Recruiter account.</CardDescription>
+        <CardDescription>Sign in with your Candidate, Recruiter, or Admin account.</CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={onSubmit}>
