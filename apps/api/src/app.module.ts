@@ -15,6 +15,7 @@ import { storageConfig } from './config/storage.config';
 import { aiConfig } from './config/ai.config';
 import { AiClientModule } from './infrastructure/ai/ai-client.module';
 import { DatabaseModule } from './infrastructure/database/database.module';
+import { MetricsModule } from './infrastructure/metrics/metrics.module';
 import { StorageModule } from './infrastructure/storage/storage.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { ApplicationsModule } from './modules/applications/applications.module';
@@ -63,6 +64,7 @@ import { HealthController } from './health.controller';
     DatabaseModule,
     StorageModule,
     AiClientModule,
+    MetricsModule,
 
     AuthModule,
     UsersModule,

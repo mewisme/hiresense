@@ -5,11 +5,16 @@ import type { NextFunction, Request, Response } from 'express';
 import { Logger, PinoLogger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { resolveRequestId, runWithRequestId } from './common/request-context';
+import {
+  MetricsService,
+  resolveHttpMetricRoute,
+} from './infrastructure/metrics/metrics.service';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(app.get(Logger));
   const config = app.get(ConfigService);
+  const metricsService = app.get(MetricsService);
   const port = config.getOrThrow<number>('app.port');
   const environment = config.getOrThrow<string>('app.environment');
   app.setGlobalPrefix('api');
@@ -22,14 +27,23 @@ async function bootstrap() {
     const startedAt = performance.now();
     response.setHeader('x-request-id', requestId);
     response.once('finish', () => {
+      const durationSeconds = (performance.now() - startedAt) / 1000;
+      const metricRoute = resolveHttpMetricRoute(request);
       const fields = {
         event: 'http_request',
         requestId,
         method: request.method,
         path: request.path,
         statusCode: response.statusCode,
-        durationMs: Math.round((performance.now() - startedAt) * 100) / 100,
+        durationMs: Math.round(durationSeconds * 100000) / 100,
       };
+      if (metricRoute !== '/api/metrics')
+        metricsService.observeHttpRequest({
+          method: request.method,
+          route: metricRoute,
+          statusCode: response.statusCode,
+          durationSeconds,
+        });
       if (response.statusCode >= 500)
         PinoLogger.root.error(fields, 'HTTP request failed');
       else PinoLogger.root.info(fields, 'HTTP request completed');
