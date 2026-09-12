@@ -1,4 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
+import { AiClientError } from '../../../infrastructure/ai/ai-client.error';
 import { ApplicationMatchRunsRepository } from '../repositories/application-match-runs.repository';
 import { MatchingRepository } from '../repositories/matching.repository';
 import { ApplicationBaselineMatchingService } from './application-baseline-matching.service';
@@ -63,6 +64,24 @@ const baseline = {
     unknownEntryCount: 0,
     matchedEvidence: null,
   },
+  skillResults: {
+    persistence: [
+      {
+        jobVersionSkillId: '0198c8e8-0000-7000-8000-000000000010',
+        resumeSkillId: '0198c8e8-0000-7000-8000-000000000012',
+        status: 'MATCHED' as const,
+        similarityScore: null,
+        evidenceText: 'TypeScript',
+      },
+      {
+        jobVersionSkillId: '0198c8e8-0000-7000-8000-000000000013',
+        resumeSkillId: null,
+        status: 'MISSING' as const,
+        similarityScore: null,
+        evidenceText: null,
+      },
+    ],
+  },
 };
 
 const semantic = {
@@ -119,10 +138,14 @@ function createService(
   options: {
     baseline?: typeof baseline;
     semantic?: typeof semantic;
+    semanticError?: Error;
   } = {},
 ) {
   const baselinePreview = jest.fn(async () => options.baseline ?? baseline);
-  const semanticPreview = jest.fn(async () => options.semantic ?? semantic);
+  const semanticPreview = jest.fn(async () => {
+    if (options.semanticError) throw options.semanticError;
+    return options.semantic ?? semantic;
+  });
   const findActivePipelineByCodeAndType = jest.fn(async () => pipeline);
   const createPending = jest.fn(async () => ({ id: 'hybrid-run' }));
   const markProcessing = jest.fn(async () => true);
@@ -225,6 +248,66 @@ describe('ApplicationHybridMatchingService', () => {
           details: expect.objectContaining({ status: 'NOT_APPLICABLE' }),
         }),
       ]),
+    );
+  });
+
+  it('degrades to deterministic scoring when the AI service is unavailable', async () => {
+    const { service } = createService({
+      semanticError: new AiClientError('AI_UNAVAILABLE', 'fetch failed'),
+    });
+    const result = await service.preview(applicationId);
+
+    expect(result.overall).toMatchObject({ score: 70, status: 'PARTIAL' });
+    expect(result.components).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          componentCode: 'SKILL_SEMANTIC',
+          rawScore: null,
+          weight: '0',
+          weightedScore: null,
+          details: expect.objectContaining({
+            status: 'UNAVAILABLE',
+            unavailable: { code: 'AI_UNAVAILABLE', message: 'fetch failed' },
+          }),
+        }),
+      ]),
+    );
+  });
+
+  it('persists baseline skill evidence when semantic scoring is temporarily unavailable', async () => {
+    const { service, persistSucceeded, markFailed } = createService({
+      semanticError: new AiClientError('AI_TIMEOUT', 'timed out'),
+    });
+
+    await expect(service.run(applicationId)).resolves.toMatchObject({
+      id: 'hybrid-run',
+      status: 'SUCCEEDED',
+    });
+    expect(persistSucceeded).toHaveBeenCalledWith(
+      'hybrid-run',
+      applicationId,
+      70,
+      expect.arrayContaining([
+        expect.objectContaining({
+          componentCode: 'SKILL_SEMANTIC',
+          rawScore: null,
+          weight: '0',
+        }),
+      ]),
+      baseline.skillResults.persistence,
+    );
+    expect(markFailed).not.toHaveBeenCalled();
+  });
+
+  it('does not downgrade invalid semantic responses into a successful hybrid run', async () => {
+    const { service } = createService({
+      semanticError: new AiClientError(
+        'AI_INVALID_RESPONSE',
+        'invalid semantic response',
+      ),
+    });
+    await expect(service.preview(applicationId)).rejects.toThrow(
+      'invalid semantic response',
     );
   });
 

@@ -1,5 +1,6 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
+import { AiClientError } from '../../../infrastructure/ai/ai-client.error';
 import {
   MATCHING_HYBRID_PIPELINE_CODE,
   MATCHING_PIPELINE_TYPE,
@@ -35,10 +36,14 @@ export class ApplicationHybridMatchingService {
       throw new InternalServerErrorException(
         'Active hybrid matching pipeline is not configured',
       );
-    const semantic =
-      await this.applicationSemanticSkillMatchingService.preview(applicationId);
-    this.assertSameSources(baseline, semantic);
-    return this.calculate(baseline, semantic, pipeline);
+    const semantic = await this.loadSemantic(applicationId);
+    if (semantic.result) this.assertSameSources(baseline, semantic.result);
+    return this.calculate(
+      baseline,
+      semantic.result,
+      pipeline,
+      semantic.unavailable,
+    );
   }
 
   async run(applicationId: string) {
@@ -65,34 +70,39 @@ export class ApplicationHybridMatchingService {
       );
 
     try {
-      const semantic =
-        await this.applicationSemanticSkillMatchingService.preview(
-          applicationId,
-        );
-      this.assertSameSources(baseline, semantic);
-      const result = this.calculate(baseline, semantic, pipeline);
+      const semantic = await this.loadSemantic(applicationId);
+      if (semantic.result) this.assertSameSources(baseline, semantic.result);
+      const result = this.calculate(
+        baseline,
+        semantic.result,
+        pipeline,
+        semantic.unavailable,
+      );
       if (result.overall.score == null)
         throw new Error('Hybrid application match score is unavailable');
+      const skillResults = semantic.result
+        ? semantic.result.results.map(
+            ({
+              jobVersionSkillId,
+              resumeSkillId,
+              status,
+              similarityScore,
+              evidenceText,
+            }) => ({
+              jobVersionSkillId,
+              resumeSkillId,
+              status,
+              similarityScore,
+              evidenceText,
+            }),
+          )
+        : baseline.skillResults.persistence;
       await this.applicationMatchRunsRepository.persistSucceeded(
         run.id,
         baseline.applicationId,
         result.overall.score,
         result.components,
-        semantic.results.map(
-          ({
-            jobVersionSkillId,
-            resumeSkillId,
-            status,
-            similarityScore,
-            evidenceText,
-          }) => ({
-            jobVersionSkillId,
-            resumeSkillId,
-            status,
-            similarityScore,
-            evidenceText,
-          }),
-        ),
+        skillResults,
       );
     } catch (error) {
       await this.applicationMatchRunsRepository.markFailed(
@@ -120,18 +130,20 @@ export class ApplicationHybridMatchingService {
     >,
     semantic: Awaited<
       ReturnType<ApplicationSemanticSkillMatchingService['preview']>
-    >,
+    > | null,
     pipeline: NonNullable<
       Awaited<ReturnType<MatchingRepository['findActivePipelineByCodeAndType']>>
     >,
+    semanticUnavailable: { code: string; message: string } | null = null,
   ) {
-    const semanticEvaluated = semantic.results.filter(
+    const semanticEvaluated = (semantic?.results ?? []).filter(
       (item) => item.signal === 'SEMANTIC',
     );
-    const semanticStatus =
-      semanticEvaluated.length === 0
+    const semanticStatus = semanticUnavailable
+      ? 'UNAVAILABLE'
+      : semanticEvaluated.length === 0
         ? 'NOT_APPLICABLE'
-        : semantic.semanticScore == null
+        : semantic?.semanticScore == null
           ? 'UNKNOWN'
           : 'SCORED';
     const overall = this.overallMatchingService.score(
@@ -144,7 +156,7 @@ export class ApplicationHybridMatchingService {
         },
         {
           code: 'SKILL_SEMANTIC',
-          score: semantic.semanticScore,
+          score: semantic?.semanticScore ?? null,
           status: semanticStatus,
         },
         {
@@ -170,10 +182,11 @@ export class ApplicationHybridMatchingService {
         code: baseline.pipelineCode,
       },
       semanticPipeline: {
-        id: semantic.pipelineVersionId,
-        code: semantic.pipelineCode,
+        id: semantic?.pipelineVersionId ?? null,
+        code: semantic?.pipelineCode ?? null,
       },
-      semanticProfile: semantic.profile ? { ...semantic.profile } : null,
+      semanticProfile: semantic?.profile ? { ...semantic.profile } : null,
+      semanticUnavailable,
     };
     const components = overall.components.map((component) => {
       const details =
@@ -186,8 +199,8 @@ export class ApplicationHybridMatchingService {
           : component.code === 'SKILL_SEMANTIC'
             ? {
                 formulaVersion: 'skill-semantic-cosine-v1',
-                matchedThreshold: semantic.thresholds.matchedThreshold,
-                partialThreshold: semantic.thresholds.partialThreshold,
+                matchedThreshold: semantic?.thresholds.matchedThreshold ?? null,
+                partialThreshold: semantic?.thresholds.partialThreshold ?? null,
                 evaluatedCount: semanticEvaluated.length,
                 matchedCount: semanticEvaluated.filter(
                   (item) => item.status === 'MATCHED',
@@ -204,6 +217,7 @@ export class ApplicationHybridMatchingService {
                   requirementInputHash: item.requirementInputHash,
                   evidenceInputHash: item.evidenceInputHash,
                 })),
+                unavailable: semanticUnavailable,
               }
             : component.code === 'EXPERIENCE'
               ? {
@@ -239,6 +253,28 @@ export class ApplicationHybridMatchingService {
       };
     });
     return { overall, components, sourceIdentity };
+  }
+
+  private async loadSemantic(applicationId: string) {
+    try {
+      return {
+        result:
+          await this.applicationSemanticSkillMatchingService.preview(
+            applicationId,
+          ),
+        unavailable: null,
+      };
+    } catch (error) {
+      if (
+        error instanceof AiClientError &&
+        (error.code === 'AI_UNAVAILABLE' || error.code === 'AI_TIMEOUT')
+      )
+        return {
+          result: null,
+          unavailable: { code: error.code, message: error.message },
+        };
+      throw error;
+    }
   }
 
   private assertSameSources(
