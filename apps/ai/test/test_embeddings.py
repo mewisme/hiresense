@@ -163,6 +163,39 @@ class EmbeddingRuntimeTests(IsolatedAsyncioTestCase):
             warm,
         )
 
+    async def test_failed_model_load_can_recover_on_a_later_retry(self):
+        metrics = AiMetrics()
+        runtime = EmbeddingRuntime(fake_settings(), metrics=metrics)
+        failed_provider = MagicMock()
+        failed_provider.load.side_effect = RuntimeError("cache read failed")
+        recovered_provider = MagicMock()
+
+        with patch.object(
+            runtime,
+            "_create_provider",
+            side_effect=[failed_provider, recovered_provider],
+        ):
+            with self.assertRaisesRegex(
+                EmbeddingRuntimeError, "Embedding model failed to load"
+            ):
+                await runtime.initialize()
+            self.assertEqual(runtime.state, EmbeddingRuntimeState.FAILED)
+            self.assertFalse(runtime.is_ready())
+
+            await runtime.initialize()
+
+        self.assertEqual(runtime.state, EmbeddingRuntimeState.READY)
+        self.assertIs(runtime.provider, recovered_provider)
+        output = metrics.render().decode("utf-8")
+        self.assertIn(
+            'hiresense_ai_embedding_model_load_duration_seconds_count{result="failure"} 1.0',
+            output,
+        )
+        self.assertIn(
+            'hiresense_ai_embedding_model_load_duration_seconds_count{result="success"} 1.0',
+            output,
+        )
+
     async def test_provider_dimension_mismatch_is_rejected(self):
         class BrokenProvider:
             def load(self) -> None:

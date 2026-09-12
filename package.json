@@ -22,6 +22,7 @@
     "compose:dev:down": "docker compose --profile dev down",
     "compose:prod": "docker compose --profile prod up -d",
     "compose:prod:down": "docker compose --profile prod down",
+    "ops:validate:compose": "node scripts/validate-production-compose.mjs",
     "prisma:generate": "pnpm --filter @hiresense/api prisma:generate",
     "prisma:migrate": "pnpm --filter @hiresense/api prisma:migrate",
     "prisma:migrate:dev": "pnpm --filter @hiresense/api prisma:migrate:dev",
