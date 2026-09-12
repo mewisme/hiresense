@@ -1,7 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import type {
   AdminApplicationsQueryDto,
   AdminAiRunsQueryDto,
+  AdminAuditEventsQueryDto,
   AdminCompaniesQueryDto,
   AdminJobsQueryDto,
   AdminUsersQueryDto,
@@ -23,7 +25,10 @@ function pagination(page: number, limit: number, total: number) {
 
 @Injectable()
 export class AdminService {
-  constructor(private readonly adminRepository: AdminRepository) {}
+  constructor(
+    private readonly adminRepository: AdminRepository,
+    private readonly auditService: AuditService,
+  ) {}
 
   async getOverview() {
     const result = await this.adminRepository.getOverview();
@@ -115,6 +120,14 @@ export class AdminService {
 
   async listAiRuns(query: AdminAiRunsQueryDto) {
     const result = await this.adminRepository.listAiRuns(query);
+    return {
+      items: result.items,
+      pagination: pagination(query.page, query.limit, result.total),
+    };
+  }
+
+  async listAuditEvents(query: AdminAuditEventsQueryDto) {
+    const result = await this.auditService.list(query.page, query.limit);
     return {
       items: result.items,
       pagination: pagination(query.page, query.limit, result.total),

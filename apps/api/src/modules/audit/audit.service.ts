@@ -24,4 +24,12 @@ export class AuditService {
       db,
     );
   }
+
+  async list(page: number, limit: number) {
+    const [items, total] = await Promise.all([
+      this.auditRepository.list({ skip: (page - 1) * limit, take: limit }),
+      this.auditRepository.count(),
+    ]);
+    return { items, total };
+  }
 }

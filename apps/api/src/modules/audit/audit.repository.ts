@@ -13,6 +13,11 @@ export interface CreateAuditEventInput {
   metadata?: Prisma.InputJsonObject;
 }
 
+export interface ListAuditEventsInput {
+  skip: number;
+  take: number;
+}
+
 @Injectable()
 export class AuditRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -28,5 +33,27 @@ export class AuditRepository {
         metadata: input.metadata ?? {},
       },
     });
+  }
+
+  list(input: ListAuditEventsInput, db: AuditDbClient = this.prisma) {
+    return db.auditEvent.findMany({
+      select: {
+        id: true,
+        action: true,
+        entityType: true,
+        entityId: true,
+        requestId: true,
+        metadata: true,
+        createdAt: true,
+        actor: { select: { id: true, email: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: input.skip,
+      take: input.take,
+    });
+  }
+
+  count(db: AuditDbClient = this.prisma) {
+    return db.auditEvent.count();
   }
 }

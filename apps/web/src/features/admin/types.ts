@@ -116,6 +116,17 @@ export interface AdminAiRunItem {
   pipelineVersion: { code: string; semanticVersion: string };
 }
 
+export interface AdminAuditEventItem {
+  id: string;
+  action: string;
+  entityType: string | null;
+  entityId: string | null;
+  requestId: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  actor: { id: string; email: string } | null;
+}
+
 export interface AdminPage<T> {
   items: T[];
   pagination: AdminPagination;

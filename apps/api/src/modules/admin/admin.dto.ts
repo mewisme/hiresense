@@ -87,3 +87,5 @@ export class AdminAiRunsQueryDto extends AdminPaginationQueryDto {
   @IsIn(AI_RUN_TYPES)
   type?: (typeof AI_RUN_TYPES)[number];
 }
+
+export class AdminAuditEventsQueryDto extends AdminPaginationQueryDto {}

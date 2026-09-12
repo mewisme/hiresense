@@ -15,6 +15,7 @@ import {
   Home,
   LogOut,
   Moon,
+  ScrollText,
   Sun,
   UserRound,
   Users,
@@ -79,6 +80,7 @@ const adminNavigation: NavigationItem[] = [
   { href: '/admin/jobs', label: 'Jobs', icon: BriefcaseBusiness },
   { href: '/admin/applications', label: 'Applications', icon: FileCheck2 },
   { href: '/admin/ai-runs', label: 'AI runs', icon: Activity },
+  { href: '/admin/audit-events', label: 'Audit log', icon: ScrollText },
 ];
 
 function isActivePath(pathname: string, href: string) {
@@ -111,6 +113,7 @@ function getPageTitle(pathname: string, role: AppRole) {
     if (pathname === '/admin/jobs') return 'Jobs';
     if (pathname === '/admin/applications') return 'Applications';
     if (pathname === '/admin/ai-runs') return 'AI runs';
+    if (pathname === '/admin/audit-events') return 'Audit log';
     return 'Administration';
   }
 

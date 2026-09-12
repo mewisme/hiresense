@@ -1,4 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
+import { AuditService } from '../audit/audit.service';
 import { AdminRepository } from './admin.repository';
 import { AdminService } from './admin.service';
 
@@ -13,6 +14,7 @@ function createService() {
   const listJobs = jest.fn<AdminRepository['listJobs']>();
   const listApplications = jest.fn<AdminRepository['listApplications']>();
   const listAiRuns = jest.fn<AdminRepository['listAiRuns']>();
+  const listAuditEvents = jest.fn<AuditService['list']>();
   const repository = {
     getOverview,
     listUsers,
@@ -23,7 +25,9 @@ function createService() {
     listAiRuns,
   } as unknown as AdminRepository;
   return {
-    service: new AdminService(repository),
+    service: new AdminService(repository, {
+      list: listAuditEvents,
+    } as unknown as AuditService),
     mocks: {
       getOverview,
       listUsers,
@@ -32,6 +36,7 @@ function createService() {
       listJobs,
       listApplications,
       listAiRuns,
+      listAuditEvents,
     },
   };
 }
@@ -148,5 +153,31 @@ describe('AdminService', () => {
       expect.objectContaining({ email: 'owner@example.com' }),
     );
     expect(result.memberships[0]?.user).not.toHaveProperty('passwordHash');
+  });
+
+  it('returns paginated audit events from the audit service', async () => {
+    const { service, mocks } = createService();
+    mocks.listAuditEvents.mockResolvedValue({
+      items: [
+        {
+          id: 'audit-1',
+          action: 'ADMIN_USER_DISABLED',
+          entityType: 'USER',
+          entityId: 'user-1',
+          requestId: 'req-1',
+          metadata: { reason: 'support-request' },
+          createdAt: NOW,
+          actor: { id: 'admin-1', email: 'admin@example.com' },
+        },
+      ],
+      total: 1,
+    });
+
+    const result = await service.listAuditEvents({ page: 1, limit: 20 });
+    expect(mocks.listAuditEvents).toHaveBeenCalledWith(1, 20);
+    expect(result.pagination.total).toBe(1);
+    expect(result.items[0]).toEqual(
+      expect.objectContaining({ action: 'ADMIN_USER_DISABLED' }),
+    );
   });
 });

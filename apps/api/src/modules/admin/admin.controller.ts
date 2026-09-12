@@ -3,6 +3,7 @@ import { Auth } from '../auth/decorators/auth.decorator';
 import {
   AdminApplicationsQueryDto,
   AdminAiRunsQueryDto,
+  AdminAuditEventsQueryDto,
   AdminCompaniesQueryDto,
   AdminJobsQueryDto,
   AdminUsersQueryDto,
@@ -47,5 +48,10 @@ export class AdminController {
   @Get('ai-runs')
   listAiRuns(@Query() query: AdminAiRunsQueryDto) {
     return this.adminService.listAiRuns(query);
+  }
+
+  @Get('audit-events')
+  listAuditEvents(@Query() query: AdminAuditEventsQueryDto) {
+    return this.adminService.listAuditEvents(query);
   }
 }
