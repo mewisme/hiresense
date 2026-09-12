@@ -1,0 +1,339 @@
+import { createHash } from 'node:crypto';
+import type { JobIntelligenceV1Response } from '@hiresense/types';
+import {
+  ForbiddenException,
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client';
+import { AiClientError } from '../../infrastructure/ai/ai-client.error';
+import { AiClientService } from '../../infrastructure/ai/ai-client.service';
+import { AiPipelineVersionsRepository } from '../../infrastructure/ai/repositories/ai-pipeline-versions.repository';
+import { PrismaService } from '../../infrastructure/database/prisma.service';
+import { SkillDictionaryService } from '../skills/skill-dictionary.service';
+import {
+  JOB_INTELLIGENCE_PIPELINE_CODE,
+  JOB_INTELLIGENCE_PIPELINE_TYPE,
+} from './constants/job-intelligence.constants';
+import { JobCompanyMembershipsRepository } from './repositories/job-company-memberships.repository';
+import { JobIntelligenceRunsRepository } from './repositories/job-intelligence-runs.repository';
+import { JobVersionsRepository } from './repositories/job-versions.repository';
+import { JobsRepository } from './repositories/jobs.repository';
+
+const JOB_INTELLIGENCE_ROLES = new Set(['OWNER', 'ADMIN', 'RECRUITER']);
+
+interface JobIntelligenceSourceSnapshot {
+  title: string;
+  summary: string | null;
+  description: string;
+  responsibilities: string | null;
+  requirements: string | null;
+}
+
+@Injectable()
+export class JobIntelligenceService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly aiClientService: AiClientService,
+    private readonly aiPipelineVersionsRepository: AiPipelineVersionsRepository,
+    private readonly skillDictionaryService: SkillDictionaryService,
+    private readonly jobsRepository: JobsRepository,
+    private readonly jobVersionsRepository: JobVersionsRepository,
+    private readonly membershipsRepository: JobCompanyMembershipsRepository,
+    private readonly jobIntelligenceRunsRepository: JobIntelligenceRunsRepository,
+  ) {}
+
+  async analyze(
+    companyId: string,
+    jobId: string,
+    jobVersionId: string,
+    userId: string,
+    options: { force?: boolean } = {},
+  ) {
+    const prepared = await this.prepareRun(
+      companyId,
+      jobId,
+      jobVersionId,
+      userId,
+      options.force ?? false,
+    );
+
+    if (!prepared.shouldProcess) {
+      const run = await this.jobIntelligenceRunsRepository.findByIdWithPipeline(
+        prepared.run.id,
+      );
+      if (!run)
+        throw new InternalServerErrorException(
+          'Job intelligence run disappeared',
+        );
+      return { run, reused: true };
+    }
+
+    await this.processRun(
+      prepared.run.id,
+      prepared.source,
+      prepared.dictionary,
+    );
+
+    const run = await this.jobIntelligenceRunsRepository.findByIdWithPipeline(
+      prepared.run.id,
+    );
+    if (!run)
+      throw new InternalServerErrorException(
+        'Job intelligence run disappeared after processing',
+      );
+    return { run, reused: false };
+  }
+
+  async latest(
+    companyId: string,
+    jobId: string,
+    jobVersionId: string,
+    userId: string,
+  ) {
+    await this.requireManageMembership(companyId, userId);
+    const sourceVersion = await this.requireOwnedVersion(
+      companyId,
+      jobId,
+      jobVersionId,
+    );
+    const run =
+      await this.jobIntelligenceRunsRepository.findLatestByJobVersionId(
+        sourceVersion.id,
+      );
+    if (!run) return null;
+
+    const identity = await this.prepareIdentity(sourceVersion);
+    return {
+      run,
+      stale:
+        run.pipelineVersionId !== identity.pipeline.id ||
+        run.sourceHash !== identity.sourceHash ||
+        run.dictionaryHash !== identity.dictionaryHash,
+    };
+  }
+
+  private prepareRun(
+    companyId: string,
+    jobId: string,
+    jobVersionId: string,
+    userId: string,
+    force: boolean,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      await this.requireManageMembership(companyId, userId, tx);
+      const locked = await this.jobsRepository.lockActiveOwnedById(
+        jobId,
+        companyId,
+        tx,
+      );
+      if (!locked) throw new NotFoundException('Job not found');
+
+      const sourceVersion = await this.jobVersionsRepository.findByJobAndId(
+        jobId,
+        jobVersionId,
+        tx,
+      );
+      if (!sourceVersion) throw new NotFoundException('Job version not found');
+
+      const identity = await this.prepareIdentity(sourceVersion, tx);
+      const latest =
+        await this.jobIntelligenceRunsRepository.findLatestByJobVersionAndPipeline(
+          sourceVersion.id,
+          identity.pipeline.id,
+          tx,
+        );
+      const identityMatches =
+        latest?.sourceHash === identity.sourceHash &&
+        latest.dictionaryHash === identity.dictionaryHash;
+
+      if (
+        latest &&
+        identityMatches &&
+        (['PENDING', 'PROCESSING'].includes(latest.status) ||
+          (!force && latest.status === 'SUCCEEDED'))
+      ) {
+        return {
+          run: latest,
+          source: identity.source,
+          dictionary: identity.dictionary,
+          shouldProcess: false as const,
+        };
+      }
+
+      const run = await this.jobIntelligenceRunsRepository.create(
+        {
+          jobVersionId: sourceVersion.id,
+          pipelineVersionId: identity.pipeline.id,
+          requestedByUserId: userId,
+          sourceSnapshot: identity.source as unknown as Prisma.InputJsonValue,
+          sourceHash: identity.sourceHash,
+          dictionaryHash: identity.dictionaryHash,
+        },
+        tx,
+      );
+
+      return {
+        run,
+        source: identity.source,
+        dictionary: identity.dictionary,
+        shouldProcess: true as const,
+      };
+    });
+  }
+
+  private async prepareIdentity(
+    sourceVersion: {
+      title: string;
+      summary: string | null;
+      description: string;
+      responsibilities: string | null;
+      requirements: string | null;
+    },
+    db?: Prisma.TransactionClient,
+  ) {
+    const pipeline =
+      await this.aiPipelineVersionsRepository.findActiveByCodeAndType(
+        JOB_INTELLIGENCE_PIPELINE_CODE,
+        JOB_INTELLIGENCE_PIPELINE_TYPE,
+        db,
+      );
+    if (!pipeline)
+      throw new InternalServerErrorException(
+        'Active job intelligence pipeline is not configured',
+      );
+
+    const dictionary = await this.skillDictionaryService.prepare(
+      pipeline.config,
+      db,
+    );
+    const source: JobIntelligenceSourceSnapshot = {
+      title: sourceVersion.title,
+      summary: sourceVersion.summary,
+      description: sourceVersion.description,
+      responsibilities: sourceVersion.responsibilities,
+      requirements: sourceVersion.requirements,
+    };
+    return {
+      pipeline,
+      dictionary,
+      source,
+      sourceHash: this.hashJson(source),
+      dictionaryHash: this.hashJson({
+        skills: [...dictionary.skills].sort((a, b) => a.id.localeCompare(b.id)),
+        aliases: [...dictionary.aliases].sort((a, b) =>
+          `${a.skillId}\u0000${a.alias}`.localeCompare(
+            `${b.skillId}\u0000${b.alias}`,
+          ),
+        ),
+      }),
+    };
+  }
+
+  private async processRun(
+    runId: string,
+    source: JobIntelligenceSourceSnapshot,
+    dictionary: Awaited<ReturnType<SkillDictionaryService['prepare']>>,
+  ): Promise<void> {
+    try {
+      const processing =
+        await this.jobIntelligenceRunsRepository.markProcessing(runId);
+      if (!processing) return;
+
+      const intelligence = await this.aiClientService.extractJobIntelligence({
+        ...source,
+        skills: dictionary.skills,
+        aliases: dictionary.aliases,
+      });
+      this.validateSkillReferences(intelligence, dictionary.canonicalById);
+
+      const succeeded = await this.jobIntelligenceRunsRepository.markSucceeded(
+        runId,
+        {
+          rawOutput: intelligence as unknown as Prisma.InputJsonValue,
+          detectedLanguage: intelligence.detectedLanguage,
+          warnings: intelligence.warnings,
+        },
+      );
+      if (!succeeded)
+        throw new Error(
+          'Job intelligence run could not enter SUCCEEDED status',
+        );
+    } catch (error) {
+      const failure = this.resolveFailure(error);
+      await this.jobIntelligenceRunsRepository.markFailed(runId, {
+        errorCode: failure.code,
+        errorMessage: failure.message,
+      });
+      throw error;
+    }
+  }
+
+  private validateSkillReferences(
+    intelligence: JobIntelligenceV1Response,
+    canonicalById: ReadonlyMap<string, unknown>,
+  ): void {
+    const unknown = intelligence.skills.find(
+      (skill) => !canonicalById.has(skill.skillId),
+    );
+    if (unknown)
+      throw new AiClientError(
+        'AI_INVALID_RESPONSE',
+        `AI service returned unknown canonical skill: ${unknown.skillId}`,
+      );
+  }
+
+  private async requireOwnedVersion(
+    companyId: string,
+    jobId: string,
+    jobVersionId: string,
+  ) {
+    const job = await this.jobsRepository.findActiveOwnedById(jobId, companyId);
+    if (!job) throw new NotFoundException('Job not found');
+    const version = await this.jobVersionsRepository.findByJobAndId(
+      jobId,
+      jobVersionId,
+    );
+    if (!version) throw new NotFoundException('Job version not found');
+    return version;
+  }
+
+  private async requireManageMembership(
+    companyId: string,
+    userId: string,
+    db?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const membership = await this.membershipsRepository.findByCompanyAndUser(
+      companyId,
+      userId,
+      db,
+    );
+    if (
+      !membership ||
+      membership.status !== 'ACTIVE' ||
+      !JOB_INTELLIGENCE_ROLES.has(membership.role)
+    )
+      throw new ForbiddenException(
+        'You do not have permission to analyze jobs for this company',
+      );
+  }
+
+  private resolveFailure(error: unknown): { code: string; message: string } {
+    if (error instanceof AiClientError)
+      return {
+        code: error.code.slice(0, 100),
+        message: error.message.slice(0, 2000),
+      };
+    const message =
+      error instanceof Error ? error.message : 'Unknown job intelligence error';
+    return {
+      code: 'JOB_INTELLIGENCE_FAILED',
+      message: message.slice(0, 2000),
+    };
+  }
+
+  private hashJson(value: unknown): string {
+    return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  }
+}

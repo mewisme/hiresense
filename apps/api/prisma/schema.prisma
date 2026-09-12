@@ -21,27 +21,28 @@ model Role {
 }
 
 model User {
-  id                    String                    @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  email                 String                    @unique(map: "users_email_uq") @db.Citext
-  passwordHash          String                    @map("password_hash")
-  status                String                    @default("ACTIVE")
-  emailVerifiedAt       DateTime?                 @map("email_verified_at") @db.Timestamptz(6)
-  lastLoginAt           DateTime?                 @map("last_login_at") @db.Timestamptz(6)
-  createdAt             DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt             DateTime                  @default(now()) @map("updated_at") @db.Timestamptz(6)
-  deletedAt             DateTime?                 @map("deleted_at") @db.Timestamptz(6)
-  stageChanges          ApplicationStageHistory[] @relation("StageChangedBy")
-  sessions              AuthSession[]
-  authTokens            AuthToken[]
-  candidateProfile      CandidateProfile?
-  createdCompanies      Company[]                 @relation("CompanyCreatedBy")
-  memberships           CompanyMembership[]
-  uploadedFiles         FileObject[]              @relation("FileUploadedBy")
-  createdJobVersions    JobVersion[]              @relation("JobVersionCreatedBy")
-  createdJobs           Job[]                     @relation("JobCreatedBy")
-  recruiterProfile      RecruiterProfile?
-  createdResumeVersions ResumeVersion[]           @relation("ResumeVersionCreatedBy")
-  userRoles             UserRole[]
+  id                           String                    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  email                        String                    @unique(map: "users_email_uq") @db.Citext
+  passwordHash                 String                    @map("password_hash")
+  status                       String                    @default("ACTIVE")
+  emailVerifiedAt              DateTime?                 @map("email_verified_at") @db.Timestamptz(6)
+  lastLoginAt                  DateTime?                 @map("last_login_at") @db.Timestamptz(6)
+  createdAt                    DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                    DateTime                  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt                    DateTime?                 @map("deleted_at") @db.Timestamptz(6)
+  stageChanges                 ApplicationStageHistory[] @relation("StageChangedBy")
+  sessions                     AuthSession[]
+  authTokens                   AuthToken[]
+  candidateProfile             CandidateProfile?
+  createdCompanies             Company[]                 @relation("CompanyCreatedBy")
+  memberships                  CompanyMembership[]
+  uploadedFiles                FileObject[]              @relation("FileUploadedBy")
+  createdJobVersions           JobVersion[]              @relation("JobVersionCreatedBy")
+  createdJobs                  Job[]                     @relation("JobCreatedBy")
+  recruiterProfile             RecruiterProfile?
+  createdResumeVersions        ResumeVersion[]           @relation("ResumeVersionCreatedBy")
+  requestedJobIntelligenceRuns JobIntelligenceRun[]      @relation("JobIntelligenceRequestedBy")
+  userRoles                    UserRole[]
 
   @@map("users")
 }
@@ -339,6 +340,7 @@ model JobVersion {
   applications                                            Application[]
   skills                                                  JobVersionSkill[]
   locations                                               JobVersionLocation[]
+  intelligenceRuns                                        JobIntelligenceRun[]
   createdBy                                               User                  @relation("JobVersionCreatedBy", fields: [createdByUserId], references: [id], onUpdate: NoAction, map: "job_versions_created_by_user_id_fk")
   job                                                     Job                   @relation("JobVersions", fields: [jobId], references: [id], onUpdate: NoAction, map: "job_versions_job_id_fk")
   jobs_jobs_current_published_version_id_idTojob_versions Job[]                 @relation("jobs_current_published_version_id_idTojob_versions")
@@ -451,18 +453,45 @@ model ApplicationStageHistory {
 }
 
 model AiPipelineVersion {
-  id              String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  code            String                @unique(map: "ai_pipeline_versions_code_uq")
-  pipelineType    String                @map("pipeline_type")
-  semanticVersion String                @map("semantic_version")
-  codeRevision    String?               @map("code_revision")
-  config          Json                  @default("{}")
-  isActive        Boolean               @default(true) @map("is_active")
-  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
-  matchRuns       ApplicationMatchRun[]
-  parseRuns       ResumeParseRun[]
+  id                  String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  code                String                @unique(map: "ai_pipeline_versions_code_uq")
+  pipelineType        String                @map("pipeline_type")
+  semanticVersion     String                @map("semantic_version")
+  codeRevision        String?               @map("code_revision")
+  config              Json                  @default("{}")
+  isActive            Boolean               @default(true) @map("is_active")
+  createdAt           DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  matchRuns           ApplicationMatchRun[]
+  jobIntelligenceRuns JobIntelligenceRun[]
+  parseRuns           ResumeParseRun[]
 
   @@map("ai_pipeline_versions")
+}
+
+model JobIntelligenceRun {
+  id                String            @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  jobVersionId      String            @map("job_version_id") @db.Uuid
+  pipelineVersionId String            @map("pipeline_version_id") @db.Uuid
+  requestedByUserId String            @map("requested_by_user_id") @db.Uuid
+  status            String            @default("PENDING")
+  sourceSnapshot    Json              @map("source_snapshot")
+  sourceHash        String            @map("source_hash") @db.VarChar(64)
+  dictionaryHash    String            @map("dictionary_hash") @db.VarChar(64)
+  rawOutput         Json?             @map("raw_output")
+  detectedLanguage  String?           @map("detected_language")
+  warnings          Json?
+  startedAt         DateTime?         @map("started_at") @db.Timestamptz(6)
+  completedAt       DateTime?         @map("completed_at") @db.Timestamptz(6)
+  errorCode         String?           @map("error_code")
+  errorMessage      String?           @map("error_message")
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  jobVersion        JobVersion        @relation(fields: [jobVersionId], references: [id], onUpdate: NoAction, map: "job_intelligence_runs_job_version_id_fk")
+  pipelineVersion   AiPipelineVersion @relation(fields: [pipelineVersionId], references: [id], onUpdate: NoAction, map: "job_intelligence_runs_pipeline_version_id_fk")
+  requestedBy       User              @relation("JobIntelligenceRequestedBy", fields: [requestedByUserId], references: [id], onUpdate: NoAction, map: "job_intelligence_runs_requested_by_user_id_fk")
+
+  @@index([jobVersionId, createdAt(sort: Desc)], map: "job_intelligence_runs_version_created_idx")
+  @@index([pipelineVersionId, createdAt(sort: Desc)], map: "job_intelligence_runs_pipeline_created_idx")
+  @@map("job_intelligence_runs")
 }
 
 model ResumeParseRun {

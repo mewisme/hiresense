@@ -1,13 +1,17 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client';
+import type { PrismaService } from '../../infrastructure/database/prisma.service';
 import { SkillsRepository } from './repositories/skills.repository';
 import { readSkillAliases } from './utils/skill-alias-config.util';
+
+type DbClient = PrismaService | Prisma.TransactionClient;
 
 @Injectable()
 export class SkillDictionaryService {
   constructor(private readonly skillsRepository: SkillsRepository) {}
 
-  async prepare(pipelineConfig: unknown) {
-    const dictionary = await this.skillsRepository.findActiveDictionary();
+  async prepare(pipelineConfig: unknown, db?: DbClient) {
+    const dictionary = await this.skillsRepository.findActiveDictionary(db);
     const canonicalById = new Map(dictionary.map((skill) => [skill.id, skill]));
     const canonicalByNormalizedName = new Map(
       dictionary.map((skill) => [skill.normalizedName, skill]),
