@@ -25,6 +25,21 @@ export class MatchingController {
     );
   }
 
+  @Post('semantic-runs')
+  async runSemantic(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Param('applicationId', ParseUUIDPipe) applicationId: string,
+  ) {
+    return toApplicationMatchRunResponse(
+      await this.matchingService.runSemanticForRecruiter(
+        companyId,
+        applicationId,
+        user.id,
+      ),
+    );
+  }
+
   @Get('current')
   async getCurrent(
     @CurrentUser() user: AuthenticatedUser,

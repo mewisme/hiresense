@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AiClientModule } from '../../infrastructure/ai/ai-client.module';
 import { ApplicationsModule } from '../applications/applications.module';
 import { AuthModule } from '../auth/auth.module';
 import { ResumeParsingModule } from '../resume-parsing/resume-parsing.module';
@@ -9,6 +10,7 @@ import { ApplicationMatchRunsRepository } from './repositories/application-match
 import { MatchingRepository } from './repositories/matching.repository';
 import { ApplicationBaselineMatchingService } from './services/application-baseline-matching.service';
 import { ApplicationSkillMatchingService } from './services/application-skill-matching.service';
+import { ApplicationSemanticSkillMatchingService } from './services/application-semantic-skill-matching.service';
 import { BaselineEducationMatchingService } from './services/baseline-education-matching.service';
 import { BaselineExperienceMatchingService } from './services/baseline-experience-matching.service';
 import { BaselineOverallMatchingService } from './services/baseline-overall-matching.service';
@@ -16,7 +18,12 @@ import { BaselineSkillMatchingService } from './services/baseline-skill-matching
 import { JobSkillRequirementsService } from './services/job-skill-requirements.service';
 
 @Module({
-  imports: [AuthModule, ApplicationsModule, ResumeParsingModule],
+  imports: [
+    AuthModule,
+    ApplicationsModule,
+    ResumeParsingModule,
+    AiClientModule,
+  ],
   controllers: [MatchingController, CandidateMatchingController],
   providers: [
     MatchingService,
@@ -29,6 +36,7 @@ import { JobSkillRequirementsService } from './services/job-skill-requirements.s
     BaselineOverallMatchingService,
     ApplicationSkillMatchingService,
     ApplicationBaselineMatchingService,
+    ApplicationSemanticSkillMatchingService,
   ],
   exports: [
     MatchingService,
@@ -41,6 +49,7 @@ import { JobSkillRequirementsService } from './services/job-skill-requirements.s
     BaselineOverallMatchingService,
     ApplicationSkillMatchingService,
     ApplicationBaselineMatchingService,
+    ApplicationSemanticSkillMatchingService,
   ],
 })
 export class MatchingModule {}

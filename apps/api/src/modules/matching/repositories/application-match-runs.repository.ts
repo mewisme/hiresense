@@ -59,9 +59,13 @@ export interface PersistMatchScoreComponentInput {
 export interface PersistMatchSkillResultInput {
   jobVersionSkillId: string;
   resumeSkillId: string | null;
-  status: 'MATCHED' | 'PARTIAL' | 'MISSING';
+  status: 'MATCHED' | 'PARTIAL' | 'UNKNOWN' | 'MISSING';
   similarityScore: number | null;
   evidenceText: string | null;
+}
+
+export interface PersistApplicationMatchRunOptions {
+  makeCurrent?: boolean;
 }
 
 @Injectable()
@@ -113,9 +117,10 @@ export class ApplicationMatchRunsRepository {
   async persistSucceeded(
     id: string,
     applicationId: string,
-    overallScore: number,
+    overallScore: number | null,
     components: PersistMatchScoreComponentInput[],
     skillResults: PersistMatchSkillResultInput[],
+    options: PersistApplicationMatchRunOptions = {},
     completedAt: Date = new Date(),
   ): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
@@ -154,7 +159,8 @@ export class ApplicationMatchRunsRepository {
         where: { id, applicationId, status: 'PROCESSING' },
         data: {
           status: 'SUCCEEDED',
-          overallScore: new Prisma.Decimal(overallScore),
+          overallScore:
+            overallScore == null ? null : new Prisma.Decimal(overallScore),
           completedAt,
           errorCode: null,
           errorMessage: null,
@@ -163,12 +169,14 @@ export class ApplicationMatchRunsRepository {
       if (completed.count !== 1)
         throw new Error('Application match run could not be completed');
 
-      const updatedApplication = await tx.application.updateMany({
-        where: { id: applicationId },
-        data: { currentMatchRunId: id },
-      });
-      if (updatedApplication.count !== 1)
-        throw new Error('Application current match run could not be updated');
+      if (options.makeCurrent !== false) {
+        const updatedApplication = await tx.application.updateMany({
+          where: { id: applicationId },
+          data: { currentMatchRunId: id },
+        });
+        if (updatedApplication.count !== 1)
+          throw new Error('Application current match run could not be updated');
+      }
     });
   }
 

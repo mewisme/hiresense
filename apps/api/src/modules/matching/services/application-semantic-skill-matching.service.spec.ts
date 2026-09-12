@@ -1,0 +1,321 @@
+import { InternalServerErrorException } from '@nestjs/common';
+import { describe, expect, it, jest } from '@jest/globals';
+import type { SemanticMatchResponse } from '@hiresense/types';
+import { createHash } from 'node:crypto';
+import { AiClientService } from '../../../infrastructure/ai/ai-client.service';
+import { ResumeParseRunsRepository } from '../../resume-parsing/repositories/resume-parse-runs.repository';
+import { ApplicationMatchRunsRepository } from '../repositories/application-match-runs.repository';
+import { MatchingRepository } from '../repositories/matching.repository';
+import { BaselineSkillMatchingService } from './baseline-skill-matching.service';
+import { ApplicationSemanticSkillMatchingService } from './application-semantic-skill-matching.service';
+import {
+  JobSkillRequirementsService,
+  type JobSkillRequirementSnapshot,
+} from './job-skill-requirements.service';
+
+const application = {
+  id: '0198c8e8-0000-7000-8000-000000000001',
+  jobVersionId: '0198c8e8-0000-7000-8000-000000000002',
+  resumeVersionId: '0198c8e8-0000-7000-8000-000000000003',
+};
+
+const pipeline = {
+  id: '0198c8e8-0000-7000-8000-000000000004',
+  code: 'matching-semantic-v1',
+  config: {
+    component: 'SKILL_SEMANTIC',
+    matchedThreshold: 0.8,
+    partialThreshold: 0.65,
+  },
+};
+
+const requirements: JobSkillRequirementSnapshot = {
+  jobVersionId: application.jobVersionId,
+  jobId: '0198c8e8-0000-7000-8000-000000000005',
+  versionNo: 1,
+  versionStatus: 'PUBLISHED',
+  experienceMinMonths: null,
+  experienceMaxMonths: null,
+  educationMinDegree: null,
+  skills: [
+    {
+      jobVersionSkillId: '0198c8e8-0000-7000-8000-000000000010',
+      skillId: '0198c8e8-0000-7000-8000-000000000011',
+      name: 'TypeScript',
+      normalizedName: 'typescript',
+      importance: 5,
+      isRequired: true,
+      weight: '1',
+      minExperienceMonths: null,
+    },
+    {
+      jobVersionSkillId: '0198c8e8-0000-7000-8000-000000000012',
+      skillId: '0198c8e8-0000-7000-8000-000000000013',
+      name: 'Financial analysis',
+      normalizedName: 'financial analysis',
+      importance: 4,
+      isRequired: true,
+      weight: '2',
+      minExperienceMonths: null,
+    },
+  ],
+};
+
+const parseRun = {
+  id: '0198c8e8-0000-7000-8000-000000000020',
+  rawOutput: {
+    intelligence: {
+      version: '2',
+      sections: [],
+      experiences: [
+        {
+          companyName: 'Finance Co',
+          jobTitle: 'Analyst',
+          startDate: '2024-01-01',
+          endDate: '2025-01-01',
+          isCurrent: false,
+          description: 'Prepared monthly reports',
+          responsibilities: ['Phân tích báo cáo tài chính'],
+          rawDateRange: '01/2024 - 01/2025',
+          experienceMonths: 12,
+          ordinal: 0,
+          confidence: 1,
+        },
+      ],
+      educations: [],
+      experienceSummary: { summedMonths: 12, uniqueMonths: 12 },
+    },
+  },
+  skills: [
+    {
+      id: '0198c8e8-0000-7000-8000-000000000021',
+      skillId: '0198c8e8-0000-7000-8000-000000000011',
+      evidenceText: 'TypeScript',
+      skill: {
+        id: '0198c8e8-0000-7000-8000-000000000011',
+        name: 'TypeScript',
+        normalizedName: 'typescript',
+      },
+    },
+    {
+      id: '0198c8e8-0000-7000-8000-000000000022',
+      skillId: '0198c8e8-0000-7000-8000-000000000023',
+      evidenceText: 'Phân tích tài chính',
+      skill: {
+        id: '0198c8e8-0000-7000-8000-000000000023',
+        name: 'Financial reporting',
+        normalizedName: 'financial reporting',
+      },
+    },
+  ],
+  experiences: [
+    {
+      id: '0198c8e8-0000-7000-8000-000000000024',
+      description: 'Prepared monthly financial statements',
+    },
+  ],
+  educations: [],
+};
+
+function sha256(value: string) {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function semanticResponse(): SemanticMatchResponse {
+  const evidenceText = 'Financial reporting. Phân tích tài chính';
+  return {
+    profile: {
+      provider: 'sentence-transformers',
+      model: 'BAAI/bge-m3',
+      revision: 'rev',
+      device: 'cuda',
+      dtype: 'float16',
+      outputDimension: 1024,
+      maxLength: 8192,
+      normalized: true,
+      configHash: 'a'.repeat(64),
+    },
+    thresholds: { matched: 0.8, partial: 0.65 },
+    results: [
+      {
+        requirementId: requirements.skills[1]!.jobVersionSkillId,
+        requirementInputHash: sha256('Financial analysis'),
+        status: 'MATCHED',
+        similarity: 0.88,
+        normalizedScore: 88,
+        evidence: {
+          id: `resume-skill:${parseRun.skills[1]!.id}`,
+          text: evidenceText,
+          kind: 'SKILL',
+          inputHash: sha256(evidenceText),
+        },
+      },
+    ],
+  };
+}
+
+function createService(options: { config?: unknown; allExact?: boolean } = {}) {
+  const snapshot = options.allExact
+    ? { ...requirements, skills: requirements.skills.slice(0, 1) }
+    : requirements;
+  const findApplicationSource = jest.fn(async () => application);
+  const findActivePipelineByCodeAndType = jest.fn(async () => ({
+    ...pipeline,
+    config: options.config ?? pipeline.config,
+  }));
+  const findLatestSucceededByResumeVersionId = jest.fn(async () => parseRun);
+  const getSnapshot = jest.fn(async () => snapshot);
+  const semanticMatch = jest.fn(async () => semanticResponse());
+  const createPending = jest.fn(async () => ({ id: 'semantic-run' }));
+  const markProcessing = jest.fn(async () => true);
+  const persistSucceeded = jest.fn(async () => undefined);
+  const markFailed = jest.fn(async () => true);
+  const findByIdWithResult = jest.fn(async () => ({
+    id: 'semantic-run',
+    status: 'SUCCEEDED',
+  }));
+  const service = new ApplicationSemanticSkillMatchingService(
+    {
+      findApplicationSource,
+      findActivePipelineByCodeAndType,
+    } as unknown as MatchingRepository,
+    {
+      findLatestSucceededByResumeVersionId,
+    } as unknown as ResumeParseRunsRepository,
+    { getSnapshot } as unknown as JobSkillRequirementsService,
+    {
+      createPending,
+      markProcessing,
+      persistSucceeded,
+      markFailed,
+      findByIdWithResult,
+    } as unknown as ApplicationMatchRunsRepository,
+    new BaselineSkillMatchingService(),
+    { semanticMatch } as unknown as AiClientService,
+  );
+  return {
+    service,
+    semanticMatch,
+    persistSucceeded,
+    markFailed,
+    findActivePipelineByCodeAndType,
+  };
+}
+
+describe('ApplicationSemanticSkillMatchingService', () => {
+  it('keeps exact matches independent and semantically evaluates only exact-missing skills', async () => {
+    const { service, semanticMatch } = createService();
+
+    await expect(service.preview(application.id)).resolves.toMatchObject({
+      semanticScore: 88,
+      results: [
+        {
+          name: 'TypeScript',
+          signal: 'EXACT',
+          status: 'MATCHED',
+          similarityScore: null,
+          resumeSkillId: parseRun.skills[0]!.id,
+        },
+        {
+          name: 'Financial analysis',
+          signal: 'SEMANTIC',
+          status: 'MATCHED',
+          similarityScore: 0.88,
+          normalizedScore: 88,
+          resumeSkillId: parseRun.skills[1]!.id,
+        },
+      ],
+    });
+    expect(semanticMatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requirements: [
+          {
+            id: requirements.skills[1]!.jobVersionSkillId,
+            text: 'Financial analysis',
+            kind: 'SKILL',
+          },
+        ],
+        evidence: expect.arrayContaining([
+          expect.objectContaining({
+            id: `resume-skill:${parseRun.skills[1]!.id}`,
+            kind: 'SKILL',
+          }),
+          expect.objectContaining({
+            id: `resume-experience:${parseRun.experiences[0]!.id}`,
+            kind: 'EXPERIENCE',
+          }),
+          expect.objectContaining({
+            id: 'resume-responsibility:0:0',
+            kind: 'RESPONSIBILITY',
+          }),
+        ]),
+        matchedThreshold: 0.8,
+        partialThreshold: 0.65,
+      }),
+    );
+  });
+
+  it('skips semantic inference when every skill requirement is already exact-matched', async () => {
+    const { service, semanticMatch } = createService({ allExact: true });
+
+    await expect(service.preview(application.id)).resolves.toMatchObject({
+      semanticScore: null,
+      profile: null,
+      results: [
+        expect.objectContaining({ signal: 'EXACT', status: 'MATCHED' }),
+      ],
+    });
+    expect(semanticMatch).not.toHaveBeenCalled();
+  });
+
+  it('persists semantic results as a detached run without a final overall score', async () => {
+    const { service, persistSucceeded, markFailed } = createService();
+
+    await expect(service.run(application.id)).resolves.toMatchObject({
+      id: 'semantic-run',
+      status: 'SUCCEEDED',
+    });
+    expect(persistSucceeded).toHaveBeenCalledWith(
+      'semantic-run',
+      application.id,
+      null,
+      [
+        expect.objectContaining({
+          componentCode: 'SKILL_SEMANTIC',
+          rawScore: 88,
+          weight: '1',
+          details: expect.objectContaining({
+            formulaVersion: 'skill-semantic-cosine-v1',
+            exactFormulaVersion: 'skill-weighted-exact-v1',
+            profile: expect.objectContaining({ model: 'BAAI/bge-m3' }),
+          }),
+        }),
+      ],
+      expect.arrayContaining([
+        expect.objectContaining({
+          jobVersionSkillId: requirements.skills[0]!.jobVersionSkillId,
+          status: 'MATCHED',
+          similarityScore: null,
+        }),
+        expect.objectContaining({
+          jobVersionSkillId: requirements.skills[1]!.jobVersionSkillId,
+          status: 'MATCHED',
+          similarityScore: 0.88,
+        }),
+      ]),
+      { makeCurrent: false },
+    );
+    expect(markFailed).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid semantic thresholds before inference', async () => {
+    const { service, semanticMatch } = createService({
+      config: { matchedThreshold: 0.6, partialThreshold: 0.7 },
+    });
+
+    await expect(service.preview(application.id)).rejects.toBeInstanceOf(
+      InternalServerErrorException,
+    );
+    expect(semanticMatch).not.toHaveBeenCalled();
+  });
+});

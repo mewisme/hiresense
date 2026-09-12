@@ -45,9 +45,8 @@ export function toApplicationMatchRunResponse(run: ApplicationMatchRunResult) {
     skills: run.skillResults.map((result) => ({
       id: result.id,
       status: result.status,
-      similarityScore: result.similarityScore
-        ? Number(result.similarityScore)
-        : null,
+      similarityScore:
+        result.similarityScore == null ? null : Number(result.similarityScore),
       evidenceText: result.evidenceText,
       requirement: {
         jobVersionSkillId: result.jobVersionSkillId,

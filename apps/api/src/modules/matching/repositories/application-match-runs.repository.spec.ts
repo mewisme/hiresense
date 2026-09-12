@@ -113,6 +113,38 @@ describe('ApplicationMatchRunsRepository', () => {
     });
   });
 
+  it('persists detached semantic runs without replacing the application current pointer', async () => {
+    const { repository, runUpdateMany, applicationUpdateMany } =
+      createRepository();
+
+    await repository.persistSucceeded(
+      'run',
+      'application',
+      null,
+      [],
+      [
+        {
+          jobVersionSkillId: 'skill',
+          resumeSkillId: null,
+          status: 'UNKNOWN',
+          similarityScore: null,
+          evidenceText: null,
+        },
+      ],
+      { makeCurrent: false },
+    );
+
+    expect(runUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          overallScore: null,
+          status: 'SUCCEEDED',
+        }),
+      }),
+    );
+    expect(applicationUpdateMany).not.toHaveBeenCalled();
+  });
+
   it('aborts the transaction when the run cannot transition from processing', async () => {
     const { repository, applicationUpdateMany } = createRepository({
       completeCount: 0,

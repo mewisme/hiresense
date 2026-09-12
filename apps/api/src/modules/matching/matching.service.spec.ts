@@ -7,6 +7,7 @@ import {
   type ApplicationMatchRunResult,
 } from './repositories/application-match-runs.repository';
 import { ApplicationBaselineMatchingService } from './services/application-baseline-matching.service';
+import { ApplicationSemanticSkillMatchingService } from './services/application-semantic-skill-matching.service';
 
 const companyId = '0198c8e8-0000-7000-8000-000000000001';
 const applicationId = '0198c8e8-0000-7000-8000-000000000002';
@@ -40,6 +41,9 @@ function createService(
   const run = jest.fn(
     async () => ({ id: matchRunId }) as ApplicationMatchRunResult,
   );
+  const runSemantic = jest.fn(
+    async () => ({ id: matchRunId }) as ApplicationMatchRunResult,
+  );
   const service = new MatchingService(
     { getForRecruiter, getMine } as unknown as ApplicationsService,
     {
@@ -47,6 +51,7 @@ function createService(
       findByIdForApplication,
     } as unknown as ApplicationMatchRunsRepository,
     { run } as unknown as ApplicationBaselineMatchingService,
+    { run: runSemantic } as unknown as ApplicationSemanticSkillMatchingService,
   );
   return {
     service,
@@ -55,6 +60,7 @@ function createService(
     findCurrentByApplicationId,
     findByIdForApplication,
     run,
+    runSemantic,
   };
 }
 
@@ -72,6 +78,22 @@ describe('MatchingService', () => {
     expect(run).toHaveBeenCalledWith(applicationId);
     expect(getForRecruiter.mock.invocationCallOrder[0]).toBeLessThan(
       run.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('authorizes company application access before starting a semantic run', async () => {
+    const { service, getForRecruiter, runSemantic } = createService();
+    await expect(
+      service.runSemanticForRecruiter(companyId, applicationId, userId),
+    ).resolves.toMatchObject({ id: matchRunId });
+    expect(getForRecruiter).toHaveBeenCalledWith(
+      companyId,
+      applicationId,
+      userId,
+    );
+    expect(runSemantic).toHaveBeenCalledWith(applicationId);
+    expect(getForRecruiter.mock.invocationCallOrder[0]).toBeLessThan(
+      runSemantic.mock.invocationCallOrder[0],
     );
   });
 

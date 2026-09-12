@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { ApplicationsService } from '../applications/applications.service';
 import { ApplicationMatchRunsRepository } from './repositories/application-match-runs.repository';
 import { ApplicationBaselineMatchingService } from './services/application-baseline-matching.service';
+import { ApplicationSemanticSkillMatchingService } from './services/application-semantic-skill-matching.service';
 
 @Injectable()
 export class MatchingService {
@@ -9,6 +10,7 @@ export class MatchingService {
     private readonly applicationsService: ApplicationsService,
     private readonly applicationMatchRunsRepository: ApplicationMatchRunsRepository,
     private readonly applicationBaselineMatchingService: ApplicationBaselineMatchingService,
+    private readonly applicationSemanticSkillMatchingService: ApplicationSemanticSkillMatchingService,
   ) {}
 
   async runForRecruiter(
@@ -22,6 +24,19 @@ export class MatchingService {
       userId,
     );
     return this.applicationBaselineMatchingService.run(applicationId);
+  }
+
+  async runSemanticForRecruiter(
+    companyId: string,
+    applicationId: string,
+    userId: string,
+  ) {
+    await this.requireRecruiterApplicationAccess(
+      companyId,
+      applicationId,
+      userId,
+    );
+    return this.applicationSemanticSkillMatchingService.run(applicationId);
   }
 
   async getCurrentForRecruiter(

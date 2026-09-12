@@ -17,6 +17,18 @@ describe('MatchingController routes', () => {
     expect(
       Reflect.getMetadata(
         PATH_METADATA,
+        MatchingController.prototype.runSemantic,
+      ),
+    ).toBe('semantic-runs');
+    expect(
+      Reflect.getMetadata(
+        METHOD_METADATA,
+        MatchingController.prototype.runSemantic,
+      ),
+    ).toBe(RequestMethod.POST);
+    expect(
+      Reflect.getMetadata(
+        PATH_METADATA,
         MatchingController.prototype.getCurrent,
       ),
     ).toBe('current');
