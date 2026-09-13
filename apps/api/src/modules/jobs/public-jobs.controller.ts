@@ -25,4 +25,12 @@ export class PublicJobsController {
     const result = await this.publicJobsService.getDetail(jobId);
     return toPublicJobResponse(result.job, result.version);
   }
+
+  @Get(':jobId/related')
+  async related(@Param('jobId', ParsePublicIdPipe) jobId: string) {
+    const items = await this.publicJobsService.getRelated(jobId);
+    return {
+      items: items.map((item) => toPublicJobResponse(item.job, item.version)),
+    };
+  }
 }

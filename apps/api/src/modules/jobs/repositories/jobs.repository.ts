@@ -85,7 +85,11 @@ export class JobsRepository {
         currentPublishedVersionId: { not: null },
         company: { status: 'ACTIVE', deletedAt: null },
       },
-      include: { company: true },
+      include: {
+        company: {
+          include: { industries: true },
+        },
+      },
     });
   }
 

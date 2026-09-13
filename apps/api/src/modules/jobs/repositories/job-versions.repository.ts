@@ -66,6 +66,16 @@ export interface CandidateRecommendationJobQuery {
   take: number;
 }
 
+export interface RelatedPublicJobsQuery {
+  excludeJobId: bigint;
+  skillIds: bigint[];
+  industryIds: bigint[];
+  locationTerms: string[];
+  workplaceType?: string | null;
+  now: Date;
+  take: number;
+}
+
 @Injectable()
 export class JobVersionsRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -246,6 +256,72 @@ export class JobVersionsRepository {
   ) {
     return db.jobVersion.count({
       where: this.createPublicWhere(query),
+    });
+  }
+
+  findRelatedPublicCurrentVersions(
+    query: RelatedPublicJobsQuery,
+    db: DbClient = this.prisma,
+  ) {
+    const signals: Prisma.JobVersionWhereInput[] = [];
+    if (query.skillIds.length > 0)
+      signals.push({ skills: { some: { skillId: { in: query.skillIds } } } });
+    if (query.industryIds.length > 0) {
+      signals.push({
+        job: {
+          company: {
+            industries: { some: { industryId: { in: query.industryIds } } },
+          },
+        },
+      });
+    }
+    if (query.locationTerms.length > 0) {
+      signals.push({
+        locations: {
+          some: {
+            OR: query.locationTerms.flatMap((term) => [
+              { displayName: { contains: term, mode: 'insensitive' as const } },
+              { city: { contains: term, mode: 'insensitive' as const } },
+              { region: { contains: term, mode: 'insensitive' as const } },
+            ]),
+          },
+        },
+      });
+    }
+    if (query.workplaceType)
+      signals.push({ workplaceType: query.workplaceType });
+    const base = this.createPublicWhere({
+      now: query.now,
+      skip: 0,
+      take: query.take,
+    });
+    return db.jobVersion.findMany({
+      where: {
+        ...base,
+        jobId: { not: query.excludeJobId },
+        ...(signals.length > 0
+          ? {
+              AND: [
+                ...(Array.isArray(base.AND)
+                  ? base.AND
+                  : base.AND
+                    ? [base.AND]
+                    : []),
+                { OR: signals },
+              ],
+            }
+          : {}),
+      },
+      include: {
+        job: { include: { company: { include: { industries: true } } } },
+        locations: { orderBy: { ordinal: 'asc' } },
+        skills: {
+          include: { skill: true },
+          orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
+        },
+      },
+      orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+      take: query.take,
     });
   }
 

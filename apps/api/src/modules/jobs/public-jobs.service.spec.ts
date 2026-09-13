@@ -18,6 +18,12 @@ interface MockCompany {
   createdAt: Date;
   updatedAt: Date;
   deletedAt: Date | null;
+  industries: Array<{
+    companyId: string;
+    industryId: string;
+    ordinal: number;
+    createdAt: Date;
+  }>;
 }
 
 interface MockJob {
@@ -69,6 +75,7 @@ interface MockJobVersion {
   publishedAt: Date | null;
   createdAt: Date;
   skills: MockSkill[];
+  locations: Array<{ city: string | null; region: string | null }>;
   job: MockJob;
 }
 
@@ -107,6 +114,7 @@ function company(overrides: Partial<MockCompany> = {}): MockCompany {
     createdAt: new Date('2026-08-16T00:00:00.000Z'),
     updatedAt: new Date('2026-08-16T00:00:00.000Z'),
     deletedAt: null,
+    industries: [],
     ...overrides,
   };
 }
@@ -167,6 +175,7 @@ function version(overrides: Partial<MockJobVersion> = {}): MockJobVersion {
     publishedAt: new Date('2026-08-16T01:00:00.000Z'),
     createdAt: new Date('2026-08-16T00:00:00.000Z'),
     skills: [skill()],
+    locations: [],
     job: job(),
     ...overrides,
   };
@@ -183,10 +192,13 @@ function createMocks() {
     jest.fn<
       (jobId: string, versionId: string) => Promise<MockJobVersion | null>
     >();
+  const findRelatedPublicCurrentVersions =
+    jest.fn<JobVersionsRepository['findRelatedPublicCurrentVersions']>();
   findPublicPublishedByPublicId.mockImplementation(async () => job());
   findPublicCurrentVersions.mockImplementation(async () => [version()]);
   countPublicCurrentVersions.mockImplementation(async () => 1);
   findPublishedByJobAndIdWithSkills.mockImplementation(async () => version());
+  findRelatedPublicCurrentVersions.mockResolvedValue([]);
 
   const jobsRepository = {
     findPublicPublishedByPublicId,
@@ -195,6 +207,7 @@ function createMocks() {
     findPublicCurrentVersions,
     countPublicCurrentVersions,
     findPublishedByJobAndIdWithSkills,
+    findRelatedPublicCurrentVersions,
   } as unknown as JobVersionsRepository;
   const service = new PublicJobsService(jobsRepository, jobVersionsRepository);
   return {
@@ -204,6 +217,7 @@ function createMocks() {
       findPublicCurrentVersions,
       countPublicCurrentVersions,
       findPublishedByJobAndIdWithSkills,
+      findRelatedPublicCurrentVersions,
     },
   };
 }
@@ -360,6 +374,37 @@ describe('PublicJobsService', () => {
       await expect(service.getDetail(jobId)).rejects.toBeInstanceOf(
         NotFoundException,
       );
+    });
+  });
+
+  describe('getRelated', () => {
+    it('builds a bounded generic related-job query from public job signals', async () => {
+      const { service, mocks } = createMocks();
+      const sourceJob = job({
+        company: company({
+          industries: [
+            {
+              companyId,
+              industryId: '0198c8e8-0000-7000-8000-000000000040',
+              ordinal: 0,
+              createdAt: new Date('2026-08-16T00:00:00.000Z'),
+            },
+          ],
+        }),
+      });
+      mocks.findPublicPublishedByPublicId.mockResolvedValue(sourceJob);
+      mocks.findRelatedPublicCurrentVersions.mockResolvedValue([]);
+
+      await expect(service.getRelated(jobId, 8)).resolves.toEqual([]);
+      expect(mocks.findRelatedPublicCurrentVersions).toHaveBeenCalledWith({
+        excludeJobId: jobId,
+        skillIds: [skillId],
+        industryIds: ['0198c8e8-0000-7000-8000-000000000040'],
+        locationTerms: [],
+        workplaceType: 'HYBRID',
+        now: expect.any(Date),
+        take: 96,
+      });
     });
   });
 });
