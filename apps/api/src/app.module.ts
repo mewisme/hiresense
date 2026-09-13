@@ -37,6 +37,7 @@ import { InterviewsModule } from './modules/interviews/interviews.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { MatchingModule } from './modules/matching/matching.module';
 import { RecruitersModule } from './modules/recruiters/recruiters.module';
+import { RecommendationsModule } from './modules/recommendations/recommendations.module';
 import { ResumesModule } from './modules/resumes/resumes.module';
 import { SkillsModule } from './modules/skills/skills.module';
 import { UsersModule } from './modules/users/users.module';
@@ -116,6 +117,7 @@ import { HealthController } from './health.controller';
     JobsModule,
     ApplicationsModule,
     MatchingModule,
+    RecommendationsModule,
     InterviewsModule,
     AdminModule,
     AuditModule,

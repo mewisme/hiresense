@@ -8,7 +8,13 @@ import {
   type EmbeddingOwner,
   type EmbeddingRecordRef,
   type EmbeddingUnit,
+  type PersistEmbeddingWithOwnerInput,
 } from './embedding.types';
+
+export interface EmbeddingUnitWithOwner {
+  owner: EmbeddingOwner;
+  unit: EmbeddingUnit;
+}
 
 @Injectable()
 export class EmbeddingPersistenceService {
@@ -83,11 +89,85 @@ export class EmbeddingPersistenceService {
     });
   }
 
+  async ensureMany(
+    entries: readonly EmbeddingUnitWithOwner[],
+    task: EmbeddingTask,
+    profile: EmbeddingProfileIdentity,
+  ): Promise<EmbeddingRecordRef[]> {
+    if (entries.length === 0) return [];
+    const identities = entries.map(({ owner, unit }) => ({
+      owner,
+      unit,
+      sourceHash: sha256(unit.text),
+      identityHash: embeddingIdentityHash(owner, unit, task, profile),
+    }));
+    const existing = await this.repository.findCurrentByIdentityHashes(
+      identities.map((item) => item.identityHash),
+    );
+    const existingByIdentity = new Map(
+      existing.map((item) => [item.identityHash, item] as const),
+    );
+    const missing = identities.filter(
+      (item) => !existingByIdentity.has(item.identityHash),
+    );
+    if (missing.length > 0) {
+      const response = await this.aiClient.embed({
+        texts: missing.map((item) => item.unit.text),
+        task,
+      });
+      this.assertSameProfile(profile, response.profile);
+      if (response.task !== task)
+        throw new InternalServerErrorException('Embedding task mismatch');
+      const persistEntries: PersistEmbeddingWithOwnerInput[] = missing.map(
+        (item, index) => {
+          const embedding = response.embeddings[index];
+          if (!embedding || embedding.inputHash !== item.sourceHash)
+            throw new InternalServerErrorException(
+              'Embedding input hash mismatch',
+            );
+          return {
+            owner: item.owner,
+            item: {
+              identityHash: item.identityHash,
+              sourceKey: item.unit.sourceKey,
+              sourceHash: item.sourceHash,
+              granularity: item.unit.granularity,
+              vector: embedding.vector,
+            },
+          };
+        },
+      );
+      const persisted = await this.repository.persistManyOwners(
+        persistEntries,
+        task,
+        profile,
+      );
+      persisted.forEach((item) =>
+        existingByIdentity.set(item.identityHash, item),
+      );
+    }
+    return identities.map((item) => {
+      const record = existingByIdentity.get(item.identityHash);
+      if (!record)
+        throw new InternalServerErrorException(
+          'Embedding record could not be resolved',
+        );
+      return record;
+    });
+  }
+
   findBestCosineMatches(
     queryIds: readonly bigint[],
     documentIds: readonly bigint[],
   ) {
     return this.repository.findBestCosineMatches(queryIds, documentIds);
+  }
+
+  findCosineSimilaritiesForQuery(
+    queryId: bigint,
+    documentIds: readonly bigint[],
+  ) {
+    return this.repository.findCosineSimilaritiesForQuery(queryId, documentIds);
   }
 
   private assertSameProfile(

@@ -4,10 +4,12 @@ import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { MetricsService } from '../metrics/metrics.service';
 import type {
+  EmbeddingDocumentSimilarity,
   EmbeddingOwner,
   EmbeddingRecordRef,
   EmbeddingSimilarityMatch,
   PersistEmbeddingInput,
+  PersistEmbeddingWithOwnerInput,
 } from './embedding.types';
 
 @Injectable()
@@ -34,10 +36,22 @@ export class EmbeddingRepository {
     profile: EmbeddingProfileIdentity,
     items: readonly PersistEmbeddingInput[],
   ): Promise<EmbeddingRecordRef[]> {
-    if (items.length === 0) return [];
+    return this.persistManyOwners(
+      items.map((item) => ({ owner, item })),
+      task,
+      profile,
+    );
+  }
+
+  async persistManyOwners(
+    entries: readonly PersistEmbeddingWithOwnerInput[],
+    task: EmbeddingTask,
+    profile: EmbeddingProfileIdentity,
+  ): Promise<EmbeddingRecordRef[]> {
+    if (entries.length === 0) return [];
     return this.prisma.$transaction(async (tx) => {
       const result: EmbeddingRecordRef[] = [];
-      for (const item of items) {
+      for (const { owner, item } of entries) {
         const ownerFilter =
           owner.sourceType === 'JOB_VERSION'
             ? Prisma.sql`job_version_id = ${owner.jobVersionId}`
@@ -115,6 +129,44 @@ export class EmbeddingRepository {
     } finally {
       this.metrics.observeDatabaseQuery(
         'embedding_cosine_match',
+        (performance.now() - startedAt) / 1000,
+      );
+    }
+  }
+
+  async findCosineSimilaritiesForQuery(
+    queryId: bigint,
+    documentIds: readonly bigint[],
+  ): Promise<EmbeddingDocumentSimilarity[]> {
+    if (documentIds.length === 0) return [];
+    const startedAt = performance.now();
+    try {
+      return await this.prisma.$queryRaw<
+        EmbeddingDocumentSimilarity[]
+      >(Prisma.sql`
+        SELECT
+          d.id AS "documentId",
+          d.source_key AS "documentSourceKey",
+          GREATEST(-1.0, LEAST(1.0, 1.0 - (q.embedding <=> d.embedding)))::double precision AS similarity
+        FROM embedding_records q
+        CROSS JOIN embedding_records d
+        WHERE q.id = ${queryId}
+          AND d.id IN (${Prisma.join(documentIds)})
+          AND q.superseded_at IS NULL
+          AND d.superseded_at IS NULL
+          AND q.task = 'retrieval_query'
+          AND d.task = 'retrieval_document'
+          AND q.provider = d.provider
+          AND q.model = d.model
+          AND q.revision = d.revision
+          AND q.config_hash = d.config_hash
+          AND q.dimension = d.dimension
+          AND q.normalized = d.normalized
+        ORDER BY similarity DESC, d.id ASC
+      `);
+    } finally {
+      this.metrics.observeDatabaseQuery(
+        'candidate_job_recommendation_similarity',
         (performance.now() - startedAt) / 1000,
       );
     }

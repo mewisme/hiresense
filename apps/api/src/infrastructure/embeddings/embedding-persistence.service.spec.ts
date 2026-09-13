@@ -74,11 +74,28 @@ function createService(existing: ReturnType<typeof record>[] = []) {
     }),
   );
   const getEmbeddingProfile = jest.fn(async () => profile);
+  const persistManyOwners = jest.fn(
+    async (
+      entries: Array<{
+        item: { identityHash: string; sourceKey: string; sourceHash: string };
+      }>,
+    ) => entries.map(({ item }, index) => ({ id: `batch-${index}`, ...item })),
+  );
   const service = new EmbeddingPersistenceService(
     { embed, getEmbeddingProfile } as unknown as AiClientService,
-    { findCurrentByIdentityHashes, persist } as unknown as EmbeddingRepository,
+    {
+      findCurrentByIdentityHashes,
+      persist,
+      persistManyOwners,
+    } as unknown as EmbeddingRepository,
   );
-  return { service, embed, persist, findCurrentByIdentityHashes };
+  return {
+    service,
+    embed,
+    persist,
+    persistManyOwners,
+    findCurrentByIdentityHashes,
+  };
 }
 
 describe('EmbeddingPersistenceService', () => {
@@ -153,5 +170,57 @@ describe('EmbeddingPersistenceService', () => {
         configHash: 'b'.repeat(64),
       }),
     ).not.toBe(base);
+  });
+
+  it('batches missing embeddings across different owners', async () => {
+    const { service, embed, persistManyOwners } = createService();
+    const secondOwner = {
+      sourceType: 'JOB_VERSION' as const,
+      jobVersionId: 2n,
+      resumeParseRunId: null,
+    };
+    const result = await service.ensureMany(
+      [
+        {
+          owner: {
+            sourceType: 'JOB_VERSION',
+            jobVersionId: 1n,
+            resumeParseRunId: null,
+          },
+          unit: {
+            sourceKey: 'recommendation:job-context',
+            granularity: 'RECOMMENDATION_CONTEXT',
+            text: 'Backend APIs',
+          },
+        },
+        {
+          owner: secondOwner,
+          unit: {
+            sourceKey: 'recommendation:job-context',
+            granularity: 'RECOMMENDATION_CONTEXT',
+            text: 'Data analysis',
+          },
+        },
+      ],
+      'retrieval_document',
+      profile,
+    );
+    expect(embed).toHaveBeenCalledWith({
+      texts: ['Backend APIs', 'Data analysis'],
+      task: 'retrieval_document',
+    });
+    expect(persistManyOwners).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          owner: expect.objectContaining({ jobVersionId: 1n }),
+        }),
+        expect.objectContaining({
+          owner: expect.objectContaining({ jobVersionId: 2n }),
+        }),
+      ],
+      'retrieval_document',
+      profile,
+    );
+    expect(result).toHaveLength(2);
   });
 });

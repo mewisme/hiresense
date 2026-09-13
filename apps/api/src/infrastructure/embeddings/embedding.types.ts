@@ -30,8 +30,19 @@ export interface PersistEmbeddingInput {
   vector: number[];
 }
 
+export interface PersistEmbeddingWithOwnerInput {
+  owner: EmbeddingOwner;
+  item: PersistEmbeddingInput;
+}
+
 export interface EmbeddingSimilarityMatch {
   querySourceKey: string;
+  documentSourceKey: string;
+  similarity: number;
+}
+
+export interface EmbeddingDocumentSimilarity {
+  documentId: bigint;
   documentSourceKey: string;
   similarity: number;
 }

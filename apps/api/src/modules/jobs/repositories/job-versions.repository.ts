@@ -53,6 +53,16 @@ export interface PublicJobVersionsQuery {
   take: number;
 }
 
+export interface CandidateRecommendationJobQuery {
+  candidateProfileId: bigint;
+  employmentType?: string;
+  workplaceType?: string;
+  location?: string;
+  industryId?: string;
+  now: Date;
+  take: number;
+}
+
 @Injectable()
 export class JobVersionsRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -237,6 +247,51 @@ export class JobVersionsRepository {
     });
   }
 
+  findCandidateRecommendationVersions(
+    versionIds: bigint[],
+    query: CandidateRecommendationJobQuery,
+    db: DbClient = this.prisma,
+  ) {
+    return db.jobVersion.findMany({
+      where: this.createCandidateRecommendationWhere(versionIds, query),
+      include: {
+        job: {
+          include: {
+            company: {
+              include: {
+                industries: {
+                  include: { industry: true },
+                  orderBy: { ordinal: 'asc' },
+                },
+              },
+            },
+          },
+        },
+        locations: { orderBy: { ordinal: 'asc' } },
+        skills: {
+          include: { skill: true },
+          orderBy: [
+            { isRequired: 'desc' },
+            { importance: 'desc' },
+            { skillId: 'asc' },
+          ],
+        },
+      },
+      orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+      take: query.take,
+    });
+  }
+
+  countCandidateRecommendationVersions(
+    versionIds: bigint[],
+    query: CandidateRecommendationJobQuery,
+    db: DbClient = this.prisma,
+  ) {
+    return db.jobVersion.count({
+      where: this.createCandidateRecommendationWhere(versionIds, query),
+    });
+  }
+
   async getNextVersionNo(
     jobId: bigint,
     db: DbClient = this.prisma,
@@ -344,6 +399,75 @@ export class JobVersionsRepository {
       ...(query.skillId
         ? { skills: { some: { skill: { publicId: query.skillId } } } }
         : {}),
+    };
+  }
+
+  private createCandidateRecommendationWhere(
+    versionIds: bigint[],
+    query: CandidateRecommendationJobQuery,
+  ): Prisma.JobVersionWhereInput {
+    const location = query.location?.trim();
+    return {
+      id: { in: versionIds },
+      versionStatus: 'PUBLISHED',
+      publishedAt: { not: null },
+      job: {
+        applications: {
+          none: { candidateProfileId: query.candidateProfileId },
+        },
+        ...(query.industryId
+          ? {
+              company: {
+                industries: {
+                  some: {
+                    industry: { publicId: query.industryId, isActive: true },
+                  },
+                },
+              },
+            }
+          : {}),
+      },
+      AND: [
+        {
+          OR: [
+            { applicationDeadline: null },
+            { applicationDeadline: { gt: query.now } },
+          ],
+        },
+        ...(location
+          ? [
+              {
+                locations: {
+                  some: {
+                    OR: [
+                      {
+                        displayName: {
+                          contains: location,
+                          mode: 'insensitive' as const,
+                        },
+                      },
+                      {
+                        city: {
+                          contains: location,
+                          mode: 'insensitive' as const,
+                        },
+                      },
+                      {
+                        region: {
+                          contains: location,
+                          mode: 'insensitive' as const,
+                        },
+                      },
+                      { countryCode: { equals: location.toUpperCase() } },
+                    ],
+                  },
+                },
+              },
+            ]
+          : []),
+      ],
+      ...(query.employmentType ? { employmentType: query.employmentType } : {}),
+      ...(query.workplaceType ? { workplaceType: query.workplaceType } : {}),
     };
   }
 }

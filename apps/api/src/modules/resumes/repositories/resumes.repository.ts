@@ -55,6 +55,12 @@ export class ResumesRepository {
     });
   }
 
+  findDefaultActive(candidateProfileId: bigint, db: DbClient = this.prisma) {
+    return db.resume.findFirst({
+      where: { candidateProfileId, deletedAt: null, isDefault: true },
+    });
+  }
+
   countActiveByCandidateProfileId(
     candidateProfileId: bigint,
     db: DbClient = this.prisma,

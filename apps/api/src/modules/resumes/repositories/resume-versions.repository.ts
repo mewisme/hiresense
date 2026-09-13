@@ -37,6 +37,20 @@ export class ResumeVersionsRepository {
     });
   }
 
+  findOwnedByPublicIdForCandidate(
+    publicId: string,
+    candidateProfileId: bigint,
+    db: DbClient = this.prisma,
+  ) {
+    return db.resumeVersion.findFirst({
+      where: {
+        publicId,
+        resume: { candidateProfileId, deletedAt: null },
+      },
+      include: { resume: true },
+    });
+  }
+
   findByResumeId(resumeId: bigint, db: DbClient = this.prisma) {
     return db.resumeVersion.findMany({
       where: { resumeId },
