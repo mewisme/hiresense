@@ -1,5 +1,6 @@
 import { Controller, Get, Param, Post } from '@nestjs/common';
 import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
+import { RateLimitExpensiveOperation } from '../../common/decorators/rate-limit-expensive-operation.decorator';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
@@ -15,6 +16,7 @@ export class JobIntelligenceController {
   ) {}
 
   @Post()
+  @RateLimitExpensiveOperation()
   async analyze(
     @CurrentUser() user: AuthenticatedUser,
     @Param('companyId', ParsePublicIdPipe) companyId: string,
@@ -35,6 +37,7 @@ export class JobIntelligenceController {
   }
 
   @Post('rerun')
+  @RateLimitExpensiveOperation()
   async rerun(
     @CurrentUser() user: AuthenticatedUser,
     @Param('companyId', ParsePublicIdPipe) companyId: string,

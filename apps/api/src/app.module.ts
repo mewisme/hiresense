@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
 import { LoggerModule } from 'nestjs-pino';
 import {
   LOG_REDACTION_CENSOR,
@@ -14,6 +16,10 @@ import { databaseConfig } from './config/database.config';
 import { storageConfig } from './config/storage.config';
 import { aiConfig } from './config/ai.config';
 import { queueConfig } from './config/queue.config';
+import {
+  rateLimitConfig,
+  resolveRateLimitTracker,
+} from './config/rate-limit.config';
 import { AiClientModule } from './infrastructure/ai/ai-client.module';
 import { DatabaseModule } from './infrastructure/database/database.module';
 import { MetricsModule } from './infrastructure/metrics/metrics.module';
@@ -46,7 +52,28 @@ import { HealthController } from './health.controller';
         storageConfig,
         aiConfig,
         queueConfig,
+        rateLimitConfig,
       ],
+    }),
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        throttlers: [
+          {
+            name: 'expensive',
+            limit: config.getOrThrow<number>('rateLimit.expensive.limit'),
+            ttl: config.getOrThrow<number>('rateLimit.expensive.ttlMs'),
+          },
+        ],
+        storage: new ThrottlerStorageRedisService({
+          host: config.getOrThrow<string>('queue.host'),
+          port: config.getOrThrow<number>('queue.port'),
+          username: config.get<string>('queue.username'),
+          password: config.get<string>('queue.password'),
+          db: config.getOrThrow<number>('queue.database'),
+        }),
+        getTracker: async (request) => resolveRateLimitTracker(request),
+      }),
     }),
     LoggerModule.forRoot({
       pinoHttp: {

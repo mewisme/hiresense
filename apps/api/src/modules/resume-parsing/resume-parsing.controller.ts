@@ -6,6 +6,7 @@ import {
   Post,
 } from '@nestjs/common';
 import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
+import { RateLimitExpensiveOperation } from '../../common/decorators/rate-limit-expensive-operation.decorator';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
@@ -22,6 +23,7 @@ export class ResumeParsingController {
   ) {}
 
   @Post(':resumeId/versions/:versionId/parse-runs')
+  @RateLimitExpensiveOperation()
   async parse(
     @CurrentUser() user: AuthenticatedUser,
     @Param('resumeId', ParsePublicIdPipe) resumeId: string,
@@ -37,6 +39,7 @@ export class ResumeParsingController {
   }
 
   @Post(':resumeId/versions/:versionId/parse-runs/reparse')
+  @RateLimitExpensiveOperation()
   async reparse(
     @CurrentUser() user: AuthenticatedUser,
     @Param('resumeId', ParsePublicIdPipe) resumeId: string,

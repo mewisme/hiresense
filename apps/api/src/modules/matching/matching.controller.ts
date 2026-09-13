@@ -1,5 +1,6 @@
 import { Controller, Get, Param, Post } from '@nestjs/common';
 import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
+import { RateLimitExpensiveOperation } from '../../common/decorators/rate-limit-expensive-operation.decorator';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
@@ -12,6 +13,7 @@ export class MatchingController {
   constructor(private readonly matchingService: MatchingService) {}
 
   @Post('runs')
+  @RateLimitExpensiveOperation()
   async run(
     @CurrentUser() user: AuthenticatedUser,
     @Param('companyId', ParsePublicIdPipe) companyId: string,
@@ -28,6 +30,7 @@ export class MatchingController {
   }
 
   @Post('semantic-runs')
+  @RateLimitExpensiveOperation()
   async runSemantic(
     @CurrentUser() user: AuthenticatedUser,
     @Param('companyId', ParsePublicIdPipe) companyId: string,
@@ -44,6 +47,7 @@ export class MatchingController {
   }
 
   @Post('hybrid-runs')
+  @RateLimitExpensiveOperation()
   async runHybrid(
     @CurrentUser() user: AuthenticatedUser,
     @Param('companyId', ParsePublicIdPipe) companyId: string,
