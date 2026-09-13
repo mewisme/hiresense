@@ -87,7 +87,7 @@ async function openCandidateApplication(page: Page) {
   await page.waitForURL(/\/candidate\/applications\/[^/]+$/);
 }
 
-async function openRecruiterApplication(page: Page) {
+async function openRecruiterApplicants(page: Page) {
   await page.getByRole('link', { name: 'Companies' }).first().click();
   await page.waitForURL('/recruiter/companies');
   await page.getByRole('link', { name: /HireSense Demo Co/ }).click();
@@ -95,6 +95,11 @@ async function openRecruiterApplication(page: Page) {
   const jobRow = page.getByRole('row').filter({ hasText: 'Full-stack Engineer' }).last();
   await jobRow.getByRole('button', { name: 'Manage' }).click();
   await page.getByRole('button', { name: 'View applicants' }).click();
+  await expect(page.getByRole('heading', { name: 'Applicants' })).toBeVisible();
+}
+
+async function openRecruiterApplication(page: Page) {
+  await openRecruiterApplicants(page);
   const applicantRow = page.getByRole('row').filter({ hasText: 'An Nguyen' }).last();
   await applicantRow.getByRole('button', { name: 'Review' }).click();
   await page.waitForURL(/\/recruiter\/companies\/[^/]+\/applications\/[^/]+$/);
@@ -142,6 +147,21 @@ test('recruiter happy path runs analysis and advances stage', async ({ page }) =
   await page.getByRole('button', { name: 'Update stage' }).click();
   await expect(page.getByText('Stage updated')).toBeVisible();
   await expect(page.getByText('Screening', { exact: true }).first()).toBeVisible();
+});
+
+test('recruiter can prioritize applicants by current match score without losing manual workflow', async ({
+  page,
+}) => {
+  runApiPrismaScript('prisma/qa-ranking.ts');
+  await login(page, RECRUITER_EMAIL, '/recruiter');
+  await openRecruiterApplicants(page);
+  await page.getByLabel('Sort applicants').click();
+  await page.getByRole('option', { name: 'Match score: high to low' }).click();
+  await expect(page.getByText('Decision-support ranking')).toBeVisible();
+  const applicantRow = page.getByRole('row').filter({ hasText: 'An Nguyen' }).last();
+  await expect(applicantRow.getByLabel(/Match score/)).toBeVisible();
+  await expect(applicantRow.getByRole('button', { name: 'Review' })).toBeVisible();
+  await expectDesktopLayout(page);
 });
 
 test('candidate sees recruiter-updated stage and explainable result', async ({ page }) => {

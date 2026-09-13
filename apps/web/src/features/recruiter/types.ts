@@ -217,9 +217,19 @@ export interface RecruitmentStageOption {
   terminalOutcome: string | null;
 }
 
+export type RecruiterRankingWarning =
+  | 'NO_MATCH_RESULT'
+  | 'INCOMPATIBLE_PIPELINE'
+  | 'MATCH_INCOMPLETE'
+  | 'STALE_JOB_VERSION'
+  | 'STALE_RESUME_PARSE'
+  | 'COMPONENT_UNAVAILABLE'
+  | 'COMPONENT_UNKNOWN';
+
 export interface RecruiterApplicationListItem {
   id: string;
   jobId: string;
+  jobVersionId: string;
   appliedAt: string;
   withdrawnAt: string | null;
   currentStage: { id: string; code: string; name: string };
@@ -228,6 +238,8 @@ export interface RecruiterApplicationListItem {
     fullName: string;
     headline: string | null;
     city: string | null;
+    region: string | null;
+    countryCode: string | null;
     experienceMonthsDeclared: number | null;
   };
   jobVersion: { id: string; versionNo: number; title: string };
@@ -236,4 +248,40 @@ export interface RecruiterApplicationListItem {
     versionNo: number;
     resume: { id: string; name: string };
   };
+  ranking: {
+    rankable: boolean;
+    score: number | null;
+    matchRunId: string | null;
+    pipelineCode: string | null;
+    pipelineVersion: string | null;
+    completedAt: string | null;
+    warnings: RecruiterRankingWarning[];
+    evidenceSummary: {
+      requiredSkills: {
+        matched: number;
+        partial: number;
+        missing: number;
+        unknown: number;
+        total: number;
+      };
+    } | null;
+  };
+}
+
+export interface RecruiterApplicationsResponse {
+  items: RecruiterApplicationListItem[];
+  jobVersions: Array<{
+    id: string;
+    versionNo: number;
+    versionStatus: string;
+    title: string;
+    publishedAt: string | null;
+  }>;
+  ranking: {
+    enabled: boolean;
+    jobVersionId: string | null;
+    pipelineCode: string;
+    sortDirection: 'asc' | 'desc';
+  };
+  pagination: { page: number; limit: number; total: number; totalPages: number };
 }
