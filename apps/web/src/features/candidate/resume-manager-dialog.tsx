@@ -1,7 +1,8 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useEffect, useState } from 'react';
-import { Download, FileText, Settings2, Star, Trash2, Upload } from 'lucide-react';
+import { Download, Eye, FileText, Settings2, Star, Trash2, Upload, X } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -41,6 +42,11 @@ import { toast } from '@hiresense/ui/components/toast';
 import type { ResumeDetail, ResumeListItem, ResumeVersionItem } from './types';
 import { apiBlob, apiRequest, apiUpload } from '@/lib/api-client';
 
+const PDFViewer = dynamic(
+  () => import('@/components/extend/pdf-viewer').then((module) => module.PDFViewer),
+  { ssr: false, loading: () => <Skeleton className="h-full w-full" /> },
+);
+
 function formatBytes(value: string) {
   const bytes = Number(value);
   if (!Number.isFinite(bytes)) return `${value} bytes`;
@@ -71,7 +77,20 @@ export function ResumeManagerDialog({
   const [fileKey, setFileKey] = useState(0);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{
+    url: string;
+    fileName: string;
+    versionNo: number;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(
+    () => () => {
+      if (preview?.url) URL.revokeObjectURL(preview.url);
+    },
+    [preview],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -171,6 +190,23 @@ export function ResumeManagerDialog({
     }
   }
 
+  async function openPreview(version: ResumeVersionItem) {
+    setPreviewLoadingId(version.id);
+    setError(null);
+    try {
+      const blob = await apiBlob(`/api/resumes/${resume.id}/versions/${version.id}/download`);
+      setPreview({
+        url: URL.createObjectURL(blob),
+        fileName: version.file.originalFilename,
+        versionNo: version.versionNo,
+      });
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : 'Unable to preview resume.');
+    } finally {
+      setPreviewLoadingId(null);
+    }
+  }
+
   async function remove() {
     setBusy(true);
     setError(null);
@@ -187,12 +223,18 @@ export function ResumeManagerDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) setPreview(null);
+      }}
+    >
       <DialogTrigger render={<Button size="sm" variant="outline" />}>
         <Settings2 />
         Manage
       </DialogTrigger>
-      <DialogContent className="max-h-[90vh] sm:max-w-2xl">
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>{resume.name}</DialogTitle>
           <DialogDescription>
@@ -206,7 +248,7 @@ export function ResumeManagerDialog({
             <Skeleton className="h-48" />
           </div>
         ) : detail ? (
-          <ScrollArea className="max-h-[62vh] pr-3">
+          <ScrollArea className={preview ? 'max-h-[32vh] pr-3' : 'max-h-[62vh] pr-3'}>
             <div className="space-y-5">
               <div className="flex flex-wrap items-center gap-2">
                 {detail.isDefault ? <Badge variant="secondary">Default resume</Badge> : null}
@@ -283,6 +325,15 @@ export function ResumeManagerDialog({
                         <Button
                           size="icon-sm"
                           variant="ghost"
+                          aria-label={`Preview version ${version.versionNo}`}
+                          disabled={previewLoadingId !== null}
+                          onClick={() => void openPreview(version)}
+                        >
+                          {previewLoadingId === version.id ? <Spinner /> : <Eye />}
+                        </Button>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
                           aria-label={`Download version ${version.versionNo}`}
                           disabled={busy}
                           onClick={() => void download(version)}
@@ -296,6 +347,32 @@ export function ResumeManagerDialog({
               </div>
             </div>
           </ScrollArea>
+        ) : null}
+        {preview ? (
+          <div className="overflow-hidden rounded-lg border">
+            <div className="flex items-center justify-between gap-3 border-b px-3 py-2">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium">Preview v{preview.versionNo}</p>
+                <p className="truncate text-xs text-muted-foreground">{preview.fileName}</p>
+              </div>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Close PDF preview"
+                onClick={() => setPreview(null)}
+              >
+                <X />
+              </Button>
+            </div>
+            <div className="h-[52vh] min-h-96">
+              <PDFViewer
+                src={preview.url}
+                fileName={preview.fileName}
+                showDownload={false}
+                showUpload={false}
+              />
+            </div>
+          </div>
         ) : null}
         <DialogFooter className="justify-between sm:justify-between">
           <AlertDialog>
