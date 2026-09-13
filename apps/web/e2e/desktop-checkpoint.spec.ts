@@ -127,6 +127,31 @@ test('candidate happy path reaches seeded application before analysis', async ({
   await expectDesktopLayout(page);
 });
 
+test('candidate receives grounded job recommendations from a known resume context', async ({
+  page,
+}) => {
+  runApiPrismaScript('prisma/qa-recommendations.ts');
+  await login(page, CANDIDATE_EMAIL, '/candidate');
+  await page.getByRole('link', { name: 'Jobs' }).first().click();
+  await page.getByRole('button', { name: 'Recommendations' }).click();
+  await page.waitForURL('/candidate/recommendations');
+  await expect(page.getByRole('heading', { name: 'Recommendations' })).toBeVisible();
+  await expect(page.getByText('QA Backend Platform Engineer')).toBeVisible();
+  await expect(page.getByText('Full-stack Engineer', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel(/Recommendation score/)).toBeVisible();
+  await expect(page.getByText('Why it may be relevant')).toBeVisible();
+  await expect(page.getByText('TypeScript', { exact: true }).last()).toBeVisible();
+  await expect(page.getByText(/TypeScript: Synthetic demo CV evidence/)).toBeVisible();
+  await expect(page.getByText(/not a guarantee of fit or employment outcome/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review job' })).toBeVisible();
+  await page.getByLabel('Location').fill('Hanoi');
+  await page.getByRole('button', { name: 'Update' }).click();
+  await expect(page.getByText('No recommendations found')).toBeVisible();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(page.getByText('QA Backend Platform Engineer')).toBeVisible();
+  await expectDesktopLayout(page);
+});
+
 test('recruiter happy path runs analysis and advances stage', async ({ page }) => {
   await login(page, RECRUITER_EMAIL, '/recruiter');
   await expect(page.getByRole('heading', { name: 'Welcome, Lan Recruiter' })).toBeVisible();

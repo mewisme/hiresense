@@ -3,9 +3,10 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { BriefcaseBusiness, Search } from 'lucide-react';
+import { BriefcaseBusiness, Search, Sparkles } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
+import { Button } from '@hiresense/ui/components/button';
 import {
   Empty,
   EmptyDescription,
@@ -70,17 +71,23 @@ export function JobsListView() {
         title="Jobs"
         description="Browse published openings and apply with one of your current resume versions."
         action={
-          <InputGroup className="w-80">
-            <InputGroupAddon>
-              <Search />
-            </InputGroupAddon>
-            <InputGroupInput
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search jobs"
-              aria-label="Search jobs"
-            />
-          </InputGroup>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" render={<Link href="/candidate/recommendations" />}>
+              <Sparkles />
+              Recommendations
+            </Button>
+            <InputGroup className="w-80">
+              <InputGroupAddon>
+                <Search />
+              </InputGroupAddon>
+              <InputGroupInput
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search jobs"
+                aria-label="Search jobs"
+              />
+            </InputGroup>
+          </div>
         }
       />
       {error ? (
