@@ -19,13 +19,22 @@ function companySize(company: PublicCompany) {
   return `Up to ${company.companySizeMax} employees`;
 }
 
-export function CompanyDetailView({ companyId }: { companyId: string }) {
-  const [company, setCompany] = useState<PublicCompany | null>(null);
-  const [jobs, setJobs] = useState<PublicJobsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+export function CompanyDetailView({
+  companyId,
+  initialCompany = null,
+  initialJobs = null,
+}: {
+  companyId: string;
+  initialCompany?: PublicCompany | null;
+  initialJobs?: PublicJobsResponse | null;
+}) {
+  const [company, setCompany] = useState<PublicCompany | null>(initialCompany);
+  const [jobs, setJobs] = useState<PublicJobsResponse | null>(initialJobs);
+  const [loading, setLoading] = useState(!initialCompany);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (initialCompany) return;
     let cancelled = false;
     async function load() {
       setLoading(true);
@@ -49,7 +58,7 @@ export function CompanyDetailView({ companyId }: { companyId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [companyId]);
+  }, [companyId, initialCompany]);
 
   if (loading)
     return (

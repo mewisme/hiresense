@@ -262,13 +262,21 @@ function SearchForm({
   );
 }
 
-export function JobsListView() {
+export function JobsListView({
+  initialResult = null,
+  initialFacets = null,
+  initialQueryString = '',
+}: {
+  initialResult?: PublicJobsResponse | null;
+  initialFacets?: JobFacets | null;
+  initialQueryString?: string;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryString = searchParams.toString();
-  const [result, setResult] = useState<PublicJobsResponse | null>(null);
-  const [facets, setFacets] = useState<JobFacets | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [result, setResult] = useState<PublicJobsResponse | null>(initialResult);
+  const [facets, setFacets] = useState<JobFacets | null>(initialFacets);
+  const [loading, setLoading] = useState(!initialResult);
   const [error, setError] = useState<string | null>(null);
 
   const filters = Object.fromEntries(
@@ -277,6 +285,7 @@ export function JobsListView() {
   const page = Math.max(1, Number(searchParams.get('page') ?? '1') || 1);
 
   useEffect(() => {
+    if (initialFacets) return;
     let cancelled = false;
     async function loadFacets() {
       try {
@@ -291,9 +300,10 @@ export function JobsListView() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialFacets]);
 
   useEffect(() => {
+    if (initialResult && queryString === initialQueryString) return;
     let cancelled = false;
     async function load() {
       setLoading(true);
@@ -315,7 +325,7 @@ export function JobsListView() {
     return () => {
       cancelled = true;
     };
-  }, [queryString]);
+  }, [initialQueryString, initialResult, queryString]);
 
   function updateParams(changes: Record<string, string | null>, resetPage = true) {
     const params = new URLSearchParams(queryString);

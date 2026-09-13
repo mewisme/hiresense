@@ -113,21 +113,30 @@ function RelatedJobCard({ job }: { job: PublicJobListItem }) {
   );
 }
 
-export function JobDetailView({ jobId }: { jobId: string }) {
+export function JobDetailView({
+  jobId,
+  initialJob = null,
+  initialRelated = [],
+}: {
+  jobId: string;
+  initialJob?: PublicJobListItem | null;
+  initialRelated?: PublicJobListItem[];
+}) {
   const router = useRouter();
   const session = useAuthSession();
   const isCandidate = hasRole(session, 'CANDIDATE');
-  const [job, setJob] = useState<PublicJobListItem | null>(null);
-  const [related, setRelated] = useState<PublicJobListItem[]>([]);
+  const [job, setJob] = useState<PublicJobListItem | null>(initialJob);
+  const [related, setRelated] = useState<PublicJobListItem[]>(initialRelated);
   const [resumes, setResumes] = useState<ResumeListItem[]>([]);
   const [resumeVersionId, setResumeVersionId] = useState('');
   const [coverLetter, setCoverLetter] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialJob);
   const [resumesLoading, setResumesLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (initialJob) return;
     let cancelled = false;
     async function load() {
       setLoading(true);
@@ -155,7 +164,7 @@ export function JobDetailView({ jobId }: { jobId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [jobId]);
+  }, [initialJob, jobId]);
 
   useEffect(() => {
     if (!isCandidate) return;

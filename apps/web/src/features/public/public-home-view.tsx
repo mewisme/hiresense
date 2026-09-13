@@ -20,16 +20,25 @@ import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { apiRequest } from '@/lib/api-client';
 import type { JobFacets, PublicCompaniesResponse, PublicJobsResponse } from './types';
 
-export function PublicHomeView() {
+export function PublicHomeView({
+  initialJobs = null,
+  initialFacets = null,
+  initialCompanies = null,
+}: {
+  initialJobs?: PublicJobsResponse | null;
+  initialFacets?: JobFacets | null;
+  initialCompanies?: PublicCompaniesResponse | null;
+}) {
   const router = useRouter();
   const [query, setQuery] = useState('');
   const [location, setLocation] = useState('');
-  const [jobs, setJobs] = useState<PublicJobsResponse | null>(null);
-  const [facets, setFacets] = useState<JobFacets | null>(null);
-  const [companies, setCompanies] = useState<PublicCompaniesResponse | null>(null);
+  const [jobs, setJobs] = useState<PublicJobsResponse | null>(initialJobs);
+  const [facets, setFacets] = useState<JobFacets | null>(initialFacets);
+  const [companies, setCompanies] = useState<PublicCompaniesResponse | null>(initialCompanies);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (initialJobs && initialFacets && initialCompanies) return;
     let cancelled = false;
     async function load() {
       try {
@@ -55,7 +64,7 @@ export function PublicHomeView() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialCompanies, initialFacets, initialJobs]);
 
   function search(event: FormEvent) {
     event.preventDefault();

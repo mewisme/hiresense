@@ -43,7 +43,7 @@ function CompanyCard({ company }: { company: PublicCompany }) {
   return (
     <Link
       href={`/companies/${company.id}`}
-      className="rounded-xl border bg-card p-4 transition-colors hover:bg-muted/40 sm:p-5"
+      className="min-w-0 overflow-hidden rounded-xl border bg-card p-4 transition-colors hover:bg-muted/40 sm:p-5"
     >
       <div className="flex items-start gap-3">
         <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
@@ -59,17 +59,17 @@ function CompanyCard({ company }: { company: PublicCompany }) {
           <p className="mt-2 line-clamp-2 text-sm leading-6 text-muted-foreground">
             {company.description ?? 'View the company profile and current openings.'}
           </p>
-          <div className="mt-3 flex flex-wrap gap-1.5">
+          <div className="mt-3 flex min-w-0 flex-wrap gap-1.5">
             {company.headquartersAddress ? (
-              <Badge variant="outline">
-                <MapPin className="size-3" />
-                {company.headquartersAddress}
+              <Badge variant="outline" className="max-w-full overflow-hidden">
+                <MapPin className="size-3 shrink-0" />
+                <span className="truncate">{company.headquartersAddress}</span>
               </Badge>
             ) : null}
             {size ? <Badge variant="outline">{size}</Badge> : null}
             {company.industries.slice(0, 2).map((industry) => (
-              <Badge key={industry.id} variant="outline">
-                {industry.name}
+              <Badge key={industry.id} variant="outline" className="max-w-full">
+                <span className="truncate">{industry.name}</span>
               </Badge>
             ))}
           </div>
@@ -111,18 +111,27 @@ function CompanySearchForm({
   );
 }
 
-export function CompaniesListView() {
+export function CompaniesListView({
+  initialResult = null,
+  initialFacets = null,
+  initialQueryString = '',
+}: {
+  initialResult?: PublicCompaniesResponse | null;
+  initialFacets?: JobFacets | null;
+  initialQueryString?: string;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryString = searchParams.toString();
-  const [result, setResult] = useState<PublicCompaniesResponse | null>(null);
-  const [facets, setFacets] = useState<JobFacets | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [result, setResult] = useState<PublicCompaniesResponse | null>(initialResult);
+  const [facets, setFacets] = useState<JobFacets | null>(initialFacets);
+  const [loading, setLoading] = useState(!initialResult);
   const [error, setError] = useState<string | null>(null);
   const industryId = searchParams.get('industryId') ?? '';
   const page = Math.max(1, Number(searchParams.get('page') ?? '1') || 1);
 
   useEffect(() => {
+    if (initialFacets) return;
     let cancelled = false;
     async function loadFacets() {
       try {
@@ -134,9 +143,10 @@ export function CompaniesListView() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialFacets]);
 
   useEffect(() => {
+    if (initialResult && queryString === initialQueryString) return;
     let cancelled = false;
     async function load() {
       setLoading(true);
@@ -157,7 +167,7 @@ export function CompaniesListView() {
     return () => {
       cancelled = true;
     };
-  }, [queryString]);
+  }, [initialQueryString, initialResult, queryString]);
 
   function updateParams(changes: Record<string, string | null>, resetPage = true) {
     const params = new URLSearchParams(queryString);

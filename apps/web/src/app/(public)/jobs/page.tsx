@@ -1,8 +1,49 @@
+import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { JobsListView } from '@/features/public/jobs-list-view';
+import type { JobFacets, PublicJobsResponse } from '@/features/public/types';
+import { publicApiServerRequest } from '@/lib/public-api-server';
 
-export default function JobsPage() {
+export const metadata: Metadata = {
+  title: 'Jobs',
+  description: 'Search current jobs by keyword, location, industry, workplace type, and skill.',
+  alternates: { canonical: '/jobs' },
+};
+
+const QUERY_KEYS = [
+  'q',
+  'companyId',
+  'industryId',
+  'location',
+  'employmentType',
+  'workplaceType',
+  'skillId',
+  'page',
+] as const;
+
+function queryStringFrom(searchParams: Record<string, string | string[] | undefined>) {
+  const params = new URLSearchParams();
+  for (const key of QUERY_KEYS) {
+    const value = searchParams[key];
+    const first = Array.isArray(value) ? value[0] : value;
+    if (first?.trim()) params.set(key, first.trim());
+  }
+  return params.toString();
+}
+
+export default async function JobsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const queryString = queryStringFrom(await searchParams);
+  const apiParams = new URLSearchParams(queryString);
+  apiParams.set('limit', '20');
+  const [result, facets] = await Promise.all([
+    publicApiServerRequest<PublicJobsResponse>(`/api/jobs?${apiParams}`),
+    publicApiServerRequest<JobFacets>('/api/discovery/job-facets'),
+  ]);
   return (
     <Suspense
       fallback={
@@ -13,7 +54,11 @@ export default function JobsPage() {
         </div>
       }
     >
-      <JobsListView />
+      <JobsListView
+        initialResult={result}
+        initialFacets={facets}
+        initialQueryString={queryString}
+      />
     </Suspense>
   );
 }

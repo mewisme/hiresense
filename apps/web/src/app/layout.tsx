@@ -18,8 +18,10 @@ const fontMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'HireSense',
+  metadataBase: new URL('https://hiresense.life'),
+  title: { default: 'HireSense', template: '%s | HireSense' },
   description: 'AI-assisted recruitment and explainable CV-job matching.',
+  alternates: { canonical: '/' },
 };
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
