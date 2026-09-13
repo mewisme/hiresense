@@ -28,6 +28,14 @@ export interface UpdateCompanyInput {
   companySizeMax?: number | null;
 }
 
+export interface PublicCompaniesQuery {
+  q?: string;
+  industryId?: string;
+  now: Date;
+  skip?: number;
+  take?: number;
+}
+
 @Injectable()
 export class CompaniesRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -56,6 +64,47 @@ export class CompaniesRepository {
           include: { industry: true },
           orderBy: { ordinal: 'asc' },
         },
+      },
+    });
+  }
+
+  findPublicPage(query: PublicCompaniesQuery, db: DbClient = this.prisma) {
+    return db.company.findMany({
+      where: this.createPublicCompanyWhere(query, true),
+      include: {
+        industries: {
+          include: { industry: true },
+          orderBy: { ordinal: 'asc' },
+        },
+        _count: {
+          select: { jobs: { where: this.createPublicJobWhere(query.now) } },
+        },
+      },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      skip: query.skip,
+      take: query.take,
+    });
+  }
+
+  countPublic(query: PublicCompaniesQuery, db: DbClient = this.prisma) {
+    return db.company.count({
+      where: this.createPublicCompanyWhere(query, true),
+    });
+  }
+
+  findPublicByPublicId(
+    publicId: string,
+    now: Date,
+    db: DbClient = this.prisma,
+  ) {
+    return db.company.findFirst({
+      where: { publicId, status: 'ACTIVE', deletedAt: null },
+      include: {
+        industries: {
+          include: { industry: true },
+          orderBy: { ordinal: 'asc' },
+        },
+        _count: { select: { jobs: { where: this.createPublicJobWhere(now) } } },
       },
     });
   }
@@ -89,5 +138,53 @@ export class CompaniesRepository {
       where: { id },
       data: { ...input, updatedAt: new Date() },
     });
+  }
+
+  private createPublicCompanyWhere(
+    query: PublicCompaniesQuery,
+    requireJobs: boolean,
+  ): Prisma.CompanyWhereInput {
+    return {
+      status: 'ACTIVE',
+      deletedAt: null,
+      ...(query.q
+        ? {
+            OR: [
+              { name: { contains: query.q, mode: 'insensitive' } },
+              { description: { contains: query.q, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+      ...(query.industryId
+        ? {
+            industries: {
+              some: {
+                industry: { publicId: query.industryId, isActive: true },
+              },
+            },
+          }
+        : {}),
+      ...(requireJobs
+        ? { jobs: { some: this.createPublicJobWhere(query.now) } }
+        : {}),
+    };
+  }
+
+  private createPublicJobWhere(now: Date): Prisma.JobWhereInput {
+    return {
+      status: 'PUBLISHED',
+      deletedAt: null,
+      currentPublishedVersionId: { not: null },
+      job_versions_jobs_current_published_version_id_idTojob_versions: {
+        is: {
+          versionStatus: 'PUBLISHED',
+          publishedAt: { not: null },
+          OR: [
+            { applicationDeadline: null },
+            { applicationDeadline: { gt: now } },
+          ],
+        },
+      },
+    };
   }
 }
