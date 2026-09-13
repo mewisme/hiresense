@@ -27,6 +27,7 @@ import { MetricsModule } from './infrastructure/metrics/metrics.module';
 import { StorageModule } from './infrastructure/storage/storage.module';
 import { QueueModule } from './infrastructure/queue/queue.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { ApplicationsModule } from './modules/applications/applications.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -119,6 +120,7 @@ import { HealthController } from './health.controller';
     MatchingModule,
     RecommendationsModule,
     InterviewsModule,
+    AnalyticsModule,
     AdminModule,
     AuditModule,
   ],
