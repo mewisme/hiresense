@@ -30,6 +30,9 @@ export class AccountService {
     const recruiterRequest = await this.prisma.roleRequest.findFirst({
       where: { userId, roleCode: 'RECRUITER' },
       orderBy: { createdAt: 'desc' },
+      include: {
+        company: { select: { publicId: true, name: true, slug: true } },
+      },
     });
     return {
       id: user.publicId,
@@ -42,6 +45,15 @@ export class AccountService {
             id: recruiterRequest.publicId,
             status: recruiterRequest.status,
             company: this.getRecruiterCompanyData(recruiterRequest.requestData),
+            approvedCompany: recruiterRequest.company
+              ? {
+                  id: recruiterRequest.company.publicId,
+                  name: recruiterRequest.company.name,
+                  slug: recruiterRequest.company.slug,
+                }
+              : null,
+            reviewedAt: recruiterRequest.reviewedAt,
+            decisionReason: recruiterRequest.decisionReason,
             createdAt: recruiterRequest.createdAt,
           }
         : null,
@@ -123,6 +135,9 @@ export class AccountService {
       id: request.publicId,
       status: request.status,
       company: this.getRecruiterCompanyData(request.requestData),
+      approvedCompany: null,
+      reviewedAt: request.reviewedAt,
+      decisionReason: request.decisionReason,
       createdAt: request.createdAt,
     };
   }

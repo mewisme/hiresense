@@ -51,24 +51,34 @@ model User {
   auditEvents                  AuditEvent[]              @relation("AuditEventActor")
   avatarFile                   FileObject?               @relation("UserAvatarFile", fields: [avatarFileObjectId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "users_avatar_file_object_id_fk")
   roleRequests                 RoleRequest[]
+  reviewedRoleRequests         RoleRequest[]             @relation("RoleRequestReviewedBy")
   userRoles                    UserRole[]
 
   @@map("users")
 }
 
 model RoleRequest {
-  id          BigInt   @id @default(autoincrement())
-  publicId    String   @unique(map: "role_requests_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
-  userId      BigInt   @map("user_id")
-  roleCode    String   @map("role_code") @db.VarChar(32)
-  status      String   @default("PENDING") @db.VarChar(32)
-  requestData Json     @default("{}") @map("request_data")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "role_requests_user_id_fk")
+  id               BigInt    @id @default(autoincrement())
+  publicId         String    @unique(map: "role_requests_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  userId           BigInt    @map("user_id")
+  roleCode         String    @map("role_code") @db.VarChar(32)
+  status           String    @default("PENDING") @db.VarChar(32)
+  requestData      Json      @default("{}") @map("request_data")
+  reviewedByUserId BigInt?   @map("reviewed_by_user_id")
+  reviewedAt       DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  decisionReason   String?   @map("decision_reason") @db.VarChar(500)
+  companyId        BigInt?   @map("company_id")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "role_requests_user_id_fk")
+  reviewedBy       User?     @relation("RoleRequestReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "role_requests_reviewed_by_user_id_fk")
+  company          Company?  @relation(fields: [companyId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "role_requests_company_id_fk")
 
   @@unique([userId, roleCode], map: "role_requests_pending_role_uq", where: raw("status = 'PENDING'"))
   @@index([userId, status], map: "role_requests_user_status_idx")
+  @@index([roleCode, status, createdAt(sort: Desc)], map: "role_requests_role_status_created_idx")
+  @@index([reviewedByUserId, reviewedAt(sort: Desc)], map: "role_requests_reviewer_reviewed_idx")
+  @@index([companyId], map: "role_requests_company_id_idx")
   @@map("role_requests")
 }
 
@@ -194,6 +204,7 @@ model Company {
   industries          CompanyIndustry[]
   jobs                Job[]
   recruitmentStages   RecruitmentStage[]
+  roleRequests        RoleRequest[]
 
   @@index([status])
   @@index([name(ops: raw("gin_trgm_ops"))], map: "companies_name_trgm_idx", type: Gin)

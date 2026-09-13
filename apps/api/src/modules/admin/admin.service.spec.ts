@@ -3,6 +3,10 @@ import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { CompanyIndustriesRepository } from '../companies/repositories/company-industries.repository';
+import { CompanyMembershipsRepository } from '../companies/repositories/company-memberships.repository';
+import { CompaniesRepository } from '../companies/repositories/companies.repository';
+import { IndustriesRepository } from '../companies/repositories/industries.repository';
 import { AdminRepository } from './admin.repository';
 import { AdminService } from './admin.service';
 
@@ -14,6 +18,8 @@ const COMPANY_INTERNAL_ID = 3n;
 function createService() {
   const getOverview = jest.fn<AdminRepository['getOverview']>();
   const listUsers = jest.fn<AdminRepository['listUsers']>();
+  const listRecruiterRequests =
+    jest.fn<AdminRepository['listRecruiterRequests']>();
   const listCompanies = jest.fn<AdminRepository['listCompanies']>();
   const findCompanyWithMembers =
     jest.fn<AdminRepository['findCompanyWithMembers']>();
@@ -22,6 +28,10 @@ function createService() {
   const listAiRuns = jest.fn<AdminRepository['listAiRuns']>();
   const listAuditEvents = jest.fn<AuditService['list']>();
   const recordAuditEvent = jest.fn<AuditService['record']>();
+  const lockRoleRequestByPublicId =
+    jest.fn<AdminRepository['lockRoleRequestByPublicId']>();
+  const findRoleRequestForReview =
+    jest.fn<AdminRepository['findRoleRequestForReview']>();
   const lockUserByPublicId = jest.fn<AdminRepository['lockUserByPublicId']>();
   const findUserOperationalById =
     jest.fn<AdminRepository['findUserOperationalById']>();
@@ -33,7 +43,18 @@ function createService() {
   const findCompanyOperationalById =
     jest.fn<AdminRepository['findCompanyOperationalById']>();
   const updateCompanyStatus = jest.fn<AdminRepository['updateCompanyStatus']>();
-  const transaction = {} as Prisma.TransactionClient;
+  const createCompany = jest.fn<CompaniesRepository['create']>();
+  const createMembership = jest.fn<CompanyMembershipsRepository['create']>();
+  const replaceIndustries = jest.fn<CompanyIndustriesRepository['replace']>();
+  const upsertIndustries = jest.fn<IndustriesRepository['upsertByNames']>();
+  const findRole = jest.fn();
+  const upsertUserRole = jest.fn();
+  const updateRoleRequest = jest.fn();
+  const transaction = {
+    role: { findUnique: findRole },
+    userRole: { upsert: upsertUserRole },
+    roleRequest: { update: updateRoleRequest },
+  } as unknown as Prisma.TransactionClient;
   const $transaction = jest.fn(
     async (callback: (tx: Prisma.TransactionClient) => unknown) =>
       callback(transaction),
@@ -41,11 +62,14 @@ function createService() {
   const repository = {
     getOverview,
     listUsers,
+    listRecruiterRequests,
     listCompanies,
     findCompanyWithMembers,
     listJobs,
     listApplications,
     listAiRuns,
+    lockRoleRequestByPublicId,
+    findRoleRequestForReview,
     lockUserByPublicId,
     findUserOperationalById,
     updateUserStatus,
@@ -62,10 +86,15 @@ function createService() {
         record: recordAuditEvent,
       } as unknown as AuditService,
       { $transaction } as unknown as PrismaService,
+      { create: createCompany } as unknown as CompaniesRepository,
+      { create: createMembership } as unknown as CompanyMembershipsRepository,
+      { replace: replaceIndustries } as unknown as CompanyIndustriesRepository,
+      { upsertByNames: upsertIndustries } as unknown as IndustriesRepository,
     ),
     mocks: {
       getOverview,
       listUsers,
+      listRecruiterRequests,
       listCompanies,
       findCompanyWithMembers,
       listJobs,
@@ -73,6 +102,8 @@ function createService() {
       listAiRuns,
       listAuditEvents,
       recordAuditEvent,
+      lockRoleRequestByPublicId,
+      findRoleRequestForReview,
       lockUserByPublicId,
       findUserOperationalById,
       updateUserStatus,
@@ -80,6 +111,13 @@ function createService() {
       lockCompanyByPublicId,
       findCompanyOperationalById,
       updateCompanyStatus,
+      createCompany,
+      createMembership,
+      replaceIndustries,
+      upsertIndustries,
+      findRole,
+      upsertUserRole,
+      updateRoleRequest,
       $transaction,
       transaction,
     },
@@ -137,6 +175,242 @@ describe('AdminService', () => {
     );
     expect(result.items[0]).not.toHaveProperty('passwordHash');
     expect(result.pagination.total).toBe(1);
+  });
+
+  it('maps recruiter requests without exposing internal ids', async () => {
+    const { service, mocks } = createService();
+    mocks.listRecruiterRequests.mockResolvedValue({
+      items: [
+        {
+          id: 10n,
+          publicId: 'request-1',
+          status: 'PENDING',
+          requestData: {
+            company: {
+              name: 'Acme',
+              description: 'Hiring company',
+              websiteUrl: 'https://example.com',
+              headquartersAddress: 'Hanoi',
+              companySizeMin: 10,
+              companySizeMax: 50,
+              industries: ['Software'],
+            },
+          },
+          reviewedAt: null,
+          decisionReason: null,
+          createdAt: NOW,
+          updatedAt: NOW,
+          user: {
+            id: USER_INTERNAL_ID,
+            publicId: 'user-1',
+            email: 'candidate@example.com',
+            status: 'ACTIVE',
+            emailVerifiedAt: NOW,
+          },
+          reviewedBy: null,
+          company: null,
+        },
+      ],
+      total: 1,
+    });
+
+    const result = await service.listRecruiterRequests({
+      page: 1,
+      limit: 20,
+      status: 'PENDING',
+    });
+    expect(result.items[0]).toEqual(
+      expect.objectContaining({
+        id: 'request-1',
+        company: expect.objectContaining({
+          name: 'Acme',
+          industries: ['Software'],
+        }),
+        requester: expect.objectContaining({
+          id: 'user-1',
+          email: 'candidate@example.com',
+        }),
+      }),
+    );
+    expect(result.items[0]).not.toHaveProperty('userId');
+  });
+
+  it('approves recruiter access atomically with company ownership, role, and audit', async () => {
+    const { service, mocks } = createService();
+    mocks.lockRoleRequestByPublicId.mockResolvedValue(10n);
+    mocks.findRoleRequestForReview.mockResolvedValue({
+      id: 10n,
+      publicId: 'request-1',
+      userId: USER_INTERNAL_ID,
+      roleCode: 'RECRUITER',
+      status: 'PENDING',
+      requestData: {
+        company: {
+          name: 'Acme',
+          description: 'Hiring company',
+          websiteUrl: 'https://example.com',
+          headquartersAddress: 'Hanoi',
+          companySizeMin: 10,
+          companySizeMax: 50,
+          industries: ['Software', 'AI'],
+        },
+      },
+      user: {
+        publicId: 'user-1',
+        email: 'candidate@example.com',
+        status: 'ACTIVE',
+        emailVerifiedAt: NOW,
+      },
+    });
+    mocks.createCompany.mockResolvedValue({
+      id: COMPANY_INTERNAL_ID,
+      publicId: 'company-1',
+      name: 'Acme',
+      slug: 'acme-request-1',
+    } as never);
+    mocks.createMembership.mockResolvedValue({} as never);
+    mocks.upsertIndustries.mockResolvedValue([
+      { id: 20n },
+      { id: 21n },
+    ] as never);
+    mocks.replaceIndustries.mockResolvedValue({ count: 2 });
+    mocks.findRole.mockResolvedValue({ id: 30n, code: 'RECRUITER' });
+    mocks.upsertUserRole.mockResolvedValue({});
+    mocks.updateRoleRequest.mockResolvedValue({});
+    mocks.recordAuditEvent.mockResolvedValue({} as never);
+
+    const result = await service.decideRecruiterRequest(
+      ADMIN_INTERNAL_ID,
+      'request-1',
+      {
+        decision: 'APPROVED',
+        confirmation: 'APPROVE',
+        reason: 'Verified company details',
+      },
+    );
+
+    expect(mocks.createCompany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Acme',
+        slug: 'acme-request-1',
+        createdByUserId: USER_INTERNAL_ID,
+      }),
+      mocks.transaction,
+    );
+    expect(mocks.createMembership).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companyId: COMPANY_INTERNAL_ID,
+        userId: USER_INTERNAL_ID,
+        role: 'OWNER',
+        status: 'ACTIVE',
+      }),
+      mocks.transaction,
+    );
+    expect(mocks.upsertUserRole).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId_roleId: { userId: USER_INTERNAL_ID, roleId: 30n } },
+      }),
+    );
+    expect(mocks.updateRoleRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 10n },
+        data: expect.objectContaining({
+          status: 'APPROVED',
+          companyId: COMPANY_INTERNAL_ID,
+        }),
+      }),
+    );
+    expect(mocks.recordAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorUserId: ADMIN_INTERNAL_ID,
+        action: 'ADMIN_RECRUITER_REQUEST_APPROVED',
+        entityType: 'ROLE_REQUEST',
+        entityId: 'request-1',
+      }),
+      mocks.transaction,
+    );
+    expect(result).toEqual(
+      expect.objectContaining({
+        status: 'APPROVED',
+        company: expect.objectContaining({ id: 'company-1' }),
+      }),
+    );
+  });
+
+  it('rejects recruiter access without creating company or role side effects', async () => {
+    const { service, mocks } = createService();
+    mocks.lockRoleRequestByPublicId.mockResolvedValue(10n);
+    mocks.findRoleRequestForReview.mockResolvedValue({
+      id: 10n,
+      publicId: 'request-1',
+      userId: USER_INTERNAL_ID,
+      roleCode: 'RECRUITER',
+      status: 'PENDING',
+      requestData: {
+        company: {
+          name: 'Acme',
+          description: 'Hiring company',
+          websiteUrl: 'https://example.com',
+          headquartersAddress: 'Hanoi',
+          companySizeMin: 10,
+          companySizeMax: 50,
+          industries: ['Software'],
+        },
+      },
+      user: {
+        publicId: 'user-1',
+        email: 'candidate@example.com',
+        status: 'ACTIVE',
+        emailVerifiedAt: NOW,
+      },
+    });
+    mocks.updateRoleRequest.mockResolvedValue({});
+    mocks.recordAuditEvent.mockResolvedValue({} as never);
+
+    await expect(
+      service.decideRecruiterRequest(ADMIN_INTERNAL_ID, 'request-1', {
+        decision: 'REJECTED',
+        confirmation: 'REJECT',
+        reason: 'Company details could not be verified',
+      }),
+    ).resolves.toEqual(expect.objectContaining({ status: 'REJECTED' }));
+    expect(mocks.createCompany).not.toHaveBeenCalled();
+    expect(mocks.createMembership).not.toHaveBeenCalled();
+    expect(mocks.upsertUserRole).not.toHaveBeenCalled();
+    expect(mocks.recordAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ADMIN_RECRUITER_REQUEST_REJECTED' }),
+      mocks.transaction,
+    );
+  });
+
+  it('blocks duplicate recruiter approval before any side effect', async () => {
+    const { service, mocks } = createService();
+    mocks.lockRoleRequestByPublicId.mockResolvedValue(10n);
+    mocks.findRoleRequestForReview.mockResolvedValue({
+      id: 10n,
+      publicId: 'request-1',
+      userId: USER_INTERNAL_ID,
+      roleCode: 'RECRUITER',
+      status: 'APPROVED',
+      requestData: {},
+      user: {
+        publicId: 'user-1',
+        email: 'candidate@example.com',
+        status: 'ACTIVE',
+        emailVerifiedAt: NOW,
+      },
+    });
+
+    await expect(
+      service.decideRecruiterRequest(ADMIN_INTERNAL_ID, 'request-1', {
+        decision: 'APPROVED',
+        confirmation: 'APPROVE',
+        reason: 'Repeated request',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mocks.createCompany).not.toHaveBeenCalled();
+    expect(mocks.createMembership).not.toHaveBeenCalled();
+    expect(mocks.updateRoleRequest).not.toHaveBeenCalled();
   });
 
   it('maps jobs without job description payloads', async () => {

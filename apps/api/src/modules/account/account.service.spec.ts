@@ -16,7 +16,12 @@ const dto: RequestRecruiterAccessDto = {
 };
 
 function createService(pending: Record<string, unknown> | null = null) {
-  const findFirst = jest.fn(async () => pending);
+  const findFirst = jest.fn(
+    async ({ where }: { where: { status?: string } }) =>
+      where.status === 'PENDING' && pending?.status === 'PENDING'
+        ? pending
+        : null,
+  );
   const create = jest.fn(
     async ({ data }: { data: Record<string, unknown> }) => ({
       id: 10n,
@@ -82,5 +87,26 @@ describe('AccountService recruiter requests', () => {
       data: { requestData: { company: dto }, updatedAt: expect.any(Date) },
     });
     expect(result.company).toEqual(dto);
+  });
+
+  it('creates a new pending request after a rejected request', async () => {
+    const rejected = {
+      id: 9n,
+      publicId: 'request-old',
+      status: 'REJECTED',
+      createdAt: new Date('2026-09-13T00:00:00.000Z'),
+      requestData: { company: dto },
+    };
+    const { service, create, update } = createService(rejected);
+    await service.requestRecruiter(1n, dto);
+
+    expect(update).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledWith({
+      data: {
+        userId: 1n,
+        roleCode: 'RECRUITER',
+        requestData: { company: dto },
+      },
+    });
   });
 });

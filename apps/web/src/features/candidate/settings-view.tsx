@@ -19,7 +19,7 @@ import {
   toCompanyProfilePayload,
 } from '@/features/recruiter/company-profile-fields';
 import type { CompanyProfileValue } from '@/features/recruiter/types';
-import { apiRequest } from '@/lib/api-client';
+import { apiRequest, getAuthSession, hasRole, refreshAuthSession } from '@/lib/api-client';
 
 interface AccountSettings {
   id: string;
@@ -39,6 +39,9 @@ interface AccountSettings {
       companySizeMax: number;
       industries: string[];
     } | null;
+    approvedCompany: { id: string; name: string; slug: string } | null;
+    reviewedAt: string | null;
+    decisionReason: string | null;
   } | null;
 }
 
@@ -53,19 +56,21 @@ export function SettingsView() {
 
   useEffect(() => {
     let active = true;
-    void apiRequest<AccountSettings>('/api/account/me')
-      .then(
-        (value) => {
-          if (active) setAccount(value);
-        },
-        (reason) => {
-          if (active)
-            setError(reason instanceof Error ? reason.message : 'Unable to load account settings.');
-        },
-      )
-      .finally(() => {
+    async function load() {
+      try {
+        const value = await apiRequest<AccountSettings>('/api/account/me');
+        if (value.roles.includes('RECRUITER') && !hasRole(getAuthSession(), 'RECRUITER')) {
+          await refreshAuthSession();
+        }
+        if (active) setAccount(value);
+      } catch (reason) {
+        if (active)
+          setError(reason instanceof Error ? reason.message : 'Unable to load account settings.');
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    }
+    void load();
     return () => {
       active = false;
     };
@@ -109,6 +114,7 @@ export function SettingsView() {
 
   const recruiter = account.roles.includes('RECRUITER');
   const pendingRecruiter = account.recruiterRequest?.status === 'PENDING';
+  const rejectedRecruiter = account.recruiterRequest?.status === 'REJECTED';
 
   return (
     <div className="grid gap-4">
@@ -144,9 +150,19 @@ export function SettingsView() {
         </CardHeader>
         <CardContent>
           {recruiter ? (
-            <div className="flex items-center justify-between gap-3 text-sm">
-              <span>Recruiter access is active.</span>
-              <Badge>Recruiter</Badge>
+            <div className="grid gap-3 text-sm">
+              <div className="flex items-center justify-between gap-3">
+                <span>Recruiter access is active.</span>
+                <Badge>Recruiter</Badge>
+              </div>
+              {account.recruiterRequest?.approvedCompany ? (
+                <div className="rounded-lg border p-4">
+                  <div className="font-medium">{account.recruiterRequest.approvedCompany.name}</div>
+                  <div className="text-muted-foreground">
+                    Recruiter workspace access was approved for this company.
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : pendingRecruiter ? (
             <div className="grid gap-4">
@@ -175,6 +191,25 @@ export function SettingsView() {
                   </div>
                 </div>
               ) : null}
+              <div>
+                <Button type="button" variant="outline" onClick={() => window.location.reload()}>
+                  Refresh request status
+                </Button>
+              </div>
+            </div>
+          ) : rejectedRecruiter && !showRecruiterForm ? (
+            <div className="grid gap-4">
+              <Alert variant="destructive">
+                <AlertTitle>Recruiter access request was rejected</AlertTitle>
+                <AlertDescription>
+                  {account.recruiterRequest?.decisionReason ?? 'No review reason was provided.'}
+                </AlertDescription>
+              </Alert>
+              <div>
+                <Button type="button" onClick={() => setShowRecruiterForm(true)}>
+                  Request recruiter access again
+                </Button>
+              </div>
             </div>
           ) : showRecruiterForm ? (
             <form className="grid gap-5" onSubmit={requestRecruiter}>

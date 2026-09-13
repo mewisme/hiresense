@@ -30,6 +30,32 @@ export interface AdminUserItem {
   deletedAt: string | null;
 }
 
+export interface AdminRecruiterRequestItem {
+  id: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  company: {
+    name: string;
+    description: string;
+    websiteUrl: string;
+    headquartersAddress: string;
+    companySizeMin: number;
+    companySizeMax: number;
+    industries: string[];
+  } | null;
+  requester: {
+    id: string;
+    email: string;
+    status: string;
+    emailVerifiedAt: string | null;
+  };
+  approvedCompany: { id: string; name: string; slug: string } | null;
+  reviewedBy: { id: string; email: string } | null;
+  reviewedAt: string | null;
+  decisionReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AdminCompanyItem {
   id: string;
   name: string;

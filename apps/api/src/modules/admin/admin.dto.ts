@@ -36,6 +36,7 @@ const AI_RUN_TYPES = [
   'JOB_INTELLIGENCE',
   'APPLICATION_MATCH',
 ] as const;
+const ROLE_REQUEST_STATUSES = ['PENDING', 'APPROVED', 'REJECTED'] as const;
 
 class AdminPaginationQueryDto {
   @IsOptional()
@@ -99,6 +100,26 @@ export class AdminAiRunsQueryDto extends AdminPaginationQueryDto {
 }
 
 export class AdminAuditEventsQueryDto extends AdminPaginationQueryDto {}
+
+export class AdminRecruiterRequestsQueryDto extends AdminPaginationQueryDto {
+  @IsOptional()
+  @IsIn(ROLE_REQUEST_STATUSES)
+  status?: (typeof ROLE_REQUEST_STATUSES)[number];
+}
+
+export class AdminRecruiterRequestDecisionDto {
+  @IsIn(['APPROVED', 'REJECTED'])
+  decision!: 'APPROVED' | 'REJECTED';
+
+  @IsIn(['APPROVE', 'REJECT'])
+  confirmation!: 'APPROVE' | 'REJECT';
+
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(3)
+  @MaxLength(500)
+  reason!: string;
+}
 
 export class AdminUserStatusDto {
   @IsIn(['ACTIVE', 'DISABLED'])

@@ -28,6 +28,25 @@ const CANDIDATE_EMAIL = 'candidate@hiresense.life';
 const PASSWORD = 'Password123!';
 const VIEWPORT_WIDTHS = [360, 390, 430, 768, 1024, 1280, 1440, 1600, 1920] as const;
 
+async function seedAuthSession(page: Page, roles: string[], email = CANDIDATE_EMAIL) {
+  await page.addInitScript(
+    ({ sessionEmail, sessionRoles }) => {
+      localStorage.setItem(
+        'hiresense.auth',
+        JSON.stringify({
+          accessToken: 'access-token',
+          refreshToken: 'refresh-token',
+          tokenType: 'Bearer',
+          accessTokenExpiresIn: 900,
+          refreshTokenExpiresIn: 2592000,
+          user: { id: 'user-qa', email: sessionEmail, avatarUrl: null, roles: sessionRoles },
+        }),
+      );
+    },
+    { sessionEmail: email, sessionRoles: roles },
+  );
+}
+
 function captureRuntimeIssues(page: Page) {
   const issues: string[] = [];
   page.on('pageerror', (error) => issues.push(`pageerror: ${error.message}`));
@@ -302,6 +321,183 @@ test('public registration creates a candidate account pending email verification
   await expect(
     page.getByText('Your candidate account is active. You can sign in now.'),
   ).toBeVisible();
+});
+
+test('admin can approve a recruiter request with explicit confirmation', async ({ page }) => {
+  const issues = captureRuntimeIssues(page);
+  await seedAuthSession(page, ['ADMIN'], 'admin@example.com');
+  let approved = false;
+  const company = {
+    name: 'Acme Hiring',
+    description: 'Verified company profile for recruiter access.',
+    websiteUrl: 'https://example.com',
+    headquartersAddress: 'Hanoi, Vietnam',
+    companySizeMin: 10,
+    companySizeMax: 50,
+    industries: ['Software', 'AI'],
+  };
+  await page.route('**/api/admin/recruiter-requests**', async (route) => {
+    const request = route.request();
+    if (request.method() === 'PATCH') {
+      expect(request.url()).toContain('/api/admin/recruiter-requests/request-qa');
+      expect(request.postDataJSON()).toEqual({
+        decision: 'APPROVED',
+        confirmation: 'APPROVE',
+        reason: 'Company details verified',
+      });
+      approved = true;
+      await route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 'request-qa',
+          status: 'APPROVED',
+          reviewedAt: new Date().toISOString(),
+          reason: 'Company details verified',
+          company: { id: 'company-qa', name: company.name, slug: 'acme-hiring-request-qa' },
+        }),
+      });
+      return;
+    }
+    const url = new URL(request.url());
+    expect(url.searchParams.get('status')).toBe('PENDING');
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items: approved
+          ? []
+          : [
+              {
+                id: 'request-qa',
+                status: 'PENDING',
+                company,
+                requester: {
+                  id: 'candidate-qa',
+                  email: 'candidate@example.com',
+                  status: 'ACTIVE',
+                  emailVerifiedAt: '2026-09-14T00:00:00.000Z',
+                },
+                approvedCompany: null,
+                reviewedBy: null,
+                reviewedAt: null,
+                decisionReason: null,
+                createdAt: '2026-09-14T00:00:00.000Z',
+                updatedAt: '2026-09-14T00:00:00.000Z',
+              },
+            ],
+        pagination: { page: 1, limit: 20, total: approved ? 0 : 1, totalPages: approved ? 0 : 1 },
+      }),
+    });
+  });
+
+  await page.goto('/admin/recruiter-requests');
+  await expect(page.getByRole('heading', { name: 'Recruiter requests' })).toBeVisible();
+  await expect(page.getByText(company.name)).toBeVisible();
+  await expect(page.getByText(company.websiteUrl)).toBeVisible();
+  await page.getByRole('button', { name: 'Approve' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Approve recruiter access for candidate@example.com?' }),
+  ).toBeVisible();
+  await page.getByLabel('Approve reason').fill('Company details verified');
+  await page.getByRole('button', { name: 'Confirm approve' }).click();
+  await expect(page.getByText('No recruiter requests found')).toBeVisible();
+  expect(approved).toBe(true);
+  expect(issues).toEqual([]);
+});
+
+test('candidate sees recruiter rejection and refreshes role after later approval', async ({
+  page,
+}) => {
+  await seedAuthSession(page, ['CANDIDATE']);
+  let approved = false;
+  await page.route('**/api/account/me', async (route) => {
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 'user-qa',
+        email: CANDIDATE_EMAIL,
+        emailVerified: true,
+        avatarUrl: null,
+        roles: approved ? ['CANDIDATE', 'RECRUITER'] : ['CANDIDATE'],
+        recruiterRequest: approved
+          ? {
+              id: 'request-approved',
+              status: 'APPROVED',
+              company: {
+                name: 'Acme Hiring',
+                description: 'Verified company profile.',
+                websiteUrl: 'https://example.com',
+                headquartersAddress: 'Hanoi, Vietnam',
+                companySizeMin: 10,
+                companySizeMax: 50,
+                industries: ['Software'],
+              },
+              approvedCompany: { id: 'company-qa', name: 'Acme Hiring', slug: 'acme-hiring' },
+              reviewedAt: '2026-09-14T01:00:00.000Z',
+              decisionReason: 'Company details verified',
+              createdAt: '2026-09-14T00:00:00.000Z',
+            }
+          : {
+              id: 'request-rejected',
+              status: 'REJECTED',
+              company: {
+                name: 'Acme Draft',
+                description: 'Draft company profile.',
+                websiteUrl: 'https://example.com',
+                headquartersAddress: 'Hanoi, Vietnam',
+                companySizeMin: 10,
+                companySizeMax: 50,
+                industries: ['Software'],
+              },
+              approvedCompany: null,
+              reviewedAt: '2026-09-14T00:30:00.000Z',
+              decisionReason: 'Please provide verifiable company details.',
+              createdAt: '2026-09-14T00:00:00.000Z',
+            },
+      }),
+    });
+  });
+  await page.route('**/api/auth/refresh', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ refreshToken: 'refresh-token' });
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        accessToken: 'access-token-refreshed',
+        refreshToken: 'refresh-token-refreshed',
+        tokenType: 'Bearer',
+        accessTokenExpiresIn: 900,
+        refreshTokenExpiresIn: 2592000,
+        user: {
+          id: 'user-qa',
+          email: CANDIDATE_EMAIL,
+          avatarUrl: null,
+          roles: ['CANDIDATE', 'RECRUITER'],
+        },
+      }),
+    });
+  });
+  await page.route('**/api/companies/me', (route) =>
+    route.fulfill({ contentType: 'application/json', body: '[]' }),
+  );
+
+  await page.goto('/candidate/settings');
+  await expect(page.getByText('Recruiter access request was rejected')).toBeVisible();
+  await expect(page.getByText('Please provide verifiable company details.')).toBeVisible();
+  await page.getByRole('button', { name: 'Request recruiter access again' }).click();
+  await expect(page.getByLabel('Company name')).toBeVisible();
+
+  approved = true;
+  await page.reload();
+  await expect(page.getByText('Recruiter access is active.')).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const raw = localStorage.getItem('hiresense.auth');
+        return raw ? ((JSON.parse(raw) as { user?: { roles?: string[] } }).user?.roles ?? []) : [];
+      }),
+    )
+    .toContain('RECRUITER');
+  await page.goto('/recruiter');
+  await expect(page.getByText('Recruiter workspace')).toBeVisible();
 });
 
 test('candidate login returns to the canonical public job with private apply controls', async ({

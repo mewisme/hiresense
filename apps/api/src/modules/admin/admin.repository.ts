@@ -6,6 +6,7 @@ import type {
   AdminAiRunsQueryDto,
   AdminCompaniesQueryDto,
   AdminJobsQueryDto,
+  AdminRecruiterRequestsQueryDto,
   AdminUsersQueryDto,
 } from './admin.dto';
 
@@ -70,6 +71,77 @@ export class AdminRepository {
       this.prisma.user.count({ where }),
     ]);
     return { items, total };
+  }
+
+  async listRecruiterRequests(query: AdminRecruiterRequestsQueryDto) {
+    const where: Prisma.RoleRequestWhereInput = {
+      roleCode: 'RECRUITER',
+      ...(query.status ? { status: query.status } : {}),
+    };
+    const select = {
+      id: true,
+      publicId: true,
+      status: true,
+      requestData: true,
+      reviewedAt: true,
+      decisionReason: true,
+      createdAt: true,
+      updatedAt: true,
+      user: {
+        select: {
+          id: true,
+          publicId: true,
+          email: true,
+          status: true,
+          emailVerifiedAt: true,
+        },
+      },
+      reviewedBy: { select: { publicId: true, email: true } },
+      company: { select: { publicId: true, name: true, slug: true } },
+    } satisfies Prisma.RoleRequestSelect;
+    const [items, total] = await Promise.all([
+      this.prisma.roleRequest.findMany({
+        where,
+        select,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
+      this.prisma.roleRequest.count({ where }),
+    ]);
+    return { items, total };
+  }
+
+  async lockRoleRequestByPublicId(
+    requestId: string,
+    db: Prisma.TransactionClient,
+  ) {
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
+      Prisma.sql`SELECT id FROM role_requests WHERE public_id = ${requestId} FOR UPDATE`,
+    );
+    return rows[0]?.id ?? null;
+  }
+
+  findRoleRequestForReview(requestId: bigint, db: DbClient = this.prisma) {
+    return db.roleRequest.findUnique({
+      where: { id: requestId },
+      select: {
+        id: true,
+        publicId: true,
+        userId: true,
+        roleCode: true,
+        status: true,
+        requestData: true,
+        user: {
+          select: {
+            publicId: true,
+            email: true,
+            status: true,
+            emailVerifiedAt: true,
+          },
+        },
+      },
+    });
   }
 
   async lockUserByPublicId(userId: string, db: Prisma.TransactionClient) {

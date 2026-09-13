@@ -146,6 +146,11 @@ async function refreshSession(session: AuthSession): Promise<AuthSession | null>
   return next;
 }
 
+export async function refreshAuthSession() {
+  const session = getAuthSession();
+  return session ? refreshSession(session) : null;
+}
+
 export async function login(email: string, password: string) {
   const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
     method: 'POST',

@@ -10,6 +10,8 @@ import {
   AdminCompanyStatusDto,
   AdminCompaniesQueryDto,
   AdminJobsQueryDto,
+  AdminRecruiterRequestDecisionDto,
+  AdminRecruiterRequestsQueryDto,
   AdminUserStatusDto,
   AdminUsersQueryDto,
 } from './admin.dto';
@@ -28,6 +30,20 @@ export class AdminController {
   @Get('users')
   listUsers(@Query() query: AdminUsersQueryDto) {
     return this.adminService.listUsers(query);
+  }
+
+  @Get('recruiter-requests')
+  listRecruiterRequests(@Query() query: AdminRecruiterRequestsQueryDto) {
+    return this.adminService.listRecruiterRequests(query);
+  }
+
+  @Patch('recruiter-requests/:requestId')
+  decideRecruiterRequest(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('requestId', ParsePublicIdPipe) requestId: string,
+    @Body() dto: AdminRecruiterRequestDecisionDto,
+  ) {
+    return this.adminService.decideRecruiterRequest(actor.id, requestId, dto);
   }
 
   @Patch('users/:userId/status')

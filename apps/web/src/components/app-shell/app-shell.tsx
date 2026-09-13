@@ -19,6 +19,7 @@ import {
   Moon,
   ScrollText,
   Settings,
+  ShieldCheck,
   Sun,
   UserRound,
   Users,
@@ -83,6 +84,7 @@ const recruiterNavigation: NavigationItem[] = [
 const adminNavigation: NavigationItem[] = [
   { href: '/admin', label: 'Overview', icon: Home },
   { href: '/admin/users', label: 'Users', icon: Users },
+  { href: '/admin/recruiter-requests', label: 'Recruiter requests', icon: ShieldCheck },
   { href: '/admin/companies', label: 'Companies', icon: Building2 },
   { href: '/admin/jobs', label: 'Jobs', icon: BriefcaseBusiness },
   { href: '/admin/applications', label: 'Applications', icon: FileCheck2 },
@@ -116,6 +118,7 @@ function getPageTitle(pathname: string, role: AppRole) {
   if (role === 'admin') {
     if (pathname === '/admin') return 'Overview';
     if (pathname === '/admin/users') return 'Users';
+    if (pathname === '/admin/recruiter-requests') return 'Recruiter requests';
     if (pathname === '/admin/companies') return 'Companies';
     if (/^\/admin\/companies\/[^/]+$/.test(pathname)) return 'Company';
     if (pathname === '/admin/jobs') return 'Jobs';

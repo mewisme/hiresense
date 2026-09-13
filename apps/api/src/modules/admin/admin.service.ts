@@ -1,10 +1,16 @@
 import {
   BadRequestException,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { CompanyIndustriesRepository } from '../companies/repositories/company-industries.repository';
+import { CompanyMembershipsRepository } from '../companies/repositories/company-memberships.repository';
+import { CompaniesRepository } from '../companies/repositories/companies.repository';
+import { IndustriesRepository } from '../companies/repositories/industries.repository';
+import { normalizeCompanySlug } from '../companies/utils/company-slug.util';
 import type {
   AdminApplicationsQueryDto,
   AdminAiRunsQueryDto,
@@ -12,10 +18,52 @@ import type {
   AdminCompanyStatusDto,
   AdminCompaniesQueryDto,
   AdminJobsQueryDto,
+  AdminRecruiterRequestDecisionDto,
+  AdminRecruiterRequestsQueryDto,
   AdminUserStatusDto,
   AdminUsersQueryDto,
 } from './admin.dto';
 import { AdminRepository } from './admin.repository';
+
+export interface RecruiterCompanySnapshot {
+  name: string;
+  description: string;
+  websiteUrl: string;
+  headquartersAddress: string;
+  companySizeMin: number;
+  companySizeMax: number;
+  industries: string[];
+}
+
+function recruiterCompanySnapshot(
+  value: unknown,
+): RecruiterCompanySnapshot | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const company = (value as { company?: unknown }).company;
+  if (!company || typeof company !== 'object' || Array.isArray(company))
+    return null;
+  const data = company as Record<string, unknown>;
+  if (
+    typeof data.name !== 'string' ||
+    typeof data.description !== 'string' ||
+    typeof data.websiteUrl !== 'string' ||
+    typeof data.headquartersAddress !== 'string' ||
+    typeof data.companySizeMin !== 'number' ||
+    typeof data.companySizeMax !== 'number' ||
+    !Array.isArray(data.industries) ||
+    !data.industries.every((item) => typeof item === 'string')
+  )
+    return null;
+  return {
+    name: data.name,
+    description: data.description,
+    websiteUrl: data.websiteUrl,
+    headquartersAddress: data.headquartersAddress,
+    companySizeMin: data.companySizeMin,
+    companySizeMax: data.companySizeMax,
+    industries: data.industries,
+  };
+}
 
 function toCountMap(rows: Array<{ status: string; _count: { _all: number } }>) {
   return Object.fromEntries(rows.map((row) => [row.status, row._count._all]));
@@ -36,6 +84,10 @@ export class AdminService {
     private readonly adminRepository: AdminRepository,
     private readonly auditService: AuditService,
     private readonly prisma: PrismaService,
+    private readonly companiesRepository: CompaniesRepository,
+    private readonly membershipsRepository: CompanyMembershipsRepository,
+    private readonly companyIndustriesRepository: CompanyIndustriesRepository,
+    private readonly industriesRepository: IndustriesRepository,
   ) {}
 
   async getOverview() {
@@ -73,6 +125,202 @@ export class AdminService {
       })),
       pagination: pagination(query.page, query.limit, result.total),
     };
+  }
+
+  async listRecruiterRequests(query: AdminRecruiterRequestsQueryDto) {
+    const result = await this.adminRepository.listRecruiterRequests(query);
+    return {
+      items: result.items.map((request) => ({
+        id: request.publicId,
+        status: request.status,
+        company: recruiterCompanySnapshot(request.requestData),
+        requester: {
+          id: request.user.publicId,
+          email: request.user.email,
+          status: request.user.status,
+          emailVerifiedAt: request.user.emailVerifiedAt,
+        },
+        approvedCompany: request.company
+          ? {
+              id: request.company.publicId,
+              name: request.company.name,
+              slug: request.company.slug,
+            }
+          : null,
+        reviewedBy: request.reviewedBy
+          ? { id: request.reviewedBy.publicId, email: request.reviewedBy.email }
+          : null,
+        reviewedAt: request.reviewedAt,
+        decisionReason: request.decisionReason,
+        createdAt: request.createdAt,
+        updatedAt: request.updatedAt,
+      })),
+      pagination: pagination(query.page, query.limit, result.total),
+    };
+  }
+
+  async decideRecruiterRequest(
+    actorUserId: bigint,
+    requestId: string,
+    dto: AdminRecruiterRequestDecisionDto,
+  ) {
+    const expectedConfirmation =
+      dto.decision === 'APPROVED' ? 'APPROVE' : 'REJECT';
+    if (dto.confirmation !== expectedConfirmation)
+      throw new BadRequestException(
+        `Confirmation must be ${expectedConfirmation}`,
+      );
+
+    return this.prisma.$transaction(async (tx) => {
+      const internalRequestId =
+        await this.adminRepository.lockRoleRequestByPublicId(requestId, tx);
+      if (!internalRequestId)
+        throw new NotFoundException('Recruiter request not found');
+      const request = await this.adminRepository.findRoleRequestForReview(
+        internalRequestId,
+        tx,
+      );
+      if (!request || request.roleCode !== 'RECRUITER')
+        throw new NotFoundException('Recruiter request not found');
+      if (request.status !== 'PENDING')
+        throw new BadRequestException(
+          'Recruiter request has already been reviewed',
+        );
+      if (request.user.status !== 'ACTIVE' || !request.user.emailVerifiedAt)
+        throw new BadRequestException(
+          'Requester account must be active and verified',
+        );
+      const companySnapshot = recruiterCompanySnapshot(request.requestData);
+      if (!companySnapshot)
+        throw new BadRequestException(
+          'Recruiter request contains invalid company data',
+        );
+      const reviewedAt = new Date();
+
+      if (dto.decision === 'REJECTED') {
+        await tx.roleRequest.update({
+          where: { id: request.id },
+          data: {
+            status: 'REJECTED',
+            reviewedByUserId: actorUserId,
+            reviewedAt,
+            decisionReason: dto.reason,
+            updatedAt: reviewedAt,
+          },
+        });
+        await this.auditService.record(
+          {
+            actorUserId,
+            action: 'ADMIN_RECRUITER_REQUEST_REJECTED',
+            entityType: 'ROLE_REQUEST',
+            entityId: request.publicId,
+            metadata: {
+              requesterUserId: request.user.publicId,
+              requesterEmail: request.user.email,
+              companyName: companySnapshot.name,
+              reason: dto.reason,
+            },
+          },
+          tx,
+        );
+        return {
+          id: request.publicId,
+          status: 'REJECTED' as const,
+          reviewedAt,
+          reason: dto.reason,
+        };
+      }
+
+      const baseSlug = normalizeCompanySlug(companySnapshot.name);
+      if (!baseSlug)
+        throw new BadRequestException(
+          'Company name cannot produce a valid slug',
+        );
+      const company = await this.companiesRepository.create(
+        {
+          name: companySnapshot.name,
+          slug: `${baseSlug}-${request.publicId.toLowerCase()}`,
+          description: companySnapshot.description,
+          websiteUrl: companySnapshot.websiteUrl,
+          headquartersAddress: companySnapshot.headquartersAddress,
+          companySizeMin: companySnapshot.companySizeMin,
+          companySizeMax: companySnapshot.companySizeMax,
+          createdByUserId: request.userId,
+        },
+        tx,
+      );
+      await this.membershipsRepository.create(
+        {
+          companyId: company.id,
+          userId: request.userId,
+          role: 'OWNER',
+          status: 'ACTIVE',
+          joinedAt: reviewedAt,
+        },
+        tx,
+      );
+      const industries = await this.industriesRepository.upsertByNames(
+        companySnapshot.industries,
+        tx,
+      );
+      await this.companyIndustriesRepository.replace(
+        company.id,
+        industries.map((industry) => industry.id),
+        tx,
+      );
+      const recruiterRole = await tx.role.findUnique({
+        where: { code: 'RECRUITER' },
+      });
+      if (!recruiterRole)
+        throw new InternalServerErrorException(
+          'Recruiter role is not configured',
+        );
+      await tx.userRole.upsert({
+        where: {
+          userId_roleId: { userId: request.userId, roleId: recruiterRole.id },
+        },
+        update: {},
+        create: { userId: request.userId, roleId: recruiterRole.id },
+      });
+      await tx.roleRequest.update({
+        where: { id: request.id },
+        data: {
+          status: 'APPROVED',
+          reviewedByUserId: actorUserId,
+          reviewedAt,
+          decisionReason: dto.reason,
+          companyId: company.id,
+          updatedAt: reviewedAt,
+        },
+      });
+      await this.auditService.record(
+        {
+          actorUserId,
+          action: 'ADMIN_RECRUITER_REQUEST_APPROVED',
+          entityType: 'ROLE_REQUEST',
+          entityId: request.publicId,
+          metadata: {
+            requesterUserId: request.user.publicId,
+            requesterEmail: request.user.email,
+            companyId: company.publicId,
+            companyName: company.name,
+            reason: dto.reason,
+          },
+        },
+        tx,
+      );
+      return {
+        id: request.publicId,
+        status: 'APPROVED' as const,
+        reviewedAt,
+        reason: dto.reason,
+        company: {
+          id: company.publicId,
+          name: company.name,
+          slug: company.slug,
+        },
+      };
+    });
   }
 
   async listCompanies(query: AdminCompaniesQueryDto) {
