@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 interface PublicJobsResponse {
   items: Array<{ id: string }>;
@@ -22,6 +22,11 @@ async function fixture(request: APIRequestContext) {
   return { jobId: jobs.items[0]!.id, companyId: companies.items[0]!.id };
 }
 
+async function readyForScreenshot(page: Page) {
+  await page.waitForLoadState('networkidle');
+  await page.evaluate(() => document.fonts.ready);
+}
+
 test('public discovery desktop visual checkpoint', async ({ page, request }) => {
   const { jobId, companyId } = await fixture(request);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -33,7 +38,7 @@ test('public discovery desktop visual checkpoint', async ({ page, request }) => 
     ['public-company-detail-1440.png', `/companies/${companyId}`],
   ] as const) {
     await page.goto(path);
-    await page.evaluate(() => document.fonts.ready);
+    await readyForScreenshot(page);
     await expect(page).toHaveScreenshot(name, {
       animations: 'disabled',
       caret: 'hide',
@@ -45,7 +50,7 @@ test('public discovery desktop visual checkpoint', async ({ page, request }) => 
 test('public jobs mobile visual checkpoint', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/jobs');
-  await page.evaluate(() => document.fonts.ready);
+  await readyForScreenshot(page);
   await expect(page).toHaveScreenshot('public-jobs-390.png', {
     animations: 'disabled',
     caret: 'hide',

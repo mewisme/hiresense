@@ -2,9 +2,8 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { BriefcaseBusiness, Filter, MapPin, Search, X } from 'lucide-react';
+import { BriefcaseBusiness, Filter, MapPin, X } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
@@ -15,12 +14,15 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@hiresense/ui/components/empty';
-import { Input } from '@hiresense/ui/components/input';
 import {
   Item,
+  ItemActions,
   ItemContent,
   ItemDescription,
+  ItemFooter,
   ItemGroup,
+  ItemHeader,
+  ItemMedia,
   ItemTitle,
 } from '@hiresense/ui/components/item';
 import {
@@ -48,6 +50,7 @@ import {
 } from '@hiresense/ui/components/sheet';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { apiRequest } from '@/lib/api-client';
+import { PublicJobSearchForm } from './public-job-search-form';
 import type { JobFacets, PublicJobListItem, PublicJobsResponse } from './types';
 
 const FILTER_KEYS = [
@@ -106,23 +109,33 @@ function JobCard({ job }: { job: PublicJobListItem }) {
   return (
     <Item
       variant="outline"
+      size="sm"
       render={<Link href={`/jobs/${job.id}`} />}
-      className="items-start bg-card p-4 shadow-none transition-colors hover:bg-muted/40 sm:p-5"
+      className="items-start bg-card p-3.5 shadow-none transition-colors hover:bg-muted/40 sm:p-4"
     >
-      <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-        <BriefcaseBusiness className="size-4" />
-      </div>
+      <ItemMedia variant="icon" className="size-10 rounded-lg bg-muted">
+        <BriefcaseBusiness />
+      </ItemMedia>
       <ItemContent className="min-w-0">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          <span className="truncate">{job.company.name}</span>
-          {salary ? <span className="font-medium text-foreground">{salary}</span> : null}
-        </div>
-        <ItemTitle className="mt-1 text-base">{job.version.title}</ItemTitle>
-        <ItemDescription className="mt-1 line-clamp-2">
+        <ItemHeader className="items-start">
+          <div className="min-w-0">
+            <ItemTitle className="text-base">{job.version.title}</ItemTitle>
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">{job.company.name}</p>
+          </div>
+          {salary ? (
+            <ItemActions className="hidden shrink-0 sm:flex">
+              <span className="text-sm font-medium text-primary">{salary}</span>
+            </ItemActions>
+          ) : null}
+        </ItemHeader>
+        <ItemDescription className="mt-1 line-clamp-1">
           {job.version.summary ??
             'Open the role to review the full description and structured requirements.'}
         </ItemDescription>
-        <div className="mt-3 flex flex-wrap gap-1.5">
+        {salary ? (
+          <span className="mt-1 text-xs font-medium text-primary sm:hidden">{salary}</span>
+        ) : null}
+        <ItemFooter className="mt-2 flex-wrap justify-start gap-1.5">
           {job.version.locations.slice(0, 2).map((location) => (
             <Badge key={location.displayName} variant="outline">
               <MapPin className="size-3" />
@@ -140,7 +153,7 @@ function JobCard({ job }: { job: PublicJobListItem }) {
               {skill.name}
             </Badge>
           ))}
-        </div>
+        </ItemFooter>
       </ItemContent>
     </Item>
   );
@@ -169,7 +182,7 @@ function FilterFields({
         value={value.industryId || '__all__'}
         onValueChange={(next) => onChange({ industryId: next === '__all__' ? null : next })}
       >
-        <SelectTrigger className="w-full" aria-label="Industry">
+        <SelectTrigger size="sm" className="w-full" aria-label="Industry">
           <SelectValue>
             {(selected) =>
               selected === '__all__'
@@ -191,7 +204,7 @@ function FilterFields({
         value={value.employmentType || '__all__'}
         onValueChange={(next) => onChange({ employmentType: next === '__all__' ? null : next })}
       >
-        <SelectTrigger className="w-full" aria-label="Employment type">
+        <SelectTrigger size="sm" className="w-full" aria-label="Employment type">
           <SelectValue>
             {(selected) =>
               selected === '__all__' ? 'All employment types' : humanize(String(selected))
@@ -211,7 +224,7 @@ function FilterFields({
         value={value.workplaceType || '__all__'}
         onValueChange={(next) => onChange({ workplaceType: next === '__all__' ? null : next })}
       >
-        <SelectTrigger className="w-full" aria-label="Workplace type">
+        <SelectTrigger size="sm" className="w-full" aria-label="Workplace type">
           <SelectValue>
             {(selected) => (selected === '__all__' ? 'Any workplace' : humanize(String(selected)))}
           </SelectValue>
@@ -229,7 +242,7 @@ function FilterFields({
         value={value.skillId || '__all__'}
         onValueChange={(next) => onChange({ skillId: next === '__all__' ? null : next })}
       >
-        <SelectTrigger className="w-full" aria-label="Skill">
+        <SelectTrigger size="sm" className="w-full" aria-label="Skill">
           <SelectValue>
             {(selected) =>
               selected === '__all__'
@@ -259,7 +272,7 @@ function FilterFields({
           onChange({ experienceMinMonths: min || null, experienceMaxMonths: max || null });
         }}
       >
-        <SelectTrigger className="w-full" aria-label="Experience">
+        <SelectTrigger size="sm" className="w-full" aria-label="Experience">
           <SelectValue>
             {(selected) =>
               selected === '__all__'
@@ -290,7 +303,7 @@ function FilterFields({
           onChange({ salaryCurrency: currency || null, salaryMin: min || null });
         }}
       >
-        <SelectTrigger className="w-full" aria-label="Salary">
+        <SelectTrigger size="sm" className="w-full" aria-label="Salary">
           <SelectValue>
             {(selected) =>
               selected === '__all__'
@@ -309,54 +322,6 @@ function FilterFields({
         </SelectContent>
       </Select>
     </>
-  );
-}
-
-function SearchForm({
-  initialQuery,
-  initialLocation,
-  onSubmit,
-}: {
-  initialQuery: string;
-  initialLocation: string;
-  onSubmit: (query: string, location: string) => void;
-}) {
-  const [query, setQuery] = useState(initialQuery);
-  const [location, setLocation] = useState(initialLocation);
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    onSubmit(query, location);
-  }
-  return (
-    <form
-      onSubmit={submit}
-      className="grid gap-2 rounded-xl border bg-card p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.55fr)_auto]"
-    >
-      <div className="relative">
-        <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-        <Input
-          className="h-9 border-0 pl-8 shadow-none focus-visible:ring-0"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Job title, company, or keyword"
-          aria-label="Search jobs"
-        />
-      </div>
-      <div className="relative border-t pt-2 sm:border-t-0 sm:border-l sm:pt-0">
-        <MapPin className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-        <Input
-          className="h-9 border-0 pl-8 shadow-none focus-visible:ring-0"
-          value={location}
-          onChange={(event) => setLocation(event.target.value)}
-          placeholder="Location"
-          aria-label="Location"
-        />
-      </div>
-      <Button type="submit" className="h-9">
-        <Search />
-        Search
-      </Button>
-    </form>
   );
 }
 
@@ -492,24 +457,34 @@ export function JobsListView({
   ].filter((item): item is { keys: string[]; label: string } => !!item);
 
   return (
-    <div className="mx-auto w-full max-w-[1200px] space-y-5 px-4 py-7 sm:px-6 md:py-9">
-      <div>
-        <p className="text-sm font-medium text-muted-foreground">Job discovery</p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight md:text-3xl">
-          Find your next opportunity
-        </h1>
+    <div className="mx-auto w-full max-w-[1200px] space-y-4 px-4 py-6 sm:px-6 md:py-8">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Job discovery
+          </p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight md:text-3xl">
+            Find your next opportunity
+          </h1>
+        </div>
+        {result ? (
+          <Badge variant="secondary">{result.pagination.total.toLocaleString()} roles</Badge>
+        ) : null}
       </div>
 
-      <SearchForm
-        key={`${searchParams.get('q') ?? ''}|${searchParams.get('location') ?? ''}`}
-        initialQuery={searchParams.get('q') ?? ''}
-        initialLocation={searchParams.get('location') ?? ''}
-        onSubmit={(nextQuery, nextLocation) =>
-          updateParams({ q: nextQuery, location: nextLocation })
-        }
-      />
+      <div className="rounded-xl border bg-card p-3 shadow-sm">
+        <PublicJobSearchForm
+          key={`${searchParams.get('q') ?? ''}|${searchParams.get('location') ?? ''}`}
+          initialQuery={searchParams.get('q') ?? ''}
+          initialLocation={searchParams.get('location') ?? ''}
+          onSubmit={(nextQuery, nextLocation) =>
+            updateParams({ q: nextQuery, location: nextLocation })
+          }
+          submitLabel="Search"
+        />
+      </div>
 
-      <div className="hidden gap-2 md:grid md:grid-cols-2 lg:grid-cols-3">
+      <div className="hidden gap-2 md:grid md:grid-cols-3 xl:grid-cols-6">
         <FilterFields
           facets={facets}
           value={filters}
@@ -562,7 +537,7 @@ export function JobsListView({
         </div>
       ) : null}
 
-      <div className="flex items-center justify-between gap-4 border-b pb-3">
+      <div className="flex items-center justify-between gap-4 border-b pb-2">
         <p className="text-sm text-muted-foreground">
           {result ? (
             <>

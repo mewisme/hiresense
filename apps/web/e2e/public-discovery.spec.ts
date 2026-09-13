@@ -266,13 +266,25 @@ test('candidate login returns to the canonical public job with private apply con
   await expect(page).toHaveURL(/\/login\?returnTo=/);
   await loginCandidate(page);
   await expect(page).toHaveURL(new RegExp(`/jobs/${fixture.job.id}$`));
+  const savedStatus = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'GET' &&
+      response.url().includes(`/api/candidates/me/saved-jobs/${fixture.job.id}`),
+  );
+  await page.reload();
+  await savedStatus;
+  const alreadySaved = page.getByRole('button', { name: 'Saved', exact: true });
+  if (await alreadySaved.isVisible()) {
+    await alreadySaved.click();
+    await expect(page.getByRole('button', { name: 'Save job' })).toBeVisible();
+  }
   const save = page.getByRole('button', { name: 'Save job' });
   await expect(save).toBeVisible();
   await save.click();
-  await expect(page.getByRole('button', { name: 'Saved' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Saved' })).toBeVisible();
-  await page.getByRole('button', { name: 'Saved' }).click();
+  await expect(page.getByRole('button', { name: 'Saved', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Saved', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Save job' })).toBeVisible();
   await expect(page.getByLabel('Resume version')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit application' })).toBeVisible();

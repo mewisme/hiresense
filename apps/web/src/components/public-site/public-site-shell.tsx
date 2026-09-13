@@ -2,8 +2,26 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { BriefcaseBusiness, Building2, Menu, Search } from 'lucide-react';
+import {
+  Bookmark,
+  BriefcaseBusiness,
+  Building2,
+  ChevronDown,
+  Menu,
+  Search,
+  Sparkles,
+} from 'lucide-react';
+import { Avatar, AvatarFallback } from '@hiresense/ui/components/avatar';
 import { Button } from '@hiresense/ui/components/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@hiresense/ui/components/dropdown-menu';
 import {
   Sheet,
   SheetContent,
@@ -65,34 +83,116 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
     );
   }
   const dashboardHref = getDashboardHref(session.user.roles);
-  const dashboardLabel = hasRole(session, 'CANDIDATE')
+  const candidate = hasRole(session, 'CANDIDATE');
+  const dashboardLabel = candidate
     ? 'Candidate workspace'
     : hasRole(session, 'RECRUITER')
       ? 'Recruiter workspace'
       : 'Admin workspace';
+  if (mobile) {
+    return (
+      <div className="grid gap-2 border-t pt-4">
+        {candidate ? (
+          <>
+            <Button
+              nativeButton={false}
+              variant="ghost"
+              className="justify-start"
+              render={<Link href="/candidate/recommendations" />}
+            >
+              <Sparkles />
+              Recommendations
+            </Button>
+            <Button
+              nativeButton={false}
+              variant="ghost"
+              className="justify-start"
+              render={<Link href="/candidate/saved-jobs" />}
+            >
+              <Bookmark />
+              Saved jobs
+            </Button>
+          </>
+        ) : null}
+        <Button nativeButton={false} render={<Link href={dashboardHref} />}>
+          {dashboardLabel}
+        </Button>
+      </div>
+    );
+  }
+  const initials = session.user.email.slice(0, 2).toUpperCase();
   return (
-    <div className={mobile ? 'grid gap-2' : 'hidden items-center gap-2 md:flex'}>
-      <span className="max-w-48 truncate text-xs text-muted-foreground">{session.user.email}</span>
-      <Button nativeButton={false} render={<Link href={dashboardHref} />}>
-        {dashboardLabel}
-      </Button>
+    <div className="hidden items-center gap-1 md:flex">
+      {candidate ? (
+        <>
+          <Button
+            nativeButton={false}
+            variant="ghost"
+            size="sm"
+            render={<Link href="/candidate/recommendations" />}
+          >
+            <Sparkles />
+            For you
+          </Button>
+          <Button
+            nativeButton={false}
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Saved jobs"
+            render={<Link href="/candidate/saved-jobs" />}
+          >
+            <Bookmark />
+          </Button>
+        </>
+      ) : null}
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+          <Avatar size="sm">
+            <AvatarFallback>{initials}</AvatarFallback>
+          </Avatar>
+          <span className="max-w-28 truncate">Account</span>
+          <ChevronDown />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuLabel className="truncate">{session.user.email}</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuItem render={<Link href={dashboardHref} />}>
+              <BriefcaseBusiness />
+              {dashboardLabel}
+            </DropdownMenuItem>
+            {candidate ? (
+              <>
+                <DropdownMenuItem render={<Link href="/candidate/recommendations" />}>
+                  <Sparkles />
+                  Recommendations
+                </DropdownMenuItem>
+                <DropdownMenuItem render={<Link href="/candidate/saved-jobs" />}>
+                  <Bookmark />
+                  Saved jobs
+                </DropdownMenuItem>
+              </>
+            ) : null}
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
 
 export function PublicSiteShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-svh flex-col bg-muted/30">
+    <div className="flex min-h-svh flex-col bg-muted/20">
       <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85">
-        <div className="mx-auto flex h-14 w-full max-w-[1200px] items-center gap-6 px-4 sm:px-6 md:h-16">
+        <div className="mx-auto flex h-14 w-full max-w-[1200px] items-center gap-5 px-4 sm:px-6">
           <Link href="/" className="flex shrink-0 items-center gap-2 font-semibold">
-            <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm">
               <BriefcaseBusiness className="size-4" />
             </span>
             HireSense
           </Link>
           <PublicNavigation />
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center">
             <AccountActions />
           </div>
           <Sheet>
