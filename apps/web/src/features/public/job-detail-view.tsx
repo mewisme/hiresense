@@ -28,8 +28,9 @@ import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
 import { Textarea } from '@hiresense/ui/components/textarea';
 import { toast } from '@hiresense/ui/components/toast';
-import type { PublicJobListItem, ResumeListItem } from '@/features/candidate/types';
+import type { ResumeListItem } from '@/features/candidate/types';
 import { ApiError, apiRequest, hasRole, useAuthSession } from '@/lib/api-client';
+import type { PublicJobListItem } from './types';
 
 export function JobDetailView({ jobId }: { jobId: string }) {
   const router = useRouter();

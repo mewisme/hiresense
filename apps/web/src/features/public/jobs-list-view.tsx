@@ -22,8 +22,8 @@ import {
   ItemTitle,
 } from '@hiresense/ui/components/item';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
-import type { PublicJobListItem } from '@/features/candidate/types';
 import { apiRequest } from '@/lib/api-client';
+import type { PublicJobListItem } from './types';
 
 export function JobsListView() {
   const [items, setItems] = useState<PublicJobListItem[]>([]);

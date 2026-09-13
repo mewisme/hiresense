@@ -1,4 +1,5 @@
 import type { ResumeIntelligenceProductView } from '@hiresense/types';
+import type { PublicJobListItem } from '@/features/public/types';
 
 export interface CandidateProfile {
   id: string;
@@ -15,52 +16,6 @@ export interface CandidateProfile {
   portfolioUrl: string | null;
   githubUrl: string | null;
   linkedinUrl: string | null;
-}
-
-export interface PublicJobListItem {
-  id: string;
-  slug: string;
-  status: string;
-  firstPublishedAt: string | null;
-  company: {
-    id: string;
-    name: string;
-    slug: string;
-    description: string | null;
-    websiteUrl: string | null;
-    headquartersAddress?: string | null;
-  };
-  version: {
-    id: string;
-    versionNo: number;
-    title: string;
-    summary: string | null;
-    description: string;
-    employmentType: string | null;
-    workplaceType: string | null;
-    experienceMinMonths: number | null;
-    experienceMaxMonths: number | null;
-    educationMinDegree: string | null;
-    salaryMin: string | null;
-    salaryMax: string | null;
-    salaryCurrency: string | null;
-    applicationDeadline?: string | null;
-    publishedAt: string | null;
-    locations?: Array<{
-      displayName: string;
-      city: string | null;
-      region: string | null;
-      countryCode: string | null;
-    }>;
-    skills: Array<{
-      skillId: string;
-      name: string;
-      importance: number;
-      isRequired: boolean;
-      weight: string;
-      minExperienceMonths: number | null;
-    }>;
-  };
 }
 
 export interface CandidateApplicationListItem {
