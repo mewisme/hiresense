@@ -1,5 +1,7 @@
 import Link from 'next/link';
+import { Suspense } from 'react';
 import { BriefcaseBusiness } from 'lucide-react';
+import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { LoginForm } from '@/features/auth/login-form';
 
 export default function LoginPage() {
@@ -12,7 +14,9 @@ export default function LoginPage() {
           </span>
           HireSense
         </Link>
-        <LoginForm />
+        <Suspense fallback={<Skeleton className="h-[360px] w-full" />}>
+          <LoginForm />
+        </Suspense>
       </div>
     </main>
   );
