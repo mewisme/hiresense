@@ -3,6 +3,7 @@ packages:
   - 'packages/*'
   - 'tools/*'
 allowBuilds:
+  '@parcel/watcher': false
   '@prisma/engines': true
   argon2: true
   better-sqlite3: true
@@ -10,6 +11,16 @@ allowBuilds:
   msgpackr-extract: false
   prisma: true
   unrs-resolver: true
+overrides:
+  multer: 2.3.0
+  mysql2: 3.24.4
+  fast-uri: 3.1.6
+  '@istanbuljs/load-nyc-config>js-yaml': 3.15.2
+  '@eslint/eslintrc>js-yaml': 4.3.2
+  'cosmiconfig>js-yaml': 4.3.2
 minimumReleaseAgeExclude:
   - lucide-react@1.45.0
 strictDepBuilds: true
+auditConfig:
+  ignoreGhsas:
+    - GHSA-ggr8-5vv4-36mx

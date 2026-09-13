@@ -51,6 +51,9 @@
     "precommit:uninstall": "pre-commit uninstall",
     "precommit:run": "pre-commit run --all-files",
     "precommit:update": "pre-commit autoupdate",
+    "security:audit:node": "pnpm audit --audit-level high",
+    "security:audit:ai": "uv audit --directory apps/ai --locked --ignore-until-fixed PYSEC-2026-139 --ignore GHSA-rrmf-rvhw-rf47",
+    "security:audit": "pnpm security:audit:node && pnpm security:audit:ai",
     "ts:version": "tsc --version"
   },
   "devDependencies": {

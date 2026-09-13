@@ -1,56 +1,35 @@
-# Security and privacy notes — Internship V1
+# HireSense Security Policy
 
-Status date: **2026-09-12**
+## Automated checks
 
-## Authorization model
+`pnpm security:audit` audits the complete pnpm workspace at `high` severity and the locked AI dependency graph. GitHub Actions also builds and scans the production API, web, and default CPU AI images with Trivy for fixed `HIGH` and `CRITICAL` OS/library vulnerabilities.
 
-Server-side authorization is mandatory. Frontend route hiding is never sufficient.
+The security workflow runs for pull requests, pushes to `main`, a weekly schedule, and manual dispatch. Third-party actions are pinned to immutable commit SHAs and receive only `contents: read` permission.
 
-| Boundary                | Rule                                                                            |
-| ----------------------- | ------------------------------------------------------------------------------- |
-| Unauthenticated callers | JWT required on protected routes                                                |
-| Wrong role              | `@Auth('CANDIDATE' \| 'RECRUITER')` + `RolesGuard`                              |
-| Candidate ownership     | Applications/resumes scoped to the authenticated candidate profile              |
-| Company membership      | Recruiter company/job/application access requires active membership             |
-| Submitted CV access     | Recruiter may open only application-linked resume versions for member companies |
-| Admin endpoints         | No admin product API in V1 acceptance scope                                     |
+## Dependency exceptions
 
-Negative coverage lives in API Jest suites (ownership, cross-company, MIME/size, role guards).
+Exceptions must be narrow, attributable to a specific advisory, and removed as soon as the supported dependency/runtime path provides a compatible fix.
 
-## Authentication
+### `GHSA-ggr8-5vv4-36mx` — `deepmerge-ts`
 
-- Access + refresh JWT pair
-- Password hashing with argon2
-- Refresh sessions persisted and revocable on logout
+- Source: Prisma 7.10.0 pins `deepmerge-ts@7.1.5` in its local configuration loader.
+- Exposure: HireSense does not pass request/user-controlled object graphs into Prisma configuration loading; the path operates on trusted deployment/source configuration.
+- Fix constraint: the patched package starts at `deepmerge-ts@8`, while the supported Prisma release pins major 7 exactly.
+- Handling: ignored by pnpm audit via `pnpm-workspace.yaml`; do not force the unsupported major override. Re-check whenever Prisma is upgraded.
 
-Do not commit real secrets. Local defaults in `.env.example` must be changed outside local demos.
+### `PYSEC-2026-139` — PyTorch 2.10
 
-## File / CV privacy
+- No fixed PyTorch release is currently declared by the advisory.
+- Handling: `uv audit --ignore-until-fixed` keeps the exception valid only while no fix exists. Once the advisory gains a fixed release, the audit fails again and requires review.
 
-- CVs contain PII even when synthetic fixtures are used
-- Raw CV URLs are not public; downloads go through authorized API streams
-- MIME/size/empty validation rejects unsafe uploads before storage
-- Demo fixtures use synthetic identities (`*.demo.hiresense.local`)
-- Never commit real personal CVs into `apps/api/test/fixtures/`
+### `GHSA-rrmf-rvhw-rf47` — PyTorch JIT
 
-DisCloud/Discord storage: if the upstream blob is deleted, download/parse returns **410 Gone**. Re-upload a new PDF rather than reusing a broken file row.
+- Exposure: the HireSense AI service does not use `torch.jit.script`/TorchScript on request-controlled models or inputs.
+- Fix constraint: the advisory is fixed in PyTorch 2.13, but the project CUDA deployment profile currently uses the official `cu128` channel, which does not provide PyTorch 2.13. Moving CUDA channels is a runtime/GPU compatibility change and must be validated separately.
+- Handling: explicitly ignored by the AI audit until the CUDA runtime profile can move to a fixed supported PyTorch build. Re-check on every PyTorch/CUDA profile upgrade.
 
-## Matching ethics
+## Dependency overrides
 
-- Baseline matching does not use protected attributes
-- Scores are decision-support only
-- Recruiters retain human override through stage transitions
-- Product UI warns that matching does not replace human judgment
+`pnpm-workspace.yaml` contains targeted security overrides for transitive dependencies that have compatible patched releases within their current API line: Multer 2.3.0, mysql2 3.24.4, fast-uri 3.1.6, and patched js-yaml releases for their respective parent dependency lines.
 
-## Known V1 limitations (security/privacy)
-
-- No dedicated audit-log module yet
-- No admin moderation console yet
-- No formal retention/deletion automation beyond soft-delete/status fields already present
-- Rate limiting for expensive AI endpoints is not a V1 hard requirement while local/demo load remains low
-
-## Related evidence
-
-- [`QUALITY.md`](./QUALITY.md)
-- [`ACCEPTANCE_V1.md`](./ACCEPTANCE_V1.md)
-- API Hoppscotch collections under `apps/api/test/hoppscotch/`
+Do not add a security override solely to make an audit green. Validate application tests, type checks, builds, Prisma commands, and affected tooling after any override change.
