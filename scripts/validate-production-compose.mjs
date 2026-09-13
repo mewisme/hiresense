@@ -28,6 +28,15 @@ for (const name of requiredServices) {
   if (!service.healthcheck) throw new Error(`${name} must define a healthcheck`);
 }
 
+const migration = config.services?.migrate;
+if (!migration) throw new Error('Missing production service: migrate');
+if (migration.restart !== 'no')
+  throw new Error('migrate must be a one-shot service with restart: no');
+if (migration.build?.target !== 'migration')
+  throw new Error('migrate must build the API Dockerfile migration target');
+if ((migration.ports ?? []).length > 0)
+  throw new Error('Production migrate service must not publish a host port');
+
 if ((config.services?.postgres?.ports ?? []).length > 0)
   throw new Error('Production Postgres must not publish a host port');
 if ((config.services?.ai?.ports ?? []).length > 0)
@@ -61,6 +70,12 @@ function requireHealthyDependency(serviceName, dependencyName) {
     throw new Error(`${serviceName} must wait for healthy ${dependencyName}`);
 }
 
+function requireCompletedDependency(serviceName, dependencyName) {
+  const dependency = config.services?.[serviceName]?.depends_on?.[dependencyName];
+  if (dependency?.condition !== 'service_completed_successfully')
+    throw new Error(`${serviceName} must wait for completed ${dependencyName}`);
+}
+
 requireVolume('postgres', 'postgres_data', '/var/lib/postgresql');
 requireVolume('valkey', 'valkey_data', '/data');
 requireVolume('ai', 'ai_model_cache', '/models');
@@ -71,6 +86,9 @@ requireHealthyDependency('worker', 'postgres');
 requireHealthyDependency('worker', 'ai');
 requireHealthyDependency('worker', 'valkey');
 requireHealthyDependency('web', 'api');
+requireHealthyDependency('migrate', 'postgres');
+requireCompletedDependency('api', 'migrate');
+requireCompletedDependency('worker', 'migrate');
 
 const valkeyCommand = config.services?.valkey?.command ?? [];
 for (const required of [

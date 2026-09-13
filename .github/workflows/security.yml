@@ -36,6 +36,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Validate production image pins
         run: pnpm ops:validate:image-pins
+      - name: Validate production Compose
+        run: pnpm ops:validate:compose
       - name: Audit Node dependencies
         run: pnpm security:audit:node
       - name: Set up uv
@@ -65,7 +67,7 @@ jobs:
           - name: ai-cpu
             dockerfile: apps/ai/Dockerfile
             image: hiresense-ai:security-scan
-            build_args: '--build-arg AI_ACCELERATOR=cpu'
+            build_args: '--build-arg AI_TORCH_EXTRA=cpu'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

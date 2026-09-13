@@ -2,6 +2,26 @@
 
 This runbook covers the current Docker-first production architecture, including Valkey-backed BullMQ delivery and the dedicated AI worker process. PostgreSQL remains canonical for user-visible AI run state; Valkey is recoverable delivery/coordination state only.
 
+## Production configuration and boot
+
+Copy `.env.production.example` to a deployment-only env file and populate all secrets outside Git. Keep the env file readable only by the deployment account. Images never receive JWT, PostgreSQL, Discord, or other runtime secrets as build arguments.
+
+CPU deployment:
+
+```bash
+docker compose --env-file .env.production --profile prod up -d --build
+```
+
+NVIDIA GPU deployment:
+
+```bash
+docker compose --env-file .env.production -f compose.yaml -f compose.gpu.yaml --profile prod up -d --build
+```
+
+The one-shot `migrate` service runs `prisma migrate deploy` after PostgreSQL becomes healthy. API and worker startup wait for that migration service to complete successfully, so schema migration is part of the deployment dependency graph instead of a manual host-runtime step.
+
+`NEXT_PUBLIC_API_URL` is the browser-visible API origin compiled into the web image. `API_INTERNAL_URL=http://api:4000` stays internal to Compose for server-side web requests. Set `CORS_ALLOWED_ORIGINS` to the real browser origin(s); do not use `*` with credentialed production sessions.
+
 ## Health and observability
 
 Use these endpoints for diagnosis without exposing application data:
@@ -100,7 +120,7 @@ Before a production migration or other destructive maintenance, create a Postgre
 Production migration path:
 
 1. Create and verify a database backup.
-2. Run `pnpm prisma:migrate` (`prisma migrate deploy`).
+2. Deploy with Compose. The one-shot `migrate` service runs `prisma migrate deploy` before API/worker startup.
 3. Verify API readiness and critical read/write paths before completing the deployment.
 
 If a migration fails:

@@ -23,6 +23,10 @@ ENV DATABASE_URL=postgresql://postgres:postgres@postgres:5432/hiresense
 RUN pnpm --filter @hiresense/types build && pnpm --filter @hiresense/api prisma:generate && pnpm --filter @hiresense/api build
 RUN pnpm --filter @hiresense/api deploy --prod /prod/api
 
+FROM builder AS migration
+ENV NODE_ENV=production
+CMD ["pnpm", "--filter", "@hiresense/api", "prisma:migrate"]
+
 FROM node:24-bookworm-slim@sha256:2fe369e969550cde8e867afc3fe370b260140cab4a23d467074295b42163d553 AS runner
 ENV NODE_ENV=production
 WORKDIR /app
