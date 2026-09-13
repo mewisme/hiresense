@@ -8,6 +8,7 @@ import { aiConfig } from '../config/ai.config';
 import { appConfig } from '../config/app.config';
 import { authConfig } from '../config/auth.config';
 import { databaseConfig } from '../config/database.config';
+import { emailConfig } from '../config/email.config';
 import { queueConfig } from '../config/queue.config';
 import {
   rateLimitConfig,
@@ -32,6 +33,7 @@ import { QueueReconcilerService } from './queue-reconciler.service';
         appConfig,
         authConfig,
         databaseConfig,
+        emailConfig,
         storageConfig,
         aiConfig,
         queueConfig,
