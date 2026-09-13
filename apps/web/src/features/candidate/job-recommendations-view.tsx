@@ -456,7 +456,7 @@ export function JobRecommendationsView() {
               </SelectContent>
             </Select>
           </div>
-          <div className="flex gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex">
             <Button onClick={applyFilters}>Update</Button>
             <Button variant="outline" onClick={clearFilters}>
               Clear

@@ -165,7 +165,7 @@ export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
                 : 'Deterministic V1 components and their configured contribution.'}
             </CardDescription>
             <CardAction>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {audience === 'recruiter' && result.explainability.semanticModel ? (
                   <Tooltip>
                     <TooltipTrigger render={<Badge variant="secondary" className="cursor-help" />}>
@@ -249,7 +249,7 @@ export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
           <CardDescription>
             Canonical job skills compared with normalized evidence from the submitted resume.
           </CardDescription>
-          <div className="mt-2 flex gap-2">
+          <div className="mt-2 flex flex-wrap gap-2">
             <StatusBadge status="MATCHED" label={`${matched} matched`} />
             <StatusBadge status="PARTIAL" label={`${partial} partial`} />
             {unknown > 0 ? <StatusBadge status="UNKNOWN" label={`${unknown} unknown`} /> : null}
