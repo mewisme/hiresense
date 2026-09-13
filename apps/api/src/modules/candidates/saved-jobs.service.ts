@@ -11,6 +11,26 @@ export class SavedJobsService {
     private readonly publicJobsService: PublicJobsService,
   ) {}
 
+  async list(userId: bigint) {
+    const profile = await this.candidateProfilesRepository.findByUserId(userId);
+    if (!profile) throw new NotFoundException('Candidate profile not found');
+    const saved = await this.savedJobsRepository.list(profile.id);
+    const items = await Promise.all(
+      saved.map(async (item) => {
+        try {
+          const detail = await this.publicJobsService.getDetail(
+            item.job.publicId,
+          );
+          return { ...detail, savedAt: item.savedAt };
+        } catch (error) {
+          if (error instanceof NotFoundException) return null;
+          throw error;
+        }
+      }),
+    );
+    return items.filter((item) => item !== null);
+  }
+
   async status(userId: bigint, jobPublicId: string) {
     const { profile, job } = await this.resolve(userId, jobPublicId);
     const saved = await this.savedJobsRepository.find(profile.id, job.id);

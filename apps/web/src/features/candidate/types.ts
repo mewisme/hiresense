@@ -58,6 +58,10 @@ export interface ResumeParseRunItem {
   result: { intelligence: ResumeIntelligenceProductView | null } | null;
 }
 
+export interface SavedJobListItem extends PublicJobListItem {
+  savedAt: string;
+}
+
 export interface CandidateJobRecommendationItem extends PublicJobListItem {
   recommendation: {
     score: number | null;

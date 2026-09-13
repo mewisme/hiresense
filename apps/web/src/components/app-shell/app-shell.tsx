@@ -7,6 +7,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Activity,
   BarChart3,
+  Bookmark,
   BriefcaseBusiness,
   Building2,
   ChevronUp,
@@ -63,6 +64,8 @@ type NavigationItem = { href: string; label: string; icon: LucideIcon };
 const candidateNavigation: NavigationItem[] = [
   { href: '/candidate', label: 'Overview', icon: Home },
   { href: '/jobs', label: 'Jobs', icon: BriefcaseBusiness },
+  { href: '/candidate/recommendations', label: 'Recommendations', icon: BarChart3 },
+  { href: '/candidate/saved-jobs', label: 'Saved jobs', icon: Bookmark },
   { href: '/candidate/applications', label: 'Applications', icon: FileCheck2 },
   { href: '/candidate/resumes', label: 'Resumes', icon: Files },
   { href: '/candidate/profile', label: 'Profile', icon: UserRound },
@@ -100,6 +103,7 @@ function getPageTitle(pathname: string, role: AppRole) {
     if (pathname === '/candidate/profile') return 'Profile';
     if (pathname === '/candidate/resumes') return 'Resumes';
     if (pathname === '/candidate/recommendations') return 'Recommendations';
+    if (pathname === '/candidate/saved-jobs') return 'Saved jobs';
     if (pathname === '/candidate/applications') return 'Applications';
     if (/^\/candidate\/applications\/[^/]+$/.test(pathname)) return 'Application details';
     return 'Candidate';
@@ -312,7 +316,7 @@ export function AppShell({ role, children }: { role: AppRole; children: React.Re
             </Breadcrumb>
           </div>
         </header>
-        <main className="flex min-w-0 flex-1 flex-col p-4 lg:p-6">{children}</main>
+        <main className="flex min-w-0 flex-1 flex-col bg-muted/20 p-4 lg:p-6">{children}</main>
       </SidebarInset>
     </SidebarProvider>
   );

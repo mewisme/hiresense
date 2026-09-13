@@ -3,7 +3,15 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { ArrowRight, BriefcaseBusiness, FileCheck2, Files, UserRound } from 'lucide-react';
+import {
+  ArrowRight,
+  Bookmark,
+  BriefcaseBusiness,
+  FileCheck2,
+  Files,
+  Sparkles,
+  UserRound,
+} from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
@@ -20,6 +28,7 @@ import type {
   CandidateApplicationListItem,
   CandidateProfile,
   ResumeListItem,
+  SavedJobListItem,
 } from '@/features/candidate/types';
 import { ApiError, apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
 
@@ -28,6 +37,7 @@ export function CandidateHomeView() {
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [applications, setApplications] = useState<CandidateApplicationListItem[]>([]);
   const [resumes, setResumes] = useState<ResumeListItem[]>([]);
+  const [savedJobs, setSavedJobs] = useState<SavedJobListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,7 +50,7 @@ export function CandidateHomeView() {
     let cancelled = false;
     async function load() {
       try {
-        const [nextProfile, nextApplications, nextResumes] = await Promise.all([
+        const [nextProfile, nextApplications, nextResumes, nextSavedJobs] = await Promise.all([
           apiRequest<CandidateProfile>('/api/candidates/me').catch((err) => {
             if (err instanceof ApiError && err.status === 404) return null;
             throw err;
@@ -55,11 +65,16 @@ export function CandidateHomeView() {
             if (err instanceof ApiError && err.status === 404) return [];
             throw err;
           }),
+          apiRequest<SavedJobListItem[]>('/api/candidates/me/saved-jobs').catch((err) => {
+            if (err instanceof ApiError && err.status === 404) return [];
+            throw err;
+          }),
         ]);
         if (cancelled) return;
         setProfile(nextProfile);
         setApplications(nextApplications);
         setResumes(nextResumes);
+        setSavedJobs(nextSavedJobs);
       } catch (loadError) {
         if (!cancelled)
           setError(
@@ -79,7 +94,8 @@ export function CandidateHomeView() {
     return (
       <div className="space-y-6">
         <Skeleton className="h-16 w-96 max-w-full" />
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Skeleton className="h-28" />
           <Skeleton className="h-28" />
           <Skeleton className="h-28" />
           <Skeleton className="h-28" />
@@ -91,7 +107,7 @@ export function CandidateHomeView() {
     <div className="space-y-6">
       <PageHeader
         title={profile ? `Welcome, ${profile.fullName}` : 'Complete your candidate profile'}
-        description="Upload a CV, browse published roles, apply with a resume version, and track matching results from one workspace."
+        description="Your job search hub for CVs, recommendations, saved roles, applications, and explainable matching."
         action={
           <Button nativeButton={false} render={<Link href="/jobs" />}>
             <BriefcaseBusiness />
@@ -118,7 +134,7 @@ export function CandidateHomeView() {
           </AlertDescription>
         </Alert>
       ) : null}
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Card>
           <CardHeader>
             <CardDescription>Profile</CardDescription>
@@ -148,43 +164,73 @@ export function CandidateHomeView() {
             </CardAction>
           </CardHeader>
         </Card>
+        <Card>
+          <CardHeader>
+            <CardDescription>Saved jobs</CardDescription>
+            <CardTitle className="text-2xl tabular-nums">{savedJobs.length}</CardTitle>
+            <CardAction>
+              <Bookmark className="size-4 text-muted-foreground" />
+            </CardAction>
+          </CardHeader>
+        </Card>
       </div>
-      <Card>
-        <CardHeader>
-          <CardTitle>Continue your workflow</CardTitle>
-          <CardDescription>
-            {resumes.length === 0
-              ? 'Upload and parse a resume before applying.'
-              : applications.length === 0
-                ? 'Your resume is ready. Browse published jobs and submit your first application.'
-                : 'Review your applications and matching results.'}
-          </CardDescription>
-          <CardAction>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Continue your workflow</CardTitle>
+            <CardDescription>
+              {resumes.length === 0
+                ? 'Upload and parse a resume before applying.'
+                : applications.length === 0
+                  ? 'Your resume is ready. Browse published jobs and submit your first application.'
+                  : 'Review your applications and matching results.'}
+            </CardDescription>
+            <CardAction>
+              <Button
+                nativeButton={false}
+                variant="outline"
+                render={
+                  <Link
+                    href={
+                      resumes.length === 0
+                        ? '/candidate/resumes'
+                        : applications.length === 0
+                          ? '/jobs'
+                          : '/candidate/applications'
+                    }
+                  />
+                }
+              >
+                Continue
+                <ArrowRight />
+              </Button>
+            </CardAction>
+          </CardHeader>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Personal job discovery</CardTitle>
+            <CardDescription>
+              Use your parsed resume for explainable recommendations, or return to roles you saved
+              while browsing.
+            </CardDescription>
+          </CardHeader>
+          <div className="grid gap-2 px-6 pb-6 sm:grid-cols-2">
+            <Button nativeButton={false} render={<Link href="/candidate/recommendations" />}>
+              <Sparkles />
+              Recommendations
+            </Button>
             <Button
               nativeButton={false}
               variant="outline"
-              render={
-                <Link
-                  href={
-                    resumes.length === 0
-                      ? '/candidate/resumes'
-                      : applications.length === 0
-                        ? '/jobs'
-                        : '/candidate/applications'
-                  }
-                />
-              }
+              render={<Link href="/candidate/saved-jobs" />}
             >
-              {resumes.length === 0
-                ? 'Manage resumes'
-                : applications.length === 0
-                  ? 'Find jobs'
-                  : 'View applications'}
-              <ArrowRight />
+              <Bookmark />
+              Saved jobs
             </Button>
-          </CardAction>
-        </CardHeader>
-      </Card>
+          </div>
+        </Card>
+      </div>
     </div>
   );
 }

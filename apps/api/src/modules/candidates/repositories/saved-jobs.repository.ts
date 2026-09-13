@@ -14,6 +14,14 @@ export class SavedJobsRepository {
     });
   }
 
+  list(candidateProfileId: bigint, db: DbClient = this.prisma) {
+    return db.savedJob.findMany({
+      where: { candidateProfileId },
+      orderBy: [{ savedAt: 'desc' }, { id: 'desc' }],
+      select: { savedAt: true, job: { select: { publicId: true } } },
+    });
+  }
+
   save(candidateProfileId: bigint, jobId: bigint, db: DbClient = this.prisma) {
     return db.savedJob.upsert({
       where: { candidateProfileId_jobId: { candidateProfileId, jobId } },

@@ -118,6 +118,7 @@ for (const width of MOBILE_WIDTHS) {
       '/candidate',
       '/candidate/profile',
       '/candidate/resumes',
+      '/candidate/saved-jobs',
       '/candidate/applications',
     ]);
     expect(issues).toEqual([]);

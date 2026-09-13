@@ -14,21 +14,21 @@ const savedAt = new Date('2026-09-13T12:00:00.000Z');
 function createMocks() {
   const findByUserId = jest.fn().mockResolvedValue({ id: candidateProfileId });
   const find = jest.fn().mockResolvedValue(null);
+  const list = jest.fn().mockResolvedValue([]);
   const save = jest
     .fn()
     .mockResolvedValue({ id: 1n, candidateProfileId, jobId, savedAt });
   const unsave = jest.fn().mockResolvedValue({ count: 1 });
-  const getDetail = jest
-    .fn()
-    .mockResolvedValue({
-      job: { id: jobId, publicId: jobPublicId },
-      version: {},
-    });
+  const getDetail = jest.fn().mockResolvedValue({
+    job: { id: jobId, publicId: jobPublicId },
+    version: {},
+  });
   const candidateProfilesRepository = {
     findByUserId,
   } as unknown as CandidateProfilesRepository;
   const savedJobsRepository = {
     find,
+    list,
     save,
     unsave,
   } as unknown as SavedJobsRepository;
@@ -39,11 +39,33 @@ function createMocks() {
       savedJobsRepository,
       publicJobsService,
     ),
-    mocks: { findByUserId, find, save, unsave, getDetail },
+    mocks: { findByUserId, find, list, save, unsave, getDetail },
   };
 }
 
 describe('SavedJobsService', () => {
+  it('lists only jobs that remain publicly visible', async () => {
+    const { service, mocks } = createMocks();
+    mocks.list.mockResolvedValue([
+      { savedAt, job: { publicId: jobPublicId } },
+      { savedAt, job: { publicId: '01K50M2HIDE1' } },
+    ]);
+    mocks.getDetail
+      .mockResolvedValueOnce({
+        job: { id: jobId, publicId: jobPublicId },
+        version: { id: 30n },
+      })
+      .mockRejectedValueOnce(new NotFoundException('Job not found'));
+    await expect(service.list(userId)).resolves.toEqual([
+      {
+        job: { id: jobId, publicId: jobPublicId },
+        version: { id: 30n },
+        savedAt,
+      },
+    ]);
+    expect(mocks.list).toHaveBeenCalledWith(candidateProfileId);
+  });
+
   it('returns unsaved status for a public job', async () => {
     const { service, mocks } = createMocks();
     await expect(service.status(userId, jobPublicId)).resolves.toEqual({
