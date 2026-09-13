@@ -293,8 +293,43 @@ describe('DisCloudStorageProvider', () => {
       'image/webp',
     );
     expect(mocks.createPart).toHaveBeenCalledTimes(1);
+    expect(mocks.getAttachmentUrl).not.toHaveBeenCalled();
     expect(result.url).toBe('https://cdn.discordapp.com/avatar.webp');
     expect(result.sizeBytes).toBe(BigInt(content.length));
+  });
+
+  it('refreshes the CDN URL when a direct upload reuses an existing active chunk', async () => {
+    const { provider, mocks } = createUploadMocks();
+    const content = Buffer.from('same-avatar');
+    const existing = activeChunk(content, {
+      id: 'chunk-existing',
+      messageId: 'existing-message',
+      attachmentId: 'existing-attachment',
+      attachmentFilename: 'avatar.webp',
+    });
+
+    mocks.existsForFileObject.mockResolvedValue(false);
+    mocks.findByHash.mockResolvedValue(existing);
+    mocks.createPart.mockResolvedValue(undefined);
+    mocks.getAttachmentUrl.mockResolvedValue(
+      'https://cdn.discordapp.com/existing-avatar.webp',
+    );
+
+    const result = await provider.putDirect({
+      fileObjectId: '0198c8e8-8abc-7000-8000-000000000100',
+      bucket: 'avatars',
+      objectKey: 'user/avatar.webp',
+      content: Readable.from([content]),
+      contentType: 'image/webp',
+      sizeBytes: BigInt(content.length),
+    });
+
+    expect(mocks.uploadChunk).not.toHaveBeenCalled();
+    expect(mocks.getAttachmentUrl).toHaveBeenCalledWith(
+      'existing-message',
+      'existing-attachment',
+    );
+    expect(result.url).toBe('https://cdn.discordapp.com/existing-avatar.webp');
   });
 
   it('reuses an existing ACTIVE chunk without uploading to Discord', async () => {
