@@ -3,9 +3,22 @@
 import type { ApplicationMatchRunResponse } from '@hiresense/types';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Ban } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@hiresense/ui/components/alert-dialog';
 import { Button } from '@hiresense/ui/components/button';
 import { Card, CardContent } from '@hiresense/ui/components/card';
+import { Spinner } from '@hiresense/ui/components/spinner';
+import { toast } from '@hiresense/ui/components/toast';
 import { StatusBadge } from '@/components/page/status-badge';
 import type { CandidateApplicationDetail } from '@/features/applications/types';
 import { ApplicationActivityTimeline } from '@/features/interviews/application-activity-timeline';
@@ -22,6 +35,7 @@ export function CandidateApplicationResultView({ applicationId }: { applicationI
   const [application, setApplication] = useState<CandidateApplicationDetail | null>(null);
   const [result, setResult] = useState<ApplicationMatchRunResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [withdrawing, setWithdrawing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -65,6 +79,24 @@ export function CandidateApplicationResultView({ applicationId }: { applicationI
     setReloadKey((value) => value + 1);
   }
 
+  async function withdraw() {
+    setWithdrawing(true);
+    setError(null);
+    try {
+      await apiRequest(`/api/candidates/me/applications/${applicationId}/withdraw`, {
+        method: 'POST',
+      });
+      toast.add({ type: 'success', title: 'Application withdrawn' });
+      setReloadKey((value) => value + 1);
+    } catch (withdrawError) {
+      setError(
+        withdrawError instanceof Error ? withdrawError.message : 'Unable to withdraw application.',
+      );
+    } finally {
+      setWithdrawing(false);
+    }
+  }
+
   if (loading) return <MatchResultLoading />;
   if (error || !application)
     return (
@@ -99,14 +131,45 @@ export function CandidateApplicationResultView({ applicationId }: { applicationI
               )}
             </p>
           </div>
-          <StatusBadge
-            status={application.currentStage.code}
-            label={application.currentStage.name}
-          />
+          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+            <StatusBadge
+              status={application.currentStage.code}
+              label={application.currentStage.name}
+            />
+            {!application.withdrawnAt && !application.currentStage.isTerminal ? (
+              <AlertDialog>
+                <AlertDialogTrigger render={<Button variant="outline" size="sm" />}>
+                  <Ban />
+                  Withdraw
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Withdraw this application?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This moves the application to a terminal withdrawn state. Recruiters will no
+                      longer be able to advance it through the hiring workflow.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel disabled={withdrawing}>Keep application</AlertDialogCancel>
+                    <AlertDialogAction
+                      variant="destructive"
+                      disabled={withdrawing}
+                      onClick={() => void withdraw()}
+                    >
+                      {withdrawing ? <Spinner /> : <Ban />}
+                      Withdraw application
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            ) : null}
+          </div>
         </CardContent>
       </Card>
       <CandidateInterviewPanel applicationId={applicationId} />
       <ApplicationActivityTimeline
+        key={reloadKey}
         endpoint={`/api/candidates/me/applications/${applicationId}/activity`}
       />
       {result ? <MatchResultPanel result={result} audience="candidate" /> : <MatchResultEmpty />}

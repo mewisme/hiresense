@@ -406,3 +406,88 @@ test('candidate login returns to the canonical public job with private apply con
   expect(await page.evaluate(() => localStorage.getItem('hiresense.auth'))).toBeNull();
   expect(issues).toEqual([]);
 });
+
+test('candidate can withdraw an active application with confirmation', async ({ page }) => {
+  await page.goto('/login');
+  await loginCandidate(page);
+  await expect(page).toHaveURL(/\/candidate$/);
+
+  const applicationId = 'application-withdraw-qa';
+  let withdrawn = false;
+  let activityReads = 0;
+  await page.route(`**/api/candidates/me/applications/${applicationId}`, async (route) => {
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: applicationId,
+        jobId: 'job-qa',
+        jobVersionId: 'job-version-qa',
+        resumeVersionId: 'resume-version-qa',
+        coverLetter: null,
+        appliedAt: '2026-09-01T00:00:00.000Z',
+        withdrawnAt: withdrawn ? '2026-09-14T00:00:00.000Z' : null,
+        currentStage: {
+          id: withdrawn ? 'stage-withdrawn' : 'stage-applied',
+          code: withdrawn ? 'WITHDRAWN' : 'APPLIED',
+          name: withdrawn ? 'Withdrawn' : 'Applied',
+          ordinal: withdrawn ? 99 : 1,
+          isTerminal: withdrawn,
+          terminalOutcome: withdrawn ? 'WITHDRAWN' : null,
+        },
+        job: {
+          id: 'job-qa',
+          slug: 'qa-job',
+          status: 'PUBLISHED',
+          company: {
+            id: 'company-qa',
+            name: 'HireSense QA Company',
+            slug: 'hiresense-qa-company',
+            description: null,
+            websiteUrl: null,
+          },
+        },
+        jobVersion: {
+          id: 'job-version-qa',
+          versionNo: 1,
+          title: 'QA Engineer',
+          summary: null,
+          employmentType: 'FULL_TIME',
+          workplaceType: 'REMOTE',
+        },
+        resumeVersion: {
+          id: 'resume-version-qa',
+          versionNo: 1,
+          resume: { id: 'resume-qa', name: 'Primary CV' },
+        },
+      }),
+    });
+  });
+  await page.route(`**/api/candidates/me/applications/${applicationId}/matching/current`, (route) =>
+    route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }),
+  );
+  await page.route(`**/api/candidates/me/applications/${applicationId}/interviews`, (route) =>
+    route.fulfill({ contentType: 'application/json', body: '[]' }),
+  );
+  await page.route(`**/api/candidates/me/applications/${applicationId}/activity`, async (route) => {
+    activityReads += 1;
+    await route.fulfill({ contentType: 'application/json', body: '[]' });
+  });
+  await page.route(`**/api/candidates/me/applications/${applicationId}/withdraw`, async (route) => {
+    expect(route.request().method()).toBe('POST');
+    withdrawn = true;
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ id: applicationId }),
+    });
+  });
+
+  await page.goto(`/candidate/applications/${applicationId}`);
+  await expect(page.getByRole('heading', { name: 'QA Engineer' })).toBeVisible();
+  await page.getByRole('button', { name: 'Withdraw' }).click();
+  await expect(page.getByRole('heading', { name: 'Withdraw this application?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Withdraw application' }).click();
+  await expect(page.getByText('Withdrawn', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Withdraw' })).toHaveCount(0);
+  expect(withdrawn).toBe(true);
+  expect(activityReads).toBeGreaterThanOrEqual(2);
+});
