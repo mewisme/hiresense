@@ -93,7 +93,7 @@ export function CandidateHomeView() {
         title={profile ? `Welcome, ${profile.fullName}` : 'Complete your candidate profile'}
         description="Upload a CV, browse published roles, apply with a resume version, and track matching results from one workspace."
         action={
-          <Button nativeButton={false} render={<Link href="/candidate/jobs" />}>
+          <Button nativeButton={false} render={<Link href="/jobs" />}>
             <BriefcaseBusiness />
             Browse jobs
           </Button>
@@ -161,6 +161,7 @@ export function CandidateHomeView() {
           </CardDescription>
           <CardAction>
             <Button
+              nativeButton={false}
               variant="outline"
               render={
                 <Link
@@ -168,7 +169,7 @@ export function CandidateHomeView() {
                     resumes.length === 0
                       ? '/candidate/resumes'
                       : applications.length === 0
-                        ? '/candidate/jobs'
+                        ? '/jobs'
                         : '/candidate/applications'
                   }
                 />

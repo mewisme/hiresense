@@ -213,11 +213,7 @@ function RecommendationCard({ item }: { item: CandidateJobRecommendationItem }) 
         <Separator />
         <div className="flex items-center justify-between gap-4">
           <p className="text-xs text-muted-foreground">{item.recommendation.meaning}</p>
-          <Button
-            nativeButton={false}
-            size="sm"
-            render={<Link href={`/candidate/jobs/${item.id}`} />}
-          >
+          <Button nativeButton={false} size="sm" render={<Link href={`/jobs/${item.id}`} />}>
             Review job
           </Button>
         </div>

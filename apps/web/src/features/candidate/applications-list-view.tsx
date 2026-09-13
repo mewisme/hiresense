@@ -66,7 +66,7 @@ export function ApplicationsListView() {
         title="Applications"
         description="Track recruitment stages and open explainable matching results when a recruiter has run analysis."
         action={
-          <Button nativeButton={false} render={<Link href="/candidate/jobs" />}>
+          <Button nativeButton={false} render={<Link href="/jobs" />}>
             Browse jobs
           </Button>
         }
@@ -90,7 +90,7 @@ export function ApplicationsListView() {
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button nativeButton={false} render={<Link href="/candidate/jobs" />}>
+            <Button nativeButton={false} render={<Link href="/jobs" />}>
               Browse jobs
             </Button>
           </EmptyContent>

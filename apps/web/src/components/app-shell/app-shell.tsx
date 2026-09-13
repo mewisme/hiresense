@@ -99,9 +99,7 @@ function getPageTitle(pathname: string, role: AppRole) {
     if (pathname === '/candidate') return 'Overview';
     if (pathname === '/candidate/profile') return 'Profile';
     if (pathname === '/candidate/resumes') return 'Resumes';
-    if (pathname === '/candidate/jobs') return 'Jobs';
     if (pathname === '/candidate/recommendations') return 'Recommendations';
-    if (/^\/candidate\/jobs\/[^/]+$/.test(pathname)) return 'Job details';
     if (pathname === '/candidate/applications') return 'Applications';
     if (/^\/candidate\/applications\/[^/]+$/.test(pathname)) return 'Application details';
     return 'Candidate';
