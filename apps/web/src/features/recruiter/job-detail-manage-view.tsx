@@ -71,6 +71,20 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
     };
   }, [companyId, jobId, router]);
 
+  useEffect(() => {
+    if (!intelligence || !['PENDING', 'PROCESSING'].includes(intelligence.status)) return;
+    const version = job ? editableVersion(job) : null;
+    if (!version) return;
+    const timer = setInterval(
+      () =>
+        void loadLatestIntelligence(companyId, jobId, version.id)
+          .then(setIntelligence)
+          .catch(() => undefined),
+      2000,
+    );
+    return () => clearInterval(timer);
+  }, [companyId, intelligence, job, jobId]);
+
   async function reload() {
     const nextJob = await apiRequest<ManagedJobDetail>(`/api/companies/${companyId}/jobs/${jobId}`);
     const version = editableVersion(nextJob);
@@ -141,9 +155,11 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
       setIntelligence(result);
       toast.add({
         type: 'success',
-        title: result.reused ? 'Existing analysis reused' : 'Job Intelligence completed',
+        title: result.reused ? 'Existing analysis reused' : 'Job Intelligence queued',
         description:
-          'Review evidence and explicitly apply any structured suggestions you want to keep.',
+          result.status === 'SUCCEEDED'
+            ? 'Review evidence and explicitly apply any structured suggestions you want to keep.'
+            : 'Analysis is running in the background and this view will update automatically.',
       });
     } catch (analysisError) {
       setError(analysisError instanceof Error ? analysisError.message : 'Unable to analyze job.');

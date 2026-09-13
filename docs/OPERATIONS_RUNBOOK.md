@@ -1,17 +1,20 @@
 # HireSense Operations Runbook
 
-This runbook covers the current Docker-first production architecture. Valkey/worker procedures remain deferred until P8 is activated.
+This runbook covers the current Docker-first production architecture, including Valkey-backed BullMQ delivery and the dedicated AI worker process. PostgreSQL remains canonical for user-visible AI run state; Valkey is recoverable delivery/coordination state only.
 
 ## Health and observability
 
 Use these endpoints for diagnosis without exposing application data:
 
 - API liveness: `GET /api/health` -> `{"status":"ok"}`.
-- API readiness: `GET /api/health/ready` -> `ready` only when PostgreSQL and FastAPI are reachable.
+- API readiness: `GET /api/health/ready` -> `ready` only when PostgreSQL, FastAPI, and Valkey are reachable.
 - API metrics: `GET /api/metrics`.
 - AI liveness: `GET /health`.
 - AI readiness: `GET /ready`.
 - AI metrics: `GET /metrics`.
+- Worker liveness: `GET /health` on the internal worker port.
+- Worker readiness: `GET /health/ready` -> `ready` only when PostgreSQL, FastAPI, and Valkey are reachable.
+- Worker metrics: `GET /metrics` on the internal worker port.
 
 Request IDs are propagated from NestJS to FastAPI and echoed in responses. Use the request ID to correlate structured logs before inspecting lower-level dependencies.
 
@@ -19,13 +22,14 @@ Request IDs are propagated from NestJS to FastAPI and echoed in responses. Use t
 
 1. Check container state and health: `docker compose --profile prod ps`.
 2. Check API readiness and AI readiness.
-3. Inspect API request error/latency metrics and AI parser/model metrics.
-4. Check final Discord provider failure metrics before assuming storage is down; successful retries are intentionally not counted as failures.
-5. If a Resume Parsing or Job Intelligence run is stuck, retry through the existing owner-authorized workflow. Runs older than `AI_STALE_RUN_AFTER_MS` are automatically marked `AI_RUN_STALE` and replaced under the normal source/job lock.
+3. Inspect API request error/latency metrics, AI parser/model metrics, and worker/queue metrics.
+4. Check queue depth, oldest queued-job age, retry count, worker terminal outcomes, and retained dead-letter count before assuming AI itself is down.
+5. Check final Discord provider failure metrics before assuming storage is down; successful retries are intentionally not counted as failures.
+6. If a Resume Parsing or Job Intelligence run is stuck, first inspect its PostgreSQL run status. The worker reconciler returns stale `PROCESSING` runs older than `AI_STALE_RUN_AFTER_MS` to `PENDING` and reconstructs missing BullMQ delivery from PostgreSQL. A user-triggered reparse/rerun may still replace an already-stale in-flight run under the normal source/job lock.
 
 ## Container restart and persistent state
 
-Production services use `restart: unless-stopped`. API waits for healthy PostgreSQL + AI, and web waits for healthy API. PostgreSQL data and Hugging Face model cache use named volumes.
+Production services use `restart: unless-stopped`. API waits for healthy PostgreSQL + AI + Valkey, worker waits for the same three dependencies, and web waits for healthy API. PostgreSQL data, Valkey AOF data, and Hugging Face model cache use named volumes. API/web lifecycle does not depend on the worker process being healthy.
 
 Validate the rendered Compose invariants after Compose changes:
 
@@ -37,6 +41,8 @@ Normal service restart does not delete PostgreSQL data or model cache:
 
 ```bash
 docker compose --profile prod restart ai
+docker compose --profile prod restart valkey
+docker compose --profile prod restart worker
 docker compose --profile prod restart api
 docker compose --profile prod ps
 ```
@@ -61,6 +67,21 @@ docker compose --profile prod up -d ai
 ```
 
 Never automatically purge the cache on a generic load failure: invalid configuration, unavailable CUDA, licensing errors, and network failures are not cache corruption.
+
+## Valkey and worker recovery
+
+Valkey is configured with AOF persistence (`appendonly yes`, `appendfsync everysec`) and `noeviction`. BullMQ jobs use deterministic IDs derived from the durable PostgreSQL run ID. Resume Parsing and Job Intelligence payloads contain only a version, durable run ID, and optional request ID.
+
+If Valkey or the worker is unavailable:
+
+1. API readiness becomes `not_ready` when Valkey is unavailable, preventing new asynchronous work from being accepted as if it were deliverable. API liveness remains available for diagnostics.
+2. A worker outage does not make API/web lifecycle depend on that worker process; already-created PostgreSQL runs remain `PENDING`/`PROCESSING`.
+3. Restart Valkey/worker with Compose and inspect worker readiness plus `hiresense_queue_*` / `hiresense_worker_*` metrics.
+4. The worker reconciler scans canonical PostgreSQL state, resets stale `PROCESSING` runs to `PENDING`, and idempotently re-enqueues `PENDING` runs. Losing Valkey queue data therefore does not lose the canonical product run/result state.
+5. Transient `AI_TIMEOUT` / `AI_UNAVAILABLE` failures return the durable run to `PENDING` and use BullMQ exponential retry/backoff. Malformed, unavailable, or stale source input is terminal and becomes `FAILED` instead of retrying indefinitely.
+6. Exhausted/terminal BullMQ jobs are retained as failed jobs for operational inspection. Product retry remains the existing owner-authorized reparse/rerun flow, which creates a new immutable run rather than mutating a historical terminal result.
+
+Do not flush Valkey as a normal retry mechanism. If Valkey must be rebuilt, PostgreSQL is the source used by the reconciler to reconstruct pending delivery.
 
 ## PostgreSQL backup/restore validation
 
@@ -95,9 +116,10 @@ Prefer forward-fix migrations for already-successful production migrations. Rewr
 ## Dependency failure behavior
 
 - PostgreSQL unavailable: API readiness fails; liveness remains up for diagnostics.
-- AI unavailable or over timeout: NestJS surfaces stable `AI_UNAVAILABLE` / `AI_TIMEOUT`; AI processing runs fail explicitly rather than substituting fabricated output.
+- AI unavailable or over timeout: synchronous callers receive stable `AI_UNAVAILABLE` / `AI_TIMEOUT`; queued Resume Parsing and Job Intelligence runs use bounded BullMQ retry/backoff and never substitute fabricated output.
 - Discord storage provider: operations retry across configured bots; only final failures are counted in provider metrics.
-- Valkey: not yet part of the active runtime; add readiness/recovery procedures when P8 is activated.
+- Valkey unavailable: API and worker readiness fail while liveness stays available; canonical run/result state remains in PostgreSQL and pending delivery is reconstructed by the worker reconciler after recovery.
+- Worker unavailable: API/web containers remain independently restartable; queued product runs remain visible in PostgreSQL and are resumed/reconstructed when a worker returns.
 
 ## Escalation data to capture
 

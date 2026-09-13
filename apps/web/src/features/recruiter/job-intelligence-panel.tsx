@@ -31,6 +31,7 @@ export function JobIntelligencePanel({
   onApply: () => void;
 }) {
   const output = run?.output ?? null;
+  const inFlight = run != null && ['PENDING', 'PROCESSING'].includes(run.status);
   return (
     <Card>
       <CardHeader>
@@ -52,11 +53,11 @@ export function JobIntelligencePanel({
               <Button
                 type="button"
                 variant="outline"
-                disabled={analyzing || dirty}
+                disabled={analyzing || dirty || inFlight}
                 onClick={onRerun}
               >
-                {analyzing ? <Spinner /> : <RefreshCw />}
-                Rerun
+                {analyzing || inFlight ? <Spinner /> : <RefreshCw />}
+                {inFlight ? 'Processing' : 'Rerun'}
               </Button>
             ) : (
               <Button type="button" disabled={analyzing || dirty} onClick={onAnalyze}>

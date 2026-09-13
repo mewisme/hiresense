@@ -69,6 +69,15 @@ export function ResumesView() {
   }
 
   useEffect(() => {
+    const active = Object.values(parseRuns).some(
+      (run) => run && ['PENDING', 'PROCESSING'].includes(run.status),
+    );
+    if (!active) return;
+    const timer = setInterval(() => void reload().catch(() => undefined), 2000);
+    return () => clearInterval(timer);
+  }, [parseRuns]);
+
+  useEffect(() => {
     const session = getAuthSession();
     if (!session || !hasRole(session, 'CANDIDATE')) {
       router.replace('/login');
@@ -119,9 +128,9 @@ export function ResumesView() {
       await reload();
       toast.add({
         type: 'success',
-        title: 'Resume ready',
+        title: 'Resume uploaded',
         description: created.version?.id
-          ? 'The PDF was uploaded and parsed successfully.'
+          ? 'Structured parsing has been queued and will update here automatically.'
           : 'The resume was uploaded successfully.',
       });
     } catch (uploadError) {
@@ -144,8 +153,8 @@ export function ResumesView() {
       setParseRuns((current) => ({ ...current, [resume.id]: parseRun }));
       toast.add({
         type: 'success',
-        title: 'Resume intelligence refreshed',
-        description: `Parser ${parseRun.pipeline.semanticVersion} created a new parse result.`,
+        title: 'Resume parsing queued',
+        description: `Parser ${parseRun.pipeline.semanticVersion} is processing in the background.`,
       });
     } catch (reparseError) {
       setError(reparseError instanceof Error ? reparseError.message : 'Unable to reparse resume.');
@@ -246,6 +255,7 @@ export function ResumesView() {
             items.map((resume) => {
               const parseRun = parseRuns[resume.id];
               const intelligence = parseRun?.result?.intelligence;
+              const parseInFlight = parseRun && ['PENDING', 'PROCESSING'].includes(parseRun.status);
               return (
                 <Card key={resume.id}>
                   <CardHeader>
@@ -268,7 +278,7 @@ export function ResumesView() {
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={reparsingResumeId === resume.id}
+                          disabled={reparsingResumeId === resume.id || !!parseInFlight}
                           onClick={() => void reparse(resume)}
                         >
                           {reparsingResumeId === resume.id ? <Spinner /> : <RefreshCw />}
@@ -333,6 +343,11 @@ export function ResumesView() {
                             <p className="mt-3 text-sm text-muted-foreground">
                               {parseRun.errorMessage ??
                                 'Structured parsing failed for this version.'}
+                            </p>
+                          ) : parseInFlight ? (
+                            <p className="mt-3 text-sm text-muted-foreground">
+                              Structured parsing is {parseRun.status.toLowerCase()}. This view
+                              updates automatically.
                             </p>
                           ) : (
                             <p className="mt-3 text-sm text-muted-foreground">
