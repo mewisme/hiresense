@@ -1,4 +1,4 @@
-FROM node:24-bookworm-slim AS base
+FROM node:24-bookworm-slim@sha256:2fe369e969550cde8e867afc3fe370b260140cab4a23d467074295b42163d553 AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN apt-get update && apt-get install -y --no-install-recommends g++ make openssl python3 && rm -rf /var/lib/apt/lists/* \
@@ -23,7 +23,7 @@ ENV DATABASE_URL=postgresql://postgres:postgres@postgres:5432/hiresense
 RUN pnpm --filter @hiresense/types build && pnpm --filter @hiresense/api prisma:generate && pnpm --filter @hiresense/api build
 RUN pnpm --filter @hiresense/api deploy --prod /prod/api
 
-FROM node:24-bookworm-slim AS runner
+FROM node:24-bookworm-slim@sha256:2fe369e969550cde8e867afc3fe370b260140cab4a23d467074295b42163d553 AS runner
 ENV NODE_ENV=production
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*

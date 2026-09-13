@@ -25,6 +25,7 @@
     "compose:prod:down": "docker compose --profile prod down",
     "ops:validate:compose": "node scripts/validate-production-compose.mjs",
     "ops:validate:ai-accelerators": "node scripts/validate-ai-accelerators.mjs",
+    "ops:validate:image-pins": "node scripts/validate-image-pins.mjs",
     "ops:validate:postgres-backup": "node scripts/validate-postgres-backup-restore.mjs",
     "prisma:generate": "pnpm --filter @hiresense/api prisma:generate",
     "prisma:migrate": "pnpm --filter @hiresense/api prisma:migrate",

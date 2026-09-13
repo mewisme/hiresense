@@ -17,7 +17,7 @@ name: hiresense
 services:
   postgres:
     profiles: [dev, prod]
-    image: pgvector/pgvector:pg18-trixie
+    image: pgvector/pgvector:pg18-trixie@sha256:78bf48b801e792f99e3ac62b5036fd3876e9be48afda16c1e331af1c75ceb2ff
     container_name: hiresense-postgres
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-hiresense}
@@ -34,7 +34,7 @@ services:
 
   valkey:
     profiles: [dev, prod]
-    image: valkey/valkey:9.1.2-alpine
+    image: valkey/valkey:9.1.2-alpine@sha256:a0dbf4c1d5708782907c10e2c72deff317518518b5288a58416981d9db95d30b
     container_name: hiresense-valkey
     command:
       [

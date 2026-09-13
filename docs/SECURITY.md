@@ -33,3 +33,11 @@ Exceptions must be narrow, attributable to a specific advisory, and removed as s
 `pnpm-workspace.yaml` contains targeted security overrides for transitive dependencies that have compatible patched releases within their current API line: Multer 2.3.0, mysql2 3.24.4, fast-uri 3.1.6, and patched js-yaml releases for their respective parent dependency lines.
 
 Do not add a security override solely to make an audit green. Validate application tests, type checks, builds, Prisma commands, and affected tooling after any override change.
+
+## Container image pinning
+
+Production registry inputs are referenced as readable tags plus immutable manifest digests. The currently reviewed inputs are Node 24 Bookworm Slim, Python 3.14 Slim, uv 0.12.7, pgvector PostgreSQL 18 Trixie, and Valkey 9.1.2 Alpine.
+
+`pnpm ops:validate:image-pins` fails if an external Dockerfile base image or the production PostgreSQL/Valkey image loses its SHA-256 digest. The security workflow runs this invariant before dependency/image scanning.
+
+When refreshing an image, resolve the current manifest digest from the registry, update the readable tag and digest together, run the production Compose/image-pin validators, then rebuild and scan the affected production image. Never update a digest without reviewing the tag/version it now represents.
