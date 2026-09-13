@@ -134,7 +134,7 @@ export function PublicHomeView() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <Button variant="outline" render={<Link href="/login" />}>
+              <Button nativeButton={false} variant="outline" render={<Link href="/login" />}>
                 Open candidate workspace
                 <ArrowRight />
               </Button>
@@ -157,7 +157,7 @@ export function PublicHomeView() {
               <p className="text-sm font-medium text-muted-foreground">Fresh opportunities</p>
               <h2 className="mt-1 text-2xl font-semibold tracking-tight">Latest jobs</h2>
             </div>
-            <Button variant="ghost" render={<Link href="/jobs" />}>
+            <Button nativeButton={false} variant="ghost" render={<Link href="/jobs" />}>
               View all
               <ArrowRight />
             </Button>
@@ -266,7 +266,7 @@ export function PublicHomeView() {
               </p>
               <h2 className="mt-1 text-2xl font-semibold tracking-tight">Companies hiring now</h2>
             </div>
-            <Button variant="ghost" render={<Link href="/companies" />}>
+            <Button nativeButton={false} variant="ghost" render={<Link href="/companies" />}>
               View companies
               <ArrowRight />
             </Button>

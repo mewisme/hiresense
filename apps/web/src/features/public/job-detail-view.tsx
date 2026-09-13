@@ -264,7 +264,7 @@ export function JobDetailView({ jobId }: { jobId: string }) {
 
   return (
     <div className="mx-auto w-full max-w-[1200px] space-y-7 px-4 py-7 sm:px-6 md:py-9">
-      <Button variant="ghost" render={<Link href="/jobs" />}>
+      <Button nativeButton={false} variant="ghost" render={<Link href="/jobs" />}>
         <ArrowLeft />
         Back to jobs
       </Button>
@@ -514,6 +514,7 @@ export function JobDetailView({ jobId }: { jobId: string }) {
                 </p>
               ) : null}
               <Button
+                nativeButton={false}
                 variant="outline"
                 className="w-full"
                 render={<Link href={`/companies/${job.company.id}`} />}
@@ -523,6 +524,7 @@ export function JobDetailView({ jobId }: { jobId: string }) {
               </Button>
               {job.company.websiteUrl ? (
                 <Button
+                  nativeButton={false}
                   variant="ghost"
                   className="w-full"
                   render={<a href={job.company.websiteUrl} target="_blank" rel="noreferrer" />}

@@ -72,7 +72,10 @@ export function JobsManageView({ companyId }: { companyId: string }) {
         title="Jobs"
         description="Draft, publish, and open applicant lists for this company."
         action={
-          <Button render={<Link href={`/recruiter/companies/${companyId}/jobs/new`} />}>
+          <Button
+            nativeButton={false}
+            render={<Link href={`/recruiter/companies/${companyId}/jobs/new`} />}
+          >
             <Plus />
             Create job
           </Button>
@@ -96,7 +99,10 @@ export function JobsManageView({ companyId }: { companyId: string }) {
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button render={<Link href={`/recruiter/companies/${companyId}/jobs/new`} />}>
+            <Button
+              nativeButton={false}
+              render={<Link href={`/recruiter/companies/${companyId}/jobs/new`} />}
+            >
               Create job
             </Button>
           </EmptyContent>
@@ -135,6 +141,7 @@ export function JobsManageView({ companyId }: { companyId: string }) {
                   </TableCell>
                   <TableCell className="text-right">
                     <Button
+                      nativeButton={false}
                       size="sm"
                       variant="ghost"
                       render={<Link href={`/recruiter/companies/${companyId}/jobs/${job.id}`} />}

@@ -77,7 +77,7 @@ export function RecruiterHomeView() {
         title={profile ? `Welcome, ${profile.fullName}` : 'Set up your recruiter profile'}
         description="Manage companies, publish structured job requirements, review applicants, and run explainable baseline matching."
         action={
-          <Button render={<Link href="/recruiter/companies" />}>
+          <Button nativeButton={false} render={<Link href="/recruiter/companies" />}>
             <Building2 />
             Companies
           </Button>

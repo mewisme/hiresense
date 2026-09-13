@@ -93,7 +93,7 @@ export function CandidateHomeView() {
         title={profile ? `Welcome, ${profile.fullName}` : 'Complete your candidate profile'}
         description="Upload a CV, browse published roles, apply with a resume version, and track matching results from one workspace."
         action={
-          <Button render={<Link href="/candidate/jobs" />}>
+          <Button nativeButton={false} render={<Link href="/candidate/jobs" />}>
             <BriefcaseBusiness />
             Browse jobs
           </Button>

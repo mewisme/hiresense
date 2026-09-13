@@ -233,7 +233,11 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
   const version = editableVersion(job);
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
-      <Button variant="ghost" render={<Link href={`/recruiter/companies/${companyId}/jobs`} />}>
+      <Button
+        nativeButton={false}
+        variant="ghost"
+        render={<Link href={`/recruiter/companies/${companyId}/jobs`} />}
+      >
         <ArrowLeft />
         Back to jobs
       </Button>

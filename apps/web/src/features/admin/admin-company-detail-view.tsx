@@ -86,7 +86,11 @@ export function AdminCompanyDetailView({ companyId }: { companyId: string }) {
                 onChanged={() => setRefreshKey((value) => value + 1)}
               />
             ) : null}
-            <Button variant="outline" render={<Link href="/admin/companies" />}>
+            <Button
+              nativeButton={false}
+              variant="outline"
+              render={<Link href="/admin/companies" />}
+            >
               Back to companies
             </Button>
           </div>

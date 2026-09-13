@@ -84,7 +84,7 @@ function SummaryCard({
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-xs text-muted-foreground">{description}</p>
-        <Button size="sm" variant="outline" render={<Link href={href} />}>
+        <Button nativeButton={false} size="sm" variant="outline" render={<Link href={href} />}>
           {action}
           <ArrowRight />
         </Button>
@@ -168,7 +168,7 @@ export function RecruiterAnalyticsView({ companyId }: { companyId: string }) {
                 ))}
               </SelectContent>
             </Select>
-            <Button variant="outline" render={<Link href={jobsHref} />}>
+            <Button nativeButton={false} variant="outline" render={<Link href={jobsHref} />}>
               <BriefcaseBusiness />
               Manage jobs
             </Button>
@@ -305,7 +305,12 @@ export function RecruiterAnalyticsView({ companyId }: { companyId: string }) {
                     <span className="text-right tabular-nums">{band.count}</span>
                   </div>
                 ))}
-                <Button variant="outline" size="sm" render={<Link href={jobsHref} />}>
+                <Button
+                  nativeButton={false}
+                  variant="outline"
+                  size="sm"
+                  render={<Link href={jobsHref} />}
+                >
                   Open jobs
                   <ArrowRight />
                 </Button>

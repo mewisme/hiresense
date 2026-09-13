@@ -213,7 +213,11 @@ function RecommendationCard({ item }: { item: CandidateJobRecommendationItem }) 
         <Separator />
         <div className="flex items-center justify-between gap-4">
           <p className="text-xs text-muted-foreground">{item.recommendation.meaning}</p>
-          <Button size="sm" render={<Link href={`/candidate/jobs/${item.id}`} />}>
+          <Button
+            nativeButton={false}
+            size="sm"
+            render={<Link href={`/candidate/jobs/${item.id}`} />}
+          >
             Review job
           </Button>
         </div>
@@ -465,7 +469,12 @@ export function JobRecommendationsView() {
           <AlertTitle>Unable to load recommendations</AlertTitle>
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
             <span>{error}</span>
-            <Button size="sm" variant="outline" render={<Link href="/candidate/resumes" />}>
+            <Button
+              nativeButton={false}
+              size="sm"
+              variant="outline"
+              render={<Link href="/candidate/resumes" />}
+            >
               Manage resumes
             </Button>
           </AlertDescription>

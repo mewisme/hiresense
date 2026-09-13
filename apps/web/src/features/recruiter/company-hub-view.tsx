@@ -143,7 +143,10 @@ export function CompanyHubView({ companyId }: { companyId: string }) {
         title={company.name}
         description="Manage company context, job drafts, published openings, and applicant review."
         action={
-          <Button render={<Link href={`/recruiter/companies/${companyId}/jobs/new`} />}>
+          <Button
+            nativeButton={false}
+            render={<Link href={`/recruiter/companies/${companyId}/jobs/new`} />}
+          >
             <Plus />
             Create job
           </Button>
@@ -213,7 +216,10 @@ export function CompanyHubView({ companyId }: { companyId: string }) {
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button render={<Link href={`/recruiter/companies/${companyId}/jobs/new`} />}>
+            <Button
+              nativeButton={false}
+              render={<Link href={`/recruiter/companies/${companyId}/jobs/new`} />}
+            >
               Create job
             </Button>
           </EmptyContent>
@@ -345,6 +351,7 @@ function JobsTable({ companyId, jobs }: { companyId: string; jobs: ManagedJobLis
                 </TableCell>
                 <TableCell className="text-right">
                   <Button
+                    nativeButton={false}
                     size="sm"
                     variant="ghost"
                     render={<Link href={`/recruiter/companies/${companyId}/jobs/${job.id}`} />}

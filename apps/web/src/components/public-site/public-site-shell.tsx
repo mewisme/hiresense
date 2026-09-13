@@ -36,6 +36,7 @@ function PublicNavigation({ mobile = false }: { mobile?: boolean }) {
         return (
           <Button
             key={item.href}
+            nativeButton={false}
             variant={active ? 'secondary' : 'ghost'}
             className={mobile ? 'justify-start' : undefined}
             render={<Link href={item.href} />}
@@ -54,10 +55,12 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
   if (!session) {
     return (
       <div className={mobile ? 'grid gap-2' : 'hidden items-center gap-2 md:flex'}>
-        <Button variant="ghost" render={<Link href="/login" />}>
+        <Button nativeButton={false} variant="ghost" render={<Link href="/login" />}>
           Sign in
         </Button>
-        <Button render={<Link href="/login" />}>Open HireSense</Button>
+        <Button nativeButton={false} render={<Link href="/login" />}>
+          Open HireSense
+        </Button>
       </div>
     );
   }
@@ -70,7 +73,9 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
   return (
     <div className={mobile ? 'grid gap-2' : 'hidden items-center gap-2 md:flex'}>
       <span className="max-w-48 truncate text-xs text-muted-foreground">{session.user.email}</span>
-      <Button render={<Link href={dashboardHref} />}>{dashboardLabel}</Button>
+      <Button nativeButton={false} render={<Link href={dashboardHref} />}>
+        {dashboardLabel}
+      </Button>
     </div>
   );
 }

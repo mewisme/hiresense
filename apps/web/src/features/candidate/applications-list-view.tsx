@@ -65,7 +65,11 @@ export function ApplicationsListView() {
       <PageHeader
         title="Applications"
         description="Track recruitment stages and open explainable matching results when a recruiter has run analysis."
-        action={<Button render={<Link href="/candidate/jobs" />}>Browse jobs</Button>}
+        action={
+          <Button nativeButton={false} render={<Link href="/candidate/jobs" />}>
+            Browse jobs
+          </Button>
+        }
       />
       {error ? (
         <Alert variant="destructive">
@@ -86,7 +90,9 @@ export function ApplicationsListView() {
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button render={<Link href="/candidate/jobs" />}>Browse jobs</Button>
+            <Button nativeButton={false} render={<Link href="/candidate/jobs" />}>
+              Browse jobs
+            </Button>
           </EmptyContent>
         </Empty>
       ) : null}
@@ -117,6 +123,7 @@ export function ApplicationsListView() {
                   </TableCell>
                   <TableCell className="text-right">
                     <Button
+                      nativeButton={false}
                       size="sm"
                       variant="ghost"
                       render={<Link href={`/candidate/applications/${item.id}`} />}

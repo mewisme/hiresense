@@ -163,7 +163,7 @@ export function RecruiterApplicationResultView({
     return (
       <div className="space-y-4">
         <MatchResultError message={error ?? 'Application not found.'} onRetry={retry} />
-        <Button variant="ghost" render={<Link href="/login" />}>
+        <Button nativeButton={false} variant="ghost" render={<Link href="/login" />}>
           Sign in with another account
         </Button>
       </div>
