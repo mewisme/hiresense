@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { JobVersionsRepository } from './repositories/job-versions.repository';
 import { JobsRepository } from './repositories/jobs.repository';
@@ -246,6 +246,11 @@ describe('PublicJobsService', () => {
         employmentType: 'FULL_TIME',
         workplaceType: 'HYBRID',
         skillId,
+        experienceMinMonths: 13,
+        experienceMaxMonths: 24,
+        salaryCurrency: 'VND',
+        salaryMin: 20_000_000,
+        sort: 'oldest',
         page: 2,
         limit: 10,
       });
@@ -257,6 +262,11 @@ describe('PublicJobsService', () => {
         employmentType: 'FULL_TIME',
         workplaceType: 'HYBRID',
         skillId,
+        experienceMinMonths: 13,
+        experienceMaxMonths: 24,
+        salaryCurrency: 'VND',
+        salaryMin: 20_000_000,
+        sort: 'oldest',
         now: expect.any(Date),
         skip: 10,
         take: 10,
@@ -269,6 +279,11 @@ describe('PublicJobsService', () => {
         employmentType: 'FULL_TIME',
         workplaceType: 'HYBRID',
         skillId,
+        experienceMinMonths: 13,
+        experienceMaxMonths: 24,
+        salaryCurrency: 'VND',
+        salaryMin: 20_000_000,
+        sort: 'oldest',
         now: expect.any(Date),
         skip: 10,
         take: 10,
@@ -313,6 +328,29 @@ describe('PublicJobsService', () => {
         total: 53,
         totalPages: 6,
       });
+    });
+
+    it('rejects an inverted experience range before querying the database', async () => {
+      const { service, mocks } = createMocks();
+      await expect(
+        service.list({
+          page: 1,
+          limit: 20,
+          experienceMinMonths: 36,
+          experienceMaxMonths: 12,
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(mocks.findPublicCurrentVersions).not.toHaveBeenCalled();
+      expect(mocks.countPublicCurrentVersions).not.toHaveBeenCalled();
+    });
+
+    it('requires a currency when filtering by minimum salary', async () => {
+      const { service, mocks } = createMocks();
+      await expect(
+        service.list({ page: 1, limit: 20, salaryMin: 20_000_000 }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(mocks.findPublicCurrentVersions).not.toHaveBeenCalled();
+      expect(mocks.countPublicCurrentVersions).not.toHaveBeenCalled();
     });
   });
 

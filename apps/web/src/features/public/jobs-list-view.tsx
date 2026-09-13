@@ -50,8 +50,37 @@ import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { apiRequest } from '@/lib/api-client';
 import type { JobFacets, PublicJobListItem, PublicJobsResponse } from './types';
 
-const FILTER_KEYS = ['industryId', 'employmentType', 'workplaceType', 'skillId'] as const;
+const FILTER_KEYS = [
+  'industryId',
+  'employmentType',
+  'workplaceType',
+  'skillId',
+  'experienceMinMonths',
+  'experienceMaxMonths',
+  'salaryCurrency',
+  'salaryMin',
+] as const;
 type FilterKey = (typeof FILTER_KEYS)[number];
+
+const EXPERIENCE_OPTIONS = [
+  { value: '0:0', label: 'No experience required' },
+  { value: '1:12', label: 'Up to 1 year required' },
+  { value: '13:24', label: '1–2 years required' },
+  { value: '25:36', label: '2–3 years required' },
+  { value: '37:48', label: '3–4 years required' },
+  { value: '49:', label: '4+ years required' },
+] as const;
+
+const SALARY_OPTIONS = [
+  { value: 'VND:10000000', label: '10M+ VND' },
+  { value: 'VND:15000000', label: '15M+ VND' },
+  { value: 'VND:20000000', label: '20M+ VND' },
+  { value: 'VND:30000000', label: '30M+ VND' },
+  { value: 'VND:50000000', label: '50M+ VND' },
+  { value: 'USD:500', label: '500+ USD' },
+  { value: 'USD:1000', label: '1,000+ USD' },
+  { value: 'USD:2000', label: '2,000+ USD' },
+] as const;
 
 function salaryLabel(job: PublicJobListItem) {
   const min = job.version.salaryMin ? Number(job.version.salaryMin) : null;
@@ -124,15 +153,23 @@ function FilterFields({
 }: {
   facets: JobFacets | null;
   value: Record<FilterKey, string>;
-  onChange: (key: FilterKey, value: string | null) => void;
+  onChange: (changes: Partial<Record<FilterKey, string | null>>) => void;
 }) {
+  const experienceValue =
+    value.experienceMinMonths || value.experienceMaxMonths
+      ? `${value.experienceMinMonths}:${value.experienceMaxMonths}`
+      : '__all__';
+  const salaryValue =
+    value.salaryCurrency && value.salaryMin
+      ? `${value.salaryCurrency}:${value.salaryMin}`
+      : '__all__';
   return (
     <>
       <Select
         value={value.industryId || '__all__'}
-        onValueChange={(next) => onChange('industryId', next === '__all__' ? null : next)}
+        onValueChange={(next) => onChange({ industryId: next === '__all__' ? null : next })}
       >
-        <SelectTrigger className="w-full">
+        <SelectTrigger className="w-full" aria-label="Industry">
           <SelectValue>
             {(selected) =>
               selected === '__all__'
@@ -152,9 +189,9 @@ function FilterFields({
       </Select>
       <Select
         value={value.employmentType || '__all__'}
-        onValueChange={(next) => onChange('employmentType', next === '__all__' ? null : next)}
+        onValueChange={(next) => onChange({ employmentType: next === '__all__' ? null : next })}
       >
-        <SelectTrigger className="w-full">
+        <SelectTrigger className="w-full" aria-label="Employment type">
           <SelectValue>
             {(selected) =>
               selected === '__all__' ? 'All employment types' : humanize(String(selected))
@@ -172,9 +209,9 @@ function FilterFields({
       </Select>
       <Select
         value={value.workplaceType || '__all__'}
-        onValueChange={(next) => onChange('workplaceType', next === '__all__' ? null : next)}
+        onValueChange={(next) => onChange({ workplaceType: next === '__all__' ? null : next })}
       >
-        <SelectTrigger className="w-full">
+        <SelectTrigger className="w-full" aria-label="Workplace type">
           <SelectValue>
             {(selected) => (selected === '__all__' ? 'Any workplace' : humanize(String(selected)))}
           </SelectValue>
@@ -190,9 +227,9 @@ function FilterFields({
       </Select>
       <Select
         value={value.skillId || '__all__'}
-        onValueChange={(next) => onChange('skillId', next === '__all__' ? null : next)}
+        onValueChange={(next) => onChange({ skillId: next === '__all__' ? null : next })}
       >
-        <SelectTrigger className="w-full">
+        <SelectTrigger className="w-full" aria-label="Skill">
           <SelectValue>
             {(selected) =>
               selected === '__all__'
@@ -206,6 +243,67 @@ function FilterFields({
           {facets?.skills.map((item) => (
             <SelectItem key={item.id} value={item.id}>
               {item.name} ({item.count})
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Select
+        value={experienceValue}
+        onValueChange={(next) => {
+          if (next == null) return;
+          if (next === '__all__') {
+            onChange({ experienceMinMonths: null, experienceMaxMonths: null });
+            return;
+          }
+          const [min, max] = next.split(':');
+          onChange({ experienceMinMonths: min || null, experienceMaxMonths: max || null });
+        }}
+      >
+        <SelectTrigger className="w-full" aria-label="Experience">
+          <SelectValue>
+            {(selected) =>
+              selected === '__all__'
+                ? 'Any experience'
+                : (EXPERIENCE_OPTIONS.find((item) => item.value === selected)?.label ??
+                  'Experience')
+            }
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="__all__">Any experience</SelectItem>
+          {EXPERIENCE_OPTIONS.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Select
+        value={salaryValue}
+        onValueChange={(next) => {
+          if (next == null) return;
+          if (next === '__all__') {
+            onChange({ salaryCurrency: null, salaryMin: null });
+            return;
+          }
+          const [currency, min] = next.split(':');
+          onChange({ salaryCurrency: currency || null, salaryMin: min || null });
+        }}
+      >
+        <SelectTrigger className="w-full" aria-label="Salary">
+          <SelectValue>
+            {(selected) =>
+              selected === '__all__'
+                ? 'Any salary'
+                : (SALARY_OPTIONS.find((item) => item.value === selected)?.label ?? 'Salary')
+            }
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="__all__">Any salary</SelectItem>
+          {SALARY_OPTIONS.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
             </SelectItem>
           ))}
         </SelectContent>
@@ -283,6 +381,7 @@ export function JobsListView({
     FILTER_KEYS.map((key) => [key, searchParams.get(key) ?? '']),
   ) as Record<FilterKey, string>;
   const page = Math.max(1, Number(searchParams.get('page') ?? '1') || 1);
+  const sort = searchParams.get('sort') === 'oldest' ? 'oldest' : 'latest';
 
   useEffect(() => {
     if (initialFacets) return;
@@ -344,29 +443,53 @@ export function JobsListView({
     return params.size ? `/jobs?${params}` : '/jobs';
   }
 
+  const experienceValue =
+    filters.experienceMinMonths || filters.experienceMaxMonths
+      ? `${filters.experienceMinMonths}:${filters.experienceMaxMonths}`
+      : '';
+  const salaryValue =
+    filters.salaryCurrency && filters.salaryMin
+      ? `${filters.salaryCurrency}:${filters.salaryMin}`
+      : '';
   const selected = [
-    searchParams.get('q') ? { key: 'q', label: `Search: ${searchParams.get('q')}` } : null,
+    searchParams.get('q') ? { keys: ['q'], label: `Search: ${searchParams.get('q')}` } : null,
     searchParams.get('location')
-      ? { key: 'location', label: `Location: ${searchParams.get('location')}` }
+      ? { keys: ['location'], label: `Location: ${searchParams.get('location')}` }
       : null,
     filters.industryId
       ? {
-          key: 'industryId',
+          keys: ['industryId'],
           label:
             facets?.industries.find((item) => item.id === filters.industryId)?.name ?? 'Industry',
         }
       : null,
     filters.employmentType
-      ? { key: 'employmentType', label: humanize(filters.employmentType) }
+      ? { keys: ['employmentType'], label: humanize(filters.employmentType) }
       : null,
-    filters.workplaceType ? { key: 'workplaceType', label: humanize(filters.workplaceType) } : null,
+    filters.workplaceType
+      ? { keys: ['workplaceType'], label: humanize(filters.workplaceType) }
+      : null,
     filters.skillId
       ? {
-          key: 'skillId',
+          keys: ['skillId'],
           label: facets?.skills.find((item) => item.id === filters.skillId)?.name ?? 'Skill',
         }
       : null,
-  ].filter((item): item is { key: string; label: string } => !!item);
+    experienceValue
+      ? {
+          keys: ['experienceMinMonths', 'experienceMaxMonths'],
+          label:
+            EXPERIENCE_OPTIONS.find((item) => item.value === experienceValue)?.label ??
+            'Experience',
+        }
+      : null,
+    salaryValue
+      ? {
+          keys: ['salaryCurrency', 'salaryMin'],
+          label: SALARY_OPTIONS.find((item) => item.value === salaryValue)?.label ?? 'Salary',
+        }
+      : null,
+  ].filter((item): item is { keys: string[]; label: string } => !!item);
 
   return (
     <div className="mx-auto w-full max-w-[1200px] space-y-5 px-4 py-7 sm:px-6 md:py-9">
@@ -386,11 +509,11 @@ export function JobsListView({
         }
       />
 
-      <div className="hidden grid-cols-4 gap-2 md:grid">
+      <div className="hidden gap-2 md:grid md:grid-cols-2 lg:grid-cols-3">
         <FilterFields
           facets={facets}
           value={filters}
-          onChange={(key, value) => updateParams({ [key]: value })}
+          onChange={(changes) => updateParams(changes)}
         />
       </div>
       <div className="flex items-center justify-between md:hidden">
@@ -411,7 +534,7 @@ export function JobsListView({
               <FilterFields
                 facets={facets}
                 value={filters}
-                onChange={(key, value) => updateParams({ [key]: value })}
+                onChange={(changes) => updateParams(changes)}
               />
             </div>
           </SheetContent>
@@ -427,10 +550,10 @@ export function JobsListView({
         <div className="flex flex-wrap gap-2">
           {selected.map((item) => (
             <Button
-              key={item.key}
+              key={item.keys.join(':')}
               size="sm"
               variant="outline"
-              onClick={() => updateParams({ [item.key]: null })}
+              onClick={() => updateParams(Object.fromEntries(item.keys.map((key) => [key, null])))}
             >
               {item.label}
               <X />
@@ -452,7 +575,20 @@ export function JobsListView({
             'Loading jobs…'
           )}
         </p>
-        <span className="text-xs text-muted-foreground">Latest first</span>
+        <Select
+          value={sort}
+          onValueChange={(value) => updateParams({ sort: value === 'latest' ? null : value })}
+        >
+          <SelectTrigger size="sm" className="w-36" aria-label="Sort jobs">
+            <SelectValue>
+              {(value) => (value === 'oldest' ? 'Oldest first' : 'Newest first')}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="latest">Newest first</SelectItem>
+            <SelectItem value="oldest">Oldest first</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
 
       {error ? (

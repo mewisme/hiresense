@@ -1,0 +1,272 @@
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+
+interface PublicJob {
+  id: string;
+  company: { id: string; name: string };
+  version: { title: string };
+}
+
+interface PublicCompany {
+  id: string;
+  name: string;
+  headquartersAddress: string | null;
+}
+
+interface PublicJobsResponse {
+  items: PublicJob[];
+}
+
+interface PublicCompaniesResponse {
+  items: PublicCompany[];
+}
+
+interface JobFacets {
+  locations: Array<{ name: string; count: number }>;
+}
+
+const CANDIDATE_EMAIL = 'candidate@hiresense.life';
+const PASSWORD = 'Password123!';
+const VIEWPORT_WIDTHS = [360, 390, 430, 768, 1024, 1280, 1440, 1600, 1920] as const;
+
+function captureRuntimeIssues(page: Page) {
+  const issues: string[] = [];
+  page.on('pageerror', (error) => issues.push(`pageerror: ${error.message}`));
+  page.on('console', (message) => {
+    const text = message.text();
+    if (
+      message.type() === 'error' &&
+      !text.includes('Failed to load resource: the server responded with a status of 404')
+    )
+      issues.push(`console error: ${text}`);
+    if (message.type() === 'warning' && /Base UI:|native\s+<button>|expected a native/i.test(text))
+      issues.push(`console warning: ${text}`);
+  });
+  return issues;
+}
+
+async function expectNoHorizontalOverflow(page: Page) {
+  const overflow = await page.evaluate(() => ({
+    viewport: window.innerWidth,
+    root: document.documentElement.scrollWidth,
+    body: document.body.scrollWidth,
+  }));
+  expect(overflow.root - overflow.viewport).toBeLessThanOrEqual(1);
+  expect(overflow.body - overflow.viewport).toBeLessThanOrEqual(1);
+}
+
+async function expectTouchTarget(page: Page, locator: ReturnType<Page['getByRole']>) {
+  const box = await locator.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.width).toBeGreaterThanOrEqual(32);
+  expect(box!.height).toBeGreaterThanOrEqual(32);
+}
+
+async function expectFocusInside(page: Page, selector: string) {
+  await expect
+    .poll(() =>
+      page.evaluate((value) => {
+        const root = document.querySelector(value);
+        return !!root && !!document.activeElement && root.contains(document.activeElement);
+      }, selector),
+    )
+    .toBe(true);
+}
+
+async function loginCandidate(page: Page) {
+  await page.getByLabel('Email').fill(CANDIDATE_EMAIL);
+  await page.getByLabel('Password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+}
+
+async function publicFixture(request: APIRequestContext) {
+  const [jobsResponse, companiesResponse, facetsResponse] = await Promise.all([
+    request.get('http://localhost:4000/api/jobs?limit=1'),
+    request.get('http://localhost:4000/api/public/companies?limit=1'),
+    request.get('http://localhost:4000/api/discovery/job-facets'),
+  ]);
+  expect(jobsResponse.ok()).toBeTruthy();
+  expect(companiesResponse.ok()).toBeTruthy();
+  expect(facetsResponse.ok()).toBeTruthy();
+  const jobs = (await jobsResponse.json()) as PublicJobsResponse;
+  const companies = (await companiesResponse.json()) as PublicCompaniesResponse;
+  const facets = (await facetsResponse.json()) as JobFacets;
+  expect(jobs.items.length).toBeGreaterThan(0);
+  expect(companies.items.length).toBeGreaterThan(0);
+  expect(facets.locations.length).toBeGreaterThan(0);
+  return { job: jobs.items[0]!, company: companies.items[0]!, location: facets.locations[0]!.name };
+}
+
+test('public discovery works anonymously on desktop without Base UI warnings', async ({
+  page,
+  request,
+}) => {
+  const fixture = await publicFixture(request);
+  const issues = captureRuntimeIssues(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: /Find a job first/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Jobs' }).first()).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Companies' }).first()).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+
+  await page.goto(`/jobs?location=${encodeURIComponent(fixture.location)}`);
+  await expect(page.getByRole('heading', { name: 'Find your next opportunity' })).toBeVisible();
+  await expect(page.getByText(/published jobs/)).toBeVisible();
+  await expect(page.getByLabel('Location')).toHaveValue(fixture.location);
+  await expectNoHorizontalOverflow(page);
+
+  await page.goto(
+    '/jobs?experienceMinMonths=13&experienceMaxMonths=24&salaryCurrency=VND&salaryMin=20000000&sort=oldest',
+  );
+  await expect(page.getByRole('button', { name: /1–2 years required/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /20M\+ VND/ })).toBeVisible();
+  await expect(page.getByLabel('Sort jobs')).toContainText('Oldest first');
+  await expectNoHorizontalOverflow(page);
+
+  await page.goto(`/jobs/${fixture.job.id}`);
+  await expect(page.getByRole('heading', { name: fixture.job.version.title })).toBeVisible();
+  await expect(page.getByText(fixture.job.company.name).first()).toBeVisible();
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+    'href',
+    `https://hiresense.life/jobs/${fixture.job.id}`,
+  );
+  const jobJsonLd = JSON.parse(
+    (await page.locator('script[type="application/ld+json"]').textContent()) ?? '{}',
+  ) as { '@type'?: string; title?: string; hiringOrganization?: { name?: string } };
+  expect(jobJsonLd['@type']).toBe('JobPosting');
+  expect(jobJsonLd.title).toBe(fixture.job.version.title);
+  expect(jobJsonLd.hiringOrganization?.name).toBe(fixture.job.company.name);
+  await expect(page.getByRole('button', { name: 'Sign in to apply' })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  await page.getByRole('button', { name: 'Sign in to apply' }).click();
+  await expect(page).toHaveURL(
+    new RegExp(
+      `/login\\?returnTo=${encodeURIComponent(`/jobs/${fixture.job.id}`).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+    ),
+  );
+
+  await page.goto('/companies');
+  await expect(page.getByRole('heading', { name: 'Companies hiring now' })).toBeVisible();
+  await expect(page.getByText(/companies with active jobs/)).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+
+  if (fixture.company.headquartersAddress) {
+    const token = fixture.company.headquartersAddress
+      .split(/[ ,]+/)
+      .find((part) => part.length >= 4);
+    if (token) {
+      await page.goto(`/companies?location=${encodeURIComponent(token)}`);
+      await expect(page.getByLabel('Company location')).toHaveValue(token);
+      await expect(page.getByText(fixture.company.name).first()).toBeVisible();
+      await expectNoHorizontalOverflow(page);
+    }
+  }
+
+  await page.goto(`/companies/${fixture.company.id}`);
+  await expect(
+    page.getByRole('heading', { name: fixture.company.name, exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+    'href',
+    `https://hiresense.life/companies/${fixture.company.id}`,
+  );
+  const companyJsonLd = JSON.parse(
+    (await page.locator('script[type="application/ld+json"]').textContent()) ?? '{}',
+  ) as { '@type'?: string; name?: string };
+  expect(companyJsonLd['@type']).toBe('Organization');
+  expect(companyJsonLd.name).toBe(fixture.company.name);
+  await expect(page.getByText(/active jobs/).first()).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+
+  const jobHtml = await request.get(`http://localhost:3000/jobs/${fixture.job.id}`);
+  const companyHtml = await request.get(`http://localhost:3000/companies/${fixture.company.id}`);
+  expect(jobHtml.ok()).toBeTruthy();
+  expect(companyHtml.ok()).toBeTruthy();
+  expect(await jobHtml.text()).toContain('application/ld+json');
+  expect(await companyHtml.text()).toContain('application/ld+json');
+  expect(issues).toEqual([]);
+});
+
+test('public discovery remains usable on mobile without horizontal overflow', async ({
+  page,
+  request,
+}) => {
+  const fixture = await publicFixture(request);
+  const issues = captureRuntimeIssues(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: /Find a job first/i })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  const navTrigger = page.getByRole('button', { name: 'Open navigation' });
+  await expectTouchTarget(page, navTrigger);
+  await navTrigger.click();
+  await expect(page.getByRole('heading', { name: 'HireSense' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Jobs' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Companies' })).toBeVisible();
+  await expectFocusInside(page, '[data-slot="sheet-content"]');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { name: 'HireSense' })).toBeHidden();
+  await expect(navTrigger).toBeFocused();
+
+  await page.goto('/jobs');
+  const filterTrigger = page.getByRole('button', { name: /Filters/ });
+  await expectTouchTarget(page, filterTrigger);
+  await filterTrigger.click();
+  await expect(page.getByRole('heading', { name: 'Filter jobs' })).toBeVisible();
+  await expect(
+    page.locator('[data-slot="sheet-content"]').getByRole('combobox').first(),
+  ).toBeVisible();
+  await expectFocusInside(page, '[data-slot="sheet-content"]');
+  await expectNoHorizontalOverflow(page);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { name: 'Filter jobs' })).toBeHidden();
+  await expect(filterTrigger).toBeFocused();
+
+  await page.goto(`/jobs/${fixture.job.id}`);
+  await expect(page.getByRole('heading', { name: fixture.job.version.title })).toBeVisible();
+  const apply = page.getByRole('button', { name: 'Sign in to apply' });
+  await expect(apply).toBeVisible();
+  await expectTouchTarget(page, apply);
+  await expectNoHorizontalOverflow(page);
+
+  await page.goto(`/companies/${fixture.company.id}`);
+  await expect(
+    page.getByRole('heading', { name: fixture.company.name, exact: true }),
+  ).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  expect(issues).toEqual([]);
+});
+
+test('public discovery stays overflow-safe across accepted responsive widths and dark mode', async ({
+  page,
+}) => {
+  const issues = captureRuntimeIssues(page);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  for (const width of VIEWPORT_WIDTHS) {
+    await page.setViewportSize({ width, height: width < 768 ? 844 : 900 });
+    for (const path of ['/', '/jobs', '/companies']) {
+      await page.goto(path);
+      await expectNoHorizontalOverflow(page);
+    }
+  }
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  expect(issues).toEqual([]);
+});
+
+test('candidate login returns to the canonical public job with private apply controls', async ({
+  page,
+  request,
+}) => {
+  const fixture = await publicFixture(request);
+  const issues = captureRuntimeIssues(page);
+  await page.goto(`/jobs/${fixture.job.id}`);
+  await page.getByRole('button', { name: 'Sign in to apply' }).click();
+  await expect(page).toHaveURL(/\/login\?returnTo=/);
+  await loginCandidate(page);
+  await expect(page).toHaveURL(new RegExp(`/jobs/${fixture.job.id}$`));
+  await expect(page.getByLabel('Resume version')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Submit application' })).toBeVisible();
+  expect(issues).toEqual([]);
+});

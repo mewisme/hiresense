@@ -51,6 +51,11 @@ export interface PublicJobVersionsQuery {
   employmentType?: string;
   workplaceType?: string;
   skillId?: string;
+  experienceMinMonths?: number;
+  experienceMaxMonths?: number;
+  salaryCurrency?: string;
+  salaryMin?: number;
+  sort?: 'latest' | 'oldest';
   now: Date;
   skip: number;
   take: number;
@@ -217,7 +222,10 @@ export class JobVersionsRepository {
           orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
         },
       },
-      orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
+      orderBy:
+        query.sort === 'oldest'
+          ? [{ publishedAt: 'asc' }, { createdAt: 'asc' }]
+          : [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
       skip: query.skip,
       take: query.take,
     });
@@ -539,6 +547,23 @@ export class JobVersionsRepository {
       ...(query.workplaceType ? { workplaceType: query.workplaceType } : {}),
       ...(query.skillId
         ? { skills: { some: { skill: { publicId: query.skillId } } } }
+        : {}),
+      ...(query.experienceMinMonths !== undefined ||
+      query.experienceMaxMonths !== undefined
+        ? {
+            experienceMinMonths: {
+              ...(query.experienceMinMonths !== undefined
+                ? { gte: query.experienceMinMonths }
+                : {}),
+              ...(query.experienceMaxMonths !== undefined
+                ? { lte: query.experienceMaxMonths }
+                : {}),
+            },
+          }
+        : {}),
+      ...(query.salaryCurrency ? { salaryCurrency: query.salaryCurrency } : {}),
+      ...(query.salaryMin !== undefined
+        ? { salaryMin: { gte: query.salaryMin } }
         : {}),
     };
   }

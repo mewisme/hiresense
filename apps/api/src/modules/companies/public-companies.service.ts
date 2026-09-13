@@ -12,6 +12,7 @@ export class PublicCompaniesService {
       this.companiesRepository.findPublicPage({
         q: query.q,
         industryId: query.industryId,
+        location: query.location,
         now,
         skip: (query.page - 1) * query.limit,
         take: query.limit,
@@ -19,6 +20,7 @@ export class PublicCompaniesService {
       this.companiesRepository.countPublic({
         q: query.q,
         industryId: query.industryId,
+        location: query.location,
         now,
       }),
     ]);

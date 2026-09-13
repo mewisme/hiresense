@@ -81,19 +81,25 @@ function CompanyCard({ company }: { company: PublicCompany }) {
 
 function CompanySearchForm({
   initialQuery,
+  initialLocation,
   onSubmit,
 }: {
   initialQuery: string;
-  onSubmit: (query: string) => void;
+  initialLocation: string;
+  onSubmit: (query: string, location: string) => void;
 }) {
   const [query, setQuery] = useState(initialQuery);
+  const [location, setLocation] = useState(initialLocation);
   function submit(event: FormEvent) {
     event.preventDefault();
-    onSubmit(query);
+    onSubmit(query, location);
   }
   return (
-    <form onSubmit={submit} className="flex gap-2">
-      <div className="relative flex-1">
+    <form
+      onSubmit={submit}
+      className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)_auto]"
+    >
+      <div className="relative">
         <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
         <Input
           className="h-9 pl-8"
@@ -101,6 +107,16 @@ function CompanySearchForm({
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Search companies"
           aria-label="Search companies"
+        />
+      </div>
+      <div className="relative">
+        <MapPin className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+        <Input
+          className="h-9 pl-8"
+          value={location}
+          onChange={(event) => setLocation(event.target.value)}
+          placeholder="Headquarters"
+          aria-label="Company location"
         />
       </div>
       <Button type="submit">
@@ -197,11 +213,12 @@ export function CompaniesListView({
           Explore public company profiles and their active HireSense jobs without signing in.
         </p>
       </div>
-      <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_320px]">
         <CompanySearchForm
-          key={searchParams.get('q') ?? ''}
+          key={`${searchParams.get('q') ?? ''}|${searchParams.get('location') ?? ''}`}
           initialQuery={searchParams.get('q') ?? ''}
-          onSubmit={(query) => updateParams({ q: query })}
+          initialLocation={searchParams.get('location') ?? ''}
+          onSubmit={(query, location) => updateParams({ q: query, location })}
         />
         <Select
           value={industryId || '__all__'}
@@ -209,7 +226,7 @@ export function CompaniesListView({
             updateParams({ industryId: value === '__all__' ? null : value })
           }
         >
-          <SelectTrigger className="w-full">
+          <SelectTrigger className="w-full" aria-label="Company industry">
             <SelectValue>
               {(value) =>
                 value === '__all__'

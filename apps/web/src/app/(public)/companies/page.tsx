@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 
 function queryStringFrom(searchParams: Record<string, string | string[] | undefined>) {
   const params = new URLSearchParams();
-  for (const key of ['q', 'industryId', 'page'] as const) {
+  for (const key of ['q', 'industryId', 'location', 'page'] as const) {
     const value = searchParams[key];
     const first = Array.isArray(value) ? value[0] : value;
     if (first?.trim()) params.set(key, first.trim());

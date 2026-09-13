@@ -31,6 +31,7 @@ export interface UpdateCompanyInput {
 export interface PublicCompaniesQuery {
   q?: string;
   industryId?: string;
+  location?: string;
   now: Date;
   skip?: number;
   take?: number;
@@ -161,6 +162,14 @@ export class CompaniesRepository {
               some: {
                 industry: { publicId: query.industryId, isActive: true },
               },
+            },
+          }
+        : {}),
+      ...(query.location
+        ? {
+            headquartersAddress: {
+              contains: query.location,
+              mode: 'insensitive',
             },
           }
         : {}),

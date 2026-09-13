@@ -64,6 +64,7 @@ describe('PublicCompaniesService', () => {
     const result = await service.list({
       q: 'acme',
       industryId: '01K50M2IND12',
+      location: 'Hanoi',
       page: 2,
       limit: 10,
     });
@@ -71,8 +72,17 @@ describe('PublicCompaniesService', () => {
       expect.objectContaining({
         q: 'acme',
         industryId: '01K50M2IND12',
+        location: 'Hanoi',
         skip: 10,
         take: 10,
+        now: expect.any(Date),
+      }),
+    );
+    expect(mocks.countPublic).toHaveBeenCalledWith(
+      expect.objectContaining({
+        q: 'acme',
+        industryId: '01K50M2IND12',
+        location: 'Hanoi',
         now: expect.any(Date),
       }),
     );

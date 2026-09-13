@@ -19,6 +19,11 @@ const QUERY_KEYS = [
   'employmentType',
   'workplaceType',
   'skillId',
+  'experienceMinMonths',
+  'experienceMaxMonths',
+  'salaryCurrency',
+  'salaryMin',
+  'sort',
   'page',
 ] as const;
 

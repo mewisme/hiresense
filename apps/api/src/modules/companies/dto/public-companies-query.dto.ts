@@ -23,6 +23,14 @@ export class PublicCompaniesQueryDto {
   industryId?: string;
 
   @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim() || undefined : value,
+  )
+  @IsString()
+  @MaxLength(120)
+  location?: string;
+
+  @IsOptional()
   @Transform(({ value }) => (value === undefined ? 1 : Number(value)))
   @IsInt()
   @Min(1)

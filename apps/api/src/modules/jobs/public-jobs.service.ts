@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PublicJobsQueryDto } from './dto/public-jobs-query.dto';
 import { JobVersionsRepository } from './repositories/job-versions.repository';
 import { JobsRepository } from './repositories/jobs.repository';
@@ -11,6 +15,18 @@ export class PublicJobsService {
   ) {}
 
   async list(query: PublicJobsQueryDto) {
+    if (
+      query.experienceMinMonths !== undefined &&
+      query.experienceMaxMonths !== undefined &&
+      query.experienceMinMonths > query.experienceMaxMonths
+    )
+      throw new BadRequestException(
+        'experienceMinMonths must be less than or equal to experienceMaxMonths',
+      );
+    if (query.salaryMin !== undefined && !query.salaryCurrency)
+      throw new BadRequestException(
+        'salaryCurrency is required when salaryMin is provided',
+      );
     const page = query.page;
     const limit = query.limit;
     const skip = (page - 1) * limit;
@@ -22,6 +38,11 @@ export class PublicJobsService {
       employmentType: query.employmentType,
       workplaceType: query.workplaceType,
       skillId: query.skillId,
+      experienceMinMonths: query.experienceMinMonths,
+      experienceMaxMonths: query.experienceMaxMonths,
+      salaryCurrency: query.salaryCurrency,
+      salaryMin: query.salaryMin,
+      sort: query.sort,
       now: new Date(),
       skip,
       take: limit,

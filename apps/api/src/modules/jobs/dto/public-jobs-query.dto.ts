@@ -1,8 +1,10 @@
 import { Transform } from 'class-transformer';
 import {
   IsInt,
+  IsIn,
   IsOptional,
   IsString,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -53,6 +55,42 @@ export class PublicJobsQueryDto {
   @IsOptional()
   @IsPublicId()
   skillId?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined ? undefined : Number(value)))
+  @IsInt()
+  @Min(0)
+  @Max(600)
+  experienceMinMonths?: number;
+
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined ? undefined : Number(value)))
+  @IsInt()
+  @Min(0)
+  @Max(600)
+  experienceMaxMonths?: number;
+
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() || undefined : value,
+  )
+  @IsString()
+  @Matches(/^[A-Z]{3}$/)
+  salaryCurrency?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined ? undefined : Number(value)))
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000_000)
+  salaryMin?: number;
+
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() || undefined : value,
+  )
+  @IsIn(['latest', 'oldest'])
+  sort: 'latest' | 'oldest' = 'latest';
 
   @IsOptional()
   @Transform(({ value }) => (value === undefined ? 1 : Number(value)))
