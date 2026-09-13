@@ -130,7 +130,7 @@ export function ProfileView() {
   if (loading)
     return (
       <div className="mx-auto w-full max-w-4xl space-y-6">
-        <Skeleton className="h-16 w-80" />
+        <Skeleton className="h-16 w-80 max-w-full" />
         <Skeleton className="h-[420px]" />
       </div>
     );

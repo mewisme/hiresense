@@ -96,7 +96,7 @@ export function AdminUsersView() {
               }
             }}
           >
-            <SelectTrigger className="w-56" aria-label="Filter users by status">
+            <SelectTrigger className="w-full sm:w-56" aria-label="Filter users by status">
               <SelectValue>{(value) => (value === 'ALL' ? 'All statuses' : value)}</SelectValue>
             </SelectTrigger>
             <SelectContent>

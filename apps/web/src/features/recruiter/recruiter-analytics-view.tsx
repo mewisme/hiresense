@@ -155,9 +155,9 @@ export function RecruiterAnalyticsView({ companyId }: { companyId: string }) {
         title="Recruiting analytics"
         description="Company-scoped signals for pipeline prioritization, job maintenance, analysis coverage, and operational follow-up. No candidate identity is exposed in this view."
         action={
-          <div className="flex items-center gap-2">
+          <div className="grid w-full gap-2 sm:flex sm:w-auto sm:items-center">
             <Select value={String(days)} onValueChange={(value) => value && setDays(Number(value))}>
-              <SelectTrigger aria-label="Analytics window" className="w-40">
+              <SelectTrigger aria-label="Analytics window" className="w-full sm:w-40">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

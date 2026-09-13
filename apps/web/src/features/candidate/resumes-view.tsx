@@ -166,7 +166,7 @@ export function ResumesView() {
   if (loading)
     return (
       <div className="space-y-6">
-        <Skeleton className="h-16 w-80" />
+        <Skeleton className="h-16 w-80 max-w-full" />
         <div className="grid gap-6 xl:grid-cols-[360px_1fr]">
           <Skeleton className="h-72" />
           <Skeleton className="h-72" />

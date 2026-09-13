@@ -85,7 +85,7 @@ export function AdminCompaniesView() {
               }
             }}
           >
-            <SelectTrigger className="w-48" aria-label="Filter companies by status">
+            <SelectTrigger className="w-full sm:w-48" aria-label="Filter companies by status">
               <SelectValue>{(value) => (value === 'ALL' ? 'All statuses' : value)}</SelectValue>
             </SelectTrigger>
             <SelectContent>

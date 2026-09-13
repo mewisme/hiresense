@@ -155,7 +155,7 @@ export function ApplicantsListView({ companyId, jobId }: { companyId: string; jo
         title="Applicants"
         description="Review candidates, filter the pipeline, and optionally prioritize compatible matching results without changing recruiter control."
         action={
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end">
             <Select
               value={stageId || 'ALL'}
               onValueChange={(value) => {
@@ -164,7 +164,7 @@ export function ApplicantsListView({ companyId, jobId }: { companyId: string; jo
                 setPage(1);
               }}
             >
-              <SelectTrigger className="w-44" aria-label="Filter by stage">
+              <SelectTrigger className="w-full sm:w-44" aria-label="Filter by stage">
                 <SelectValue>
                   {(value) =>
                     value === 'ALL'
@@ -191,7 +191,7 @@ export function ApplicantsListView({ companyId, jobId }: { companyId: string; jo
                 setPage(1);
               }}
             >
-              <SelectTrigger className="w-44" aria-label="Filter by job version">
+              <SelectTrigger className="w-full sm:w-44" aria-label="Filter by job version">
                 <SelectValue>
                   {(value) =>
                     value === 'ALL'
@@ -215,7 +215,7 @@ export function ApplicantsListView({ companyId, jobId }: { companyId: string; jo
               </SelectContent>
             </Select>
             <Select value={sortMode} onValueChange={changeSort}>
-              <SelectTrigger className="w-48" aria-label="Sort applicants">
+              <SelectTrigger className="w-full sm:w-48" aria-label="Sort applicants">
                 <SelectValue>
                   {(value) =>
                     value === 'APPLIED_DESC'

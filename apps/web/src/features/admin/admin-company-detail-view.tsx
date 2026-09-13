@@ -68,7 +68,7 @@ export function AdminCompanyDetailView({ companyId }: { companyId: string }) {
   if (!company && !error)
     return (
       <div className="space-y-6">
-        <Skeleton className="h-16 w-96" />
+        <Skeleton className="h-16 w-96 max-w-full" />
         <Skeleton className="h-72" />
       </div>
     );
@@ -79,7 +79,7 @@ export function AdminCompanyDetailView({ companyId }: { companyId: string }) {
         title={company?.name ?? 'Company'}
         description="Inspect company lifecycle state and membership authorization metadata."
         action={
-          <div className="flex items-center gap-2">
+          <div className="grid w-full gap-2 sm:flex sm:w-auto sm:items-center">
             {company ? (
               <CompanyStatusAction
                 company={company}

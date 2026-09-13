@@ -61,7 +61,7 @@ export function JobsManageView({ companyId }: { companyId: string }) {
   if (loading)
     return (
       <div className="space-y-6">
-        <Skeleton className="h-16 w-72" />
+        <Skeleton className="h-16 w-72 max-w-full" />
         <Skeleton className="h-72" />
       </div>
     );

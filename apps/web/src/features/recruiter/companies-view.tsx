@@ -108,7 +108,7 @@ export function CompaniesView() {
   if (loading)
     return (
       <div className="space-y-6">
-        <Skeleton className="h-16 w-80" />
+        <Skeleton className="h-16 w-80 max-w-full" />
         <div className="grid gap-6 xl:grid-cols-[minmax(420px,0.9fr)_1.1fr]">
           <Skeleton className="h-[720px]" />
           <Skeleton className="h-72" />

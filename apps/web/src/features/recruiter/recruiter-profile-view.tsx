@@ -92,7 +92,7 @@ export function RecruiterProfileView() {
   if (loading)
     return (
       <div className="mx-auto w-full max-w-3xl space-y-6">
-        <Skeleton className="h-16 w-80" />
+        <Skeleton className="h-16 w-80 max-w-full" />
         <Skeleton className="h-72" />
       </div>
     );

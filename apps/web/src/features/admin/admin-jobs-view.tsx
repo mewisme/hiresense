@@ -82,7 +82,7 @@ export function AdminJobsView() {
               }
             }}
           >
-            <SelectTrigger className="w-48" aria-label="Filter jobs by status">
+            <SelectTrigger className="w-full sm:w-48" aria-label="Filter jobs by status">
               <SelectValue>{(value) => (value === 'ALL' ? 'All statuses' : value)}</SelectValue>
             </SelectTrigger>
             <SelectContent>

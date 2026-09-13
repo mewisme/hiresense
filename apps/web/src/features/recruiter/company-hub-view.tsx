@@ -121,7 +121,7 @@ export function CompanyHubView({ companyId }: { companyId: string }) {
   if (loading)
     return (
       <div className="space-y-6">
-        <Skeleton className="h-16 w-80" />
+        <Skeleton className="h-16 w-80 max-w-full" />
         <Skeleton className="h-72" />
         <Skeleton className="h-72" />
       </div>

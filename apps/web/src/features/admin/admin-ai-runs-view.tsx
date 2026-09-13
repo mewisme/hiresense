@@ -76,7 +76,7 @@ export function AdminAiRunsView() {
         title="AI runs"
         description="Inspect pipeline status and failure metadata without exposing resume text, model output, embeddings, or match scores."
         action={
-          <div className="flex gap-2">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
             <Select
               value={type || 'ALL'}
               onValueChange={(value) => {
@@ -86,7 +86,7 @@ export function AdminAiRunsView() {
                 }
               }}
             >
-              <SelectTrigger className="w-52" aria-label="Filter AI runs by type">
+              <SelectTrigger className="w-full sm:w-52" aria-label="Filter AI runs by type">
                 <SelectValue>{(value) => (value === 'ALL' ? 'All run types' : value)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -107,7 +107,7 @@ export function AdminAiRunsView() {
                 }
               }}
             >
-              <SelectTrigger className="w-44" aria-label="Filter AI runs by status">
+              <SelectTrigger className="w-full sm:w-44" aria-label="Filter AI runs by status">
                 <SelectValue>{(value) => (value === 'ALL' ? 'All statuses' : value)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
