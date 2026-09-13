@@ -40,6 +40,7 @@ import type {
 import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
 
 type SortMode = 'APPLIED_DESC' | 'APPLIED_ASC' | 'MATCH_DESC' | 'MATCH_ASC';
+type RecruiterApplicationItem = RecruiterApplicationsResponse['items'][number];
 
 const RANKING_WARNING_LABELS: Record<RecruiterRankingWarning, string> = {
   NO_MATCH_RESULT: 'Run matching to rank',
@@ -57,6 +58,67 @@ function isMatchSort(sortMode: SortMode) {
 
 function rankingWarningLabel(warnings: RecruiterRankingWarning[]) {
   return warnings.length > 0 ? RANKING_WARNING_LABELS[warnings[0]!] : 'No compatible score';
+}
+
+function ApplicantIdentity({ item }: { item: RecruiterApplicationItem }) {
+  const initials = item.candidate.fullName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join('')
+    .toUpperCase();
+  return (
+    <div className="flex min-w-0 items-center gap-3">
+      <Avatar size="sm">
+        <AvatarFallback>{initials}</AvatarFallback>
+      </Avatar>
+      <div className="min-w-0">
+        <div className="truncate font-medium">{item.candidate.fullName}</div>
+        <div className="truncate text-xs text-muted-foreground">
+          {item.candidate.headline ?? 'Candidate'}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RankingSummary({ item }: { item: RecruiterApplicationItem }) {
+  const evidence = item.ranking.evidenceSummary?.requiredSkills ?? null;
+  const degraded =
+    item.ranking.warnings.includes('COMPONENT_UNAVAILABLE') ||
+    item.ranking.warnings.includes('COMPONENT_UNKNOWN');
+  if (!item.ranking.rankable || item.ranking.score == null)
+    return (
+      <div className="space-y-1">
+        <Badge variant="outline">Not ranked</Badge>
+        <div className="text-xs text-muted-foreground">
+          {rankingWarningLabel(item.ranking.warnings)}
+        </div>
+      </div>
+    );
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className="font-medium tabular-nums"
+          aria-label={`Match score ${item.ranking.score.toFixed(1)}`}
+        >
+          {item.ranking.score.toFixed(1)}
+        </span>
+        {degraded ? <Badge variant="secondary">Partial signals</Badge> : null}
+      </div>
+      {evidence && evidence.total > 0 ? (
+        <div className="text-xs text-muted-foreground">
+          {evidence.matched}/{evidence.total} required matched
+          {evidence.partial > 0 ? `, ${evidence.partial} partial` : ''}
+          {evidence.missing > 0 ? `, ${evidence.missing} missing` : ''}
+          {evidence.unknown > 0 ? `, ${evidence.unknown} unknown` : ''}
+        </div>
+      ) : (
+        <div className="text-xs text-muted-foreground">No required skill signals</div>
+      )}
+    </div>
+  );
 }
 
 export function ApplicantsListView({ companyId, jobId }: { companyId: string; jobId: string }) {
@@ -269,44 +331,64 @@ export function ApplicantsListView({ companyId, jobId }: { companyId: string; jo
         </Empty>
       ) : null}
       {!loading && !error && items.length > 0 ? (
-        <div className="overflow-hidden rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Candidate</TableHead>
-                <TableHead>Resume</TableHead>
-                <TableHead>Applied</TableHead>
-                <TableHead>Stage</TableHead>
-                <TableHead>Match</TableHead>
-                <TableHead className="text-right">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((item) => {
-                const initials = item.candidate.fullName
-                  .split(/\s+/)
-                  .slice(0, 2)
-                  .map((part) => part[0])
-                  .join('')
-                  .toUpperCase();
-                const evidence = item.ranking.evidenceSummary?.requiredSkills ?? null;
-                const degraded =
-                  item.ranking.warnings.includes('COMPONENT_UNAVAILABLE') ||
-                  item.ranking.warnings.includes('COMPONENT_UNKNOWN');
-                return (
+        <>
+          <div className="grid gap-3 md:hidden">
+            {items.map((item) => (
+              <div key={item.id} className="rounded-lg border p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <ApplicantIdentity item={item} />
+                  <Badge variant="outline">{item.currentStage.name}</Badge>
+                </div>
+                <div className="mt-4 grid grid-cols-2 gap-3 border-t pt-3 text-xs">
+                  <div>
+                    <div className="text-muted-foreground">Resume</div>
+                    <div className="mt-1 font-medium">
+                      {item.resumeVersion.resume.name} · v{item.resumeVersion.versionNo}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-muted-foreground">Applied</div>
+                    <div className="mt-1 font-medium">
+                      {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
+                        new Date(item.appliedAt),
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-3 rounded-md bg-muted/40 p-3">
+                  <RankingSummary item={item} />
+                </div>
+                <Button
+                  nativeButton={false}
+                  size="sm"
+                  variant="outline"
+                  className="mt-3 w-full"
+                  render={
+                    <Link href={`/recruiter/companies/${companyId}/applications/${item.id}`} />
+                  }
+                >
+                  Review applicant
+                </Button>
+              </div>
+            ))}
+          </div>
+          <div className="hidden overflow-hidden rounded-lg border md:block">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Candidate</TableHead>
+                  <TableHead>Resume</TableHead>
+                  <TableHead>Applied</TableHead>
+                  <TableHead>Stage</TableHead>
+                  <TableHead>Match</TableHead>
+                  <TableHead className="text-right">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {items.map((item) => (
                   <TableRow key={item.id}>
                     <TableCell>
-                      <div className="flex items-center gap-3">
-                        <Avatar size="sm">
-                          <AvatarFallback>{initials}</AvatarFallback>
-                        </Avatar>
-                        <div>
-                          <div className="font-medium">{item.candidate.fullName}</div>
-                          <div className="text-xs text-muted-foreground">
-                            {item.candidate.headline ?? 'Candidate'}
-                          </div>
-                        </div>
-                      </div>
+                      <ApplicantIdentity item={item} />
                     </TableCell>
                     <TableCell>
                       {item.resumeVersion.resume.name} · v{item.resumeVersion.versionNo}
@@ -320,38 +402,7 @@ export function ApplicantsListView({ companyId, jobId }: { companyId: string; jo
                       <Badge variant="outline">{item.currentStage.name}</Badge>
                     </TableCell>
                     <TableCell>
-                      {item.ranking.rankable && item.ranking.score != null ? (
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className="font-medium tabular-nums"
-                              aria-label={`Match score ${item.ranking.score.toFixed(1)}`}
-                            >
-                              {item.ranking.score.toFixed(1)}
-                            </span>
-                            {degraded ? <Badge variant="secondary">Partial signals</Badge> : null}
-                          </div>
-                          {evidence && evidence.total > 0 ? (
-                            <div className="text-xs text-muted-foreground">
-                              {evidence.matched}/{evidence.total} required matched
-                              {evidence.partial > 0 ? `, ${evidence.partial} partial` : ''}
-                              {evidence.missing > 0 ? `, ${evidence.missing} missing` : ''}
-                              {evidence.unknown > 0 ? `, ${evidence.unknown} unknown` : ''}
-                            </div>
-                          ) : (
-                            <div className="text-xs text-muted-foreground">
-                              No required skill signals
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="space-y-1">
-                          <Badge variant="outline">Not ranked</Badge>
-                          <div className="text-xs text-muted-foreground">
-                            {rankingWarningLabel(item.ranking.warnings)}
-                          </div>
-                        </div>
-                      )}
+                      <RankingSummary item={item} />
                     </TableCell>
                     <TableCell className="text-right">
                       <Button
@@ -368,11 +419,11 @@ export function ApplicantsListView({ companyId, jobId }: { companyId: string; jo
                       </Button>
                     </TableCell>
                   </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </>
       ) : null}
       {!loading && !error && pagination && pagination.total > 0 ? (
         <div className="flex flex-col gap-3 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:gap-4">

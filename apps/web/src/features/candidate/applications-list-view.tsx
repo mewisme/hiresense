@@ -97,45 +97,79 @@ export function ApplicationsListView() {
         </Empty>
       ) : null}
       {!loading && !error && items.length > 0 ? (
-        <div className="overflow-hidden rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Role</TableHead>
-                <TableHead>Company</TableHead>
-                <TableHead>Applied</TableHead>
-                <TableHead>Stage</TableHead>
-                <TableHead className="text-right">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell className="font-medium">{item.jobVersion.title}</TableCell>
-                  <TableCell>{item.job.company.name}</TableCell>
-                  <TableCell>
+        <>
+          <div className="grid gap-3 md:hidden">
+            {items.map((item) => (
+              <div key={item.id} className="rounded-lg border p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-medium">{item.jobVersion.title}</div>
+                    <div className="mt-1 text-sm text-muted-foreground">
+                      {item.job.company.name}
+                    </div>
+                  </div>
+                  <Badge variant="outline">{item.currentStage.name}</Badge>
+                </div>
+                <div className="mt-4 flex flex-col gap-3 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
+                  <span className="text-xs text-muted-foreground">
+                    Applied{' '}
                     {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
                       new Date(item.appliedAt),
                     )}
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="outline">{item.currentStage.name}</Badge>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      nativeButton={false}
-                      size="sm"
-                      variant="ghost"
-                      render={<Link href={`/candidate/applications/${item.id}`} />}
-                    >
-                      View
-                    </Button>
-                  </TableCell>
+                  </span>
+                  <Button
+                    nativeButton={false}
+                    size="sm"
+                    variant="outline"
+                    className="w-full sm:w-auto"
+                    render={<Link href={`/candidate/applications/${item.id}`} />}
+                  >
+                    View application
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="hidden overflow-hidden rounded-lg border md:block">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Role</TableHead>
+                  <TableHead>Company</TableHead>
+                  <TableHead>Applied</TableHead>
+                  <TableHead>Stage</TableHead>
+                  <TableHead className="text-right">Action</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+              </TableHeader>
+              <TableBody>
+                {items.map((item) => (
+                  <TableRow key={item.id}>
+                    <TableCell className="font-medium">{item.jobVersion.title}</TableCell>
+                    <TableCell>{item.job.company.name}</TableCell>
+                    <TableCell>
+                      {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
+                        new Date(item.appliedAt),
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline">{item.currentStage.name}</Badge>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        nativeButton={false}
+                        size="sm"
+                        variant="ghost"
+                        render={<Link href={`/candidate/applications/${item.id}`} />}
+                      >
+                        View
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </>
       ) : null}
     </div>
   );
