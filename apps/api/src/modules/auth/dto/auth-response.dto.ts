@@ -1,6 +1,7 @@
 export interface AuthUserResponse {
   id: string;
   email: string;
+  avatarUrl: string | null;
   roles: string[];
 }
 

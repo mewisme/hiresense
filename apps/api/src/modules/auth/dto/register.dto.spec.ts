@@ -22,7 +22,6 @@ describe('RegisterDto', () => {
       {
         email: '  User@Example.COM ',
         password: 'StrongPassword123!',
-        role: 'CANDIDATE',
       },
       metadata,
     );
@@ -30,13 +29,13 @@ describe('RegisterDto', () => {
     expect(result.email).toBe('user@example.com');
   });
 
-  it('should reject ADMIN registration', async () => {
+  it('should reject caller-selected roles', async () => {
     await expect(
       pipe.transform(
         {
           email: 'admin@example.com',
           password: 'StrongPassword123!',
-          role: 'ADMIN',
+          role: 'RECRUITER',
         },
         metadata,
       ),
@@ -49,7 +48,6 @@ describe('RegisterDto', () => {
         {
           email: 'candidate@example.com',
           password: 'short',
-          role: 'CANDIDATE',
         },
         metadata,
       ),
@@ -62,7 +60,6 @@ describe('RegisterDto', () => {
         {
           email: 'candidate@example.com',
           password: 'StrongPassword123!',
-          role: 'CANDIDATE',
           isAdmin: true,
         },
         metadata,

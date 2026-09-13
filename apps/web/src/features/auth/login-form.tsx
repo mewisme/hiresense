@@ -13,21 +13,14 @@ import {
 } from '@hiresense/ui/components/card';
 import { Field, FieldGroup, FieldLabel } from '@hiresense/ui/components/field';
 import { Input } from '@hiresense/ui/components/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@hiresense/ui/components/select';
 import { Spinner } from '@hiresense/ui/components/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@hiresense/ui/components/tabs';
 import {
   hasRole,
   login,
   register,
+  resendEmailVerification,
   type AuthSession,
-  type RegistrationRole,
 } from '@/lib/api-client';
 
 type AuthMode = 'login' | 'register';
@@ -48,8 +41,11 @@ export function LoginForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [role, setRole] = useState<RegistrationRole>('CANDIDATE');
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [registrationEmailSent, setRegistrationEmailSent] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [resent, setResent] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   function redirectAfterAuth(session: AuthSession) {
@@ -68,6 +64,7 @@ export function LoginForm() {
     const next = getDefaultMode(nextMode);
     setMode(next);
     setError(null);
+    setPendingEmail(null);
     const params = new URLSearchParams(searchParams.toString());
     if (next === 'register') params.set('mode', 'register');
     else params.delete('mode');
@@ -84,14 +81,80 @@ export function LoginForm() {
     setSubmitting(true);
     setError(null);
     try {
-      const session =
-        mode === 'register' ? await register(email, password, role) : await login(email, password);
-      redirectAfterAuth(session);
+      if (mode === 'register') {
+        const result = await register(email, password);
+        setPendingEmail(result.email);
+        setRegistrationEmailSent(result.emailSent);
+        return;
+      }
+      redirectAfterAuth(await login(email, password));
     } catch (authError) {
       setError(authError instanceof Error ? authError.message : 'Unable to continue.');
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function resend() {
+    if (!pendingEmail) return;
+    setResending(true);
+    setError(null);
+    try {
+      await resendEmailVerification(pendingEmail);
+      setResent(true);
+    } catch (sendError) {
+      setError(
+        sendError instanceof Error ? sendError.message : 'Unable to resend verification email.',
+      );
+    } finally {
+      setResending(false);
+    }
+  }
+
+  if (pendingEmail) {
+    return (
+      <Card>
+        <CardHeader className="text-center">
+          <CardTitle className="text-xl">
+            <h1>Check your email</h1>
+          </CardTitle>
+          <CardDescription>Verify {pendingEmail} before signing in.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          {!registrationEmailSent ? (
+            <Alert variant="destructive">
+              <AlertTitle>Verification email was not delivered</AlertTitle>
+              <AlertDescription>
+                Use resend after email delivery is configured or available again.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {resent ? (
+            <Alert>
+              <AlertTitle>Verification email sent</AlertTitle>
+              <AlertDescription>Check your inbox for a new verification link.</AlertDescription>
+            </Alert>
+          ) : null}
+          {error ? (
+            <Alert variant="destructive">
+              <AlertTitle>Unable to resend</AlertTitle>
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
+          <Button onClick={() => changeMode('login')}>Back to sign in</Button>
+          <Button variant="outline" onClick={resend} disabled={resending}>
+            {resending ? (
+              <>
+                <Spinner />
+                Sending
+              </>
+            ) : (
+              'Resend verification email'
+            )}
+          </Button>
+        </CardContent>
+      </Card>
+    );
   }
 
   return (
@@ -100,7 +163,7 @@ export function LoginForm() {
         <CardTitle className="text-xl">
           <h1>Open HireSense</h1>
         </CardTitle>
-        <CardDescription>Sign in or create an account to access your workspace.</CardDescription>
+        <CardDescription>Sign in or create a candidate account.</CardDescription>
       </CardHeader>
       <CardContent>
         <Tabs value={mode} onValueChange={changeMode}>
@@ -123,23 +186,6 @@ export function LoginForm() {
                     onChange={(event) => setEmail(event.target.value)}
                   />
                 </Field>
-                {mode === 'register' ? (
-                  <Field>
-                    <FieldLabel htmlFor="role">Account type</FieldLabel>
-                    <Select
-                      value={role}
-                      onValueChange={(value) => setRole(value as RegistrationRole)}
-                    >
-                      <SelectTrigger id="role" className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="CANDIDATE">Candidate</SelectItem>
-                        <SelectItem value="RECRUITER">Recruiter</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                ) : null}
                 <Field>
                   <FieldLabel htmlFor="password">Password</FieldLabel>
                   <Input

@@ -2,8 +2,16 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Bookmark, BriefcaseBusiness, Building2, Menu, Search, Sparkles } from 'lucide-react';
-import { Avatar, AvatarFallback } from '@hiresense/ui/components/avatar';
+import {
+  Bookmark,
+  BriefcaseBusiness,
+  Building2,
+  Menu,
+  Search,
+  Settings,
+  Sparkles,
+} from 'lucide-react';
+import { Avatar, AvatarFallback, AvatarImage } from '@hiresense/ui/components/avatar';
 import { Button } from '@hiresense/ui/components/button';
 import {
   DropdownMenu,
@@ -143,6 +151,9 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
           render={<Button variant="ghost" size="icon" aria-label="Open account menu" />}
         >
           <Avatar size="sm">
+            {session.user.avatarUrl ? (
+              <AvatarImage src={session.user.avatarUrl} alt="Account avatar" />
+            ) : null}
             <AvatarFallback>{initials}</AvatarFallback>
           </Avatar>
         </DropdownMenuTrigger>
@@ -165,6 +176,10 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
                 <DropdownMenuItem render={<Link href="/candidate/saved-jobs" />}>
                   <Bookmark />
                   Saved jobs
+                </DropdownMenuItem>
+                <DropdownMenuItem render={<Link href="/candidate/settings" />}>
+                  <Settings />
+                  Settings
                 </DropdownMenuItem>
               </>
             ) : null}

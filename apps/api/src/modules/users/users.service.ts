@@ -43,6 +43,7 @@ export class UsersService {
       email: string;
       passwordHash: string;
       roleCode: 'CANDIDATE' | 'RECRUITER';
+      status?: string;
     },
     tx: Prisma.TransactionClient,
   ): Promise<UserWithRoles> {
@@ -59,6 +60,7 @@ export class UsersService {
         {
           email: input.email,
           passwordHash: input.passwordHash,
+          status: input.status,
         },
         tx,
       );
@@ -92,10 +94,19 @@ export class UsersService {
     }
   }
 
+  markEmailVerified(id: bigint, tx: Prisma.TransactionClient) {
+    return this.usersRepository.markEmailVerified(id, tx);
+  }
+
+  updateAvatar(id: bigint, avatarFileObjectId: bigint, avatarUrl: string) {
+    return this.usersRepository.updateAvatar(id, avatarFileObjectId, avatarUrl);
+  }
+
   toPublicIdentity(user: UserWithRoles) {
     return {
       id: user.publicId,
       email: user.email,
+      avatarUrl: user.avatarUrl,
       roles: user.userRoles.map(({ role }) => role.code),
     };
   }

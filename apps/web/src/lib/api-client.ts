@@ -5,6 +5,7 @@ import { useSyncExternalStore } from 'react';
 export interface AuthUser {
   id: string;
   email: string;
+  avatarUrl: string | null;
   roles: string[];
 }
 
@@ -17,7 +18,11 @@ export interface AuthSession {
   user: AuthUser;
 }
 
-export type RegistrationRole = 'CANDIDATE' | 'RECRUITER';
+export interface RegistrationResponse {
+  email: string;
+  verificationRequired: true;
+  emailSent: boolean;
+}
 
 interface ApiErrorBody {
   message?: string | string[];
@@ -94,6 +99,12 @@ export function saveAuthSession(session: AuthSession) {
   notifyAuthListeners();
 }
 
+export function updateAuthUser(user: Partial<AuthUser>) {
+  const session = getAuthSession();
+  if (!session) return;
+  saveAuthSession({ ...session, user: { ...session.user, ...user } });
+}
+
 export function clearAuthSession() {
   if (typeof window !== 'undefined') window.localStorage.removeItem(AUTH_STORAGE_KEY);
   cachedAuthRaw = null;
@@ -139,16 +150,32 @@ export async function login(email: string, password: string) {
   return session;
 }
 
-export async function register(email: string, password: string, role: RegistrationRole) {
+export async function register(email: string, password: string) {
   const response = await fetch(`${API_BASE_URL}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password, role }),
+    body: JSON.stringify({ email, password }),
   });
   if (!response.ok) throw await parseError(response);
-  const session = (await response.json()) as AuthSession;
-  saveAuthSession(session);
-  return session;
+  return response.json() as Promise<RegistrationResponse>;
+}
+
+export async function verifyEmail(token: string) {
+  const response = await fetch(`${API_BASE_URL}/api/auth/verify-email`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  if (!response.ok) throw await parseError(response);
+}
+
+export async function resendEmailVerification(email: string) {
+  const response = await fetch(`${API_BASE_URL}/api/auth/resend-verification`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+  if (!response.ok) throw await parseError(response);
 }
 
 export async function apiRequest<T>(

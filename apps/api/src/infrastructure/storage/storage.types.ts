@@ -16,6 +16,7 @@ export interface StoredObject {
   sizeBytes: bigint;
   contentType: string;
   sha256: string;
+  url?: string;
 }
 
 export interface StorageObjectReference {

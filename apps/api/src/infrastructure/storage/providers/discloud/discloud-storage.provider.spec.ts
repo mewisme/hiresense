@@ -30,6 +30,7 @@ interface MockDiscordUploadResult {
   messageId: string;
   attachmentId: string;
   filename: string;
+  url?: string;
 }
 
 interface CreateChunkInput {
@@ -247,6 +248,53 @@ describe('DisCloudStorageProvider', () => {
     expect(result.contentType).toBe('application/pdf');
     expect(result.sizeBytes).toBe(6n);
     expect(result.sha256).toBe(sha256('abcabc'));
+  });
+
+  it('uploads a direct object as one Discord attachment without chunking', async () => {
+    const { provider, mocks } = createUploadMocks();
+    const content = Buffer.from(
+      'avatar-content-larger-than-configured-chunk-size',
+    );
+    const uploading = uploadingChunk(content);
+    const active = activeChunk(content, {
+      messageId: 'avatar-message',
+      attachmentId: 'avatar-attachment',
+      attachmentFilename: 'avatar.webp',
+    });
+
+    mocks.existsForFileObject.mockResolvedValue(false);
+    mocks.findByHash.mockResolvedValue(null);
+    mocks.createUploading.mockResolvedValue(uploading);
+    mocks.uploadChunk.mockResolvedValue({
+      messageId: 'avatar-message',
+      attachmentId: 'avatar-attachment',
+      filename: 'avatar.webp',
+      url: 'https://cdn.discordapp.com/avatar.webp',
+    });
+    mocks.markActive.mockResolvedValue(active);
+    mocks.createPart.mockResolvedValue(undefined);
+    mocks.getAttachmentUrl.mockResolvedValue(
+      'https://cdn.discordapp.com/avatar.webp',
+    );
+
+    const result = await provider.putDirect({
+      fileObjectId: '0198c8e8-8abc-7000-8000-000000000099',
+      bucket: 'avatars',
+      objectKey: 'user/avatar.webp',
+      content: Readable.from([content]),
+      contentType: 'image/webp',
+      sizeBytes: BigInt(content.length),
+    });
+
+    expect(mocks.uploadChunk).toHaveBeenCalledTimes(1);
+    expect(mocks.uploadChunk).toHaveBeenCalledWith(
+      'avatar.webp',
+      content,
+      'image/webp',
+    );
+    expect(mocks.createPart).toHaveBeenCalledTimes(1);
+    expect(result.url).toBe('https://cdn.discordapp.com/avatar.webp');
+    expect(result.sizeBytes).toBe(BigInt(content.length));
   });
 
   it('reuses an existing ACTIVE chunk without uploading to Discord', async () => {

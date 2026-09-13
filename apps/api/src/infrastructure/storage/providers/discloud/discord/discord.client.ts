@@ -49,6 +49,7 @@ export class DiscordClient {
   async uploadChunk(
     filename: string,
     content: Buffer,
+    contentType = 'application/octet-stream',
   ): Promise<DiscordUploadResult> {
     let lastError: unknown;
 
@@ -57,7 +58,12 @@ export class DiscordClient {
 
       try {
         await this.waitForBot(bot);
-        const response = await this.postAttachment(bot, filename, content);
+        const response = await this.postAttachment(
+          bot,
+          filename,
+          content,
+          contentType,
+        );
 
         if (response.status === 429) {
           const retryAfterMs = await this.parseRetryAfterMs(response);
@@ -87,6 +93,7 @@ export class DiscordClient {
           messageId: message.id,
           attachmentId: attachment.id,
           filename: attachment.filename,
+          url: attachment.url,
         };
       } catch (error) {
         lastError = error;
@@ -310,9 +317,14 @@ export class DiscordClient {
     bot: RuntimeDiscordBot,
     filename: string,
     content: Buffer,
+    contentType: string,
   ): Promise<Response> {
     const form = new FormData();
-    form.append('files[0]', new Blob([Uint8Array.from(content)]), filename);
+    form.append(
+      'files[0]',
+      new Blob([Uint8Array.from(content)], { type: contentType }),
+      filename,
+    );
 
     return this.fetchWithTimeout(
       `${this.baseUrl}/channels/${this.channelId}/messages`,

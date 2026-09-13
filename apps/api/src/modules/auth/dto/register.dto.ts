@@ -1,9 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsEmail, IsIn, IsString, MaxLength, MinLength } from 'class-validator';
-
-const PUBLIC_REGISTRATION_ROLES = ['CANDIDATE', 'RECRUITER'] as const;
-
-export type PublicRegistrationRole = (typeof PUBLIC_REGISTRATION_ROLES)[number];
+import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class RegisterDto {
   @Transform(({ value }) =>
@@ -17,7 +13,4 @@ export class RegisterDto {
   @MinLength(12)
   @MaxLength(128)
   password!: string;
-
-  @IsIn(PUBLIC_REGISTRATION_ROLES)
-  role!: PublicRegistrationRole;
 }

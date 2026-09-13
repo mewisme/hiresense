@@ -30,6 +30,10 @@ export class StorageService {
     return this.getProvider(this.defaultProviderCode).put(input);
   }
 
+  putDirect(input: StoragePutInput): Promise<StoredObject> {
+    return this.getProvider(this.defaultProviderCode).putDirect(input);
+  }
+
   get(reference: StorageObjectReference): Promise<StoredObjectStream> {
     return this.getProvider(reference.provider).get(reference);
   }

@@ -14,6 +14,7 @@ import { appConfig } from './config/app.config';
 import { authConfig } from './config/auth.config';
 import { corsConfig } from './config/cors.config';
 import { databaseConfig } from './config/database.config';
+import { emailConfig } from './config/email.config';
 import { storageConfig } from './config/storage.config';
 import { aiConfig } from './config/ai.config';
 import { queueConfig } from './config/queue.config';
@@ -23,9 +24,11 @@ import {
 } from './config/rate-limit.config';
 import { AiClientModule } from './infrastructure/ai/ai-client.module';
 import { DatabaseModule } from './infrastructure/database/database.module';
+import { EmailModule } from './infrastructure/email/email.module';
 import { MetricsModule } from './infrastructure/metrics/metrics.module';
 import { StorageModule } from './infrastructure/storage/storage.module';
 import { QueueModule } from './infrastructure/queue/queue.module';
+import { AccountModule } from './modules/account/account.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { ApplicationsModule } from './modules/applications/applications.module';
@@ -53,6 +56,7 @@ import { HealthController } from './health.controller';
         authConfig,
         corsConfig,
         databaseConfig,
+        emailConfig,
         storageConfig,
         aiConfig,
         queueConfig,
@@ -102,11 +106,13 @@ import { HealthController } from './health.controller';
       },
     }),
     DatabaseModule,
+    EmailModule,
     StorageModule,
     AiClientModule,
     MetricsModule,
     QueueModule,
 
+    AccountModule,
     AuthModule,
     UsersModule,
     CandidatesModule,

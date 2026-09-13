@@ -116,6 +116,46 @@ export class DisCloudStorageProvider implements StorageProvider {
     };
   }
 
+  async putDirect(input: StoragePutInput): Promise<StoredObject> {
+    if (input.sizeBytes <= 0n)
+      throw new Error('DisCloud cannot store an empty object');
+    if (await this.partsRepository.existsForFileObject(input.fileObjectId))
+      throw new Error(
+        `DisCloud upload already has persisted parts for file object ${input.fileObjectId}`,
+      );
+
+    const content = await this.readDirectBuffer(input.content, input.sizeBytes);
+    const sha256 = hashChunk(content);
+    const filename = input.objectKey.split('/').at(-1) || 'attachment';
+    const chunk = await this.resolveChunk(
+      sha256,
+      content,
+      0,
+      filename,
+      input.contentType,
+    );
+    await this.partsRepository.create({
+      fileObjectId: input.fileObjectId,
+      chunkId: chunk.id,
+      ordinal: 0,
+    });
+    if (!chunk.messageId || !chunk.attachmentId)
+      throw new DiscloudChunkUnavailableError(sha256);
+    const url = await this.discordClient.getAttachmentUrl(
+      chunk.messageId,
+      chunk.attachmentId,
+    );
+    return {
+      provider: this.code,
+      bucket: input.bucket,
+      objectKey: input.objectKey,
+      sizeBytes: BigInt(content.length),
+      contentType: input.contentType,
+      sha256,
+      url,
+    };
+  }
+
   async get(reference: StorageObjectReference): Promise<StoredObjectStream> {
     const parts = await this.partsRepository.findByFileObjectId(
       reference.fileObjectId,
@@ -231,6 +271,8 @@ export class DisCloudStorageProvider implements StorageProvider {
     sha256: string,
     content: Buffer,
     ordinal: number,
+    filename?: string,
+    contentType?: string,
   ): Promise<StoredChunk> {
     const existing = await this.chunksRepository.findByHash(
       this.channelId,
@@ -252,7 +294,14 @@ export class DisCloudStorageProvider implements StorageProvider {
           existing.id,
           BigInt(content.length),
         );
-        return this.uploadChunk(existing.id, sha256, content, ordinal);
+        return this.uploadChunk(
+          existing.id,
+          sha256,
+          content,
+          ordinal,
+          filename,
+          contentType,
+        );
       }
 
       throw new DiscloudChunkUnavailableError(sha256);
@@ -279,7 +328,14 @@ export class DisCloudStorageProvider implements StorageProvider {
       throw error;
     }
 
-    return this.uploadChunk(claimed.id, sha256, content, ordinal);
+    return this.uploadChunk(
+      claimed.id,
+      sha256,
+      content,
+      ordinal,
+      filename,
+      contentType,
+    );
   }
 
   private async uploadChunk(
@@ -287,13 +343,16 @@ export class DisCloudStorageProvider implements StorageProvider {
     sha256: string,
     content: Buffer,
     ordinal: number,
+    filename?: string,
+    contentType?: string,
   ): Promise<StoredChunk> {
     let uploaded: Awaited<ReturnType<DiscordClient['uploadChunk']>> | undefined;
 
     try {
       uploaded = await this.discordClient.uploadChunk(
-        this.createChunkFilename(sha256, ordinal),
+        filename ?? this.createChunkFilename(sha256, ordinal),
         content,
+        contentType,
       );
 
       return await this.chunksRepository.markActive(chunkId, {
@@ -318,6 +377,26 @@ export class DisCloudStorageProvider implements StorageProvider {
 
       throw error;
     }
+  }
+
+  private async readDirectBuffer(
+    content: Readable,
+    expectedSize: bigint,
+  ): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    let actualSize = 0n;
+    for await (const value of content) {
+      const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
+      actualSize += BigInt(chunk.length);
+      if (actualSize > expectedSize)
+        throw new Error('Storage input exceeded declared size');
+      chunks.push(chunk);
+    }
+    if (actualSize !== expectedSize)
+      throw new Error(
+        `Storage input size mismatch: expected ${expectedSize.toString()} bytes, received ${actualSize.toString()} bytes`,
+      );
+    return Buffer.concat(chunks);
   }
 
   private async *readParts(parts: FileParts): AsyncGenerator<Buffer> {

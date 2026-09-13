@@ -51,6 +51,7 @@ export class UsersRepository {
     data: {
       email: string;
       passwordHash: string;
+      status?: string;
     },
     db: DbClient = this.prisma,
   ) {
@@ -58,8 +59,27 @@ export class UsersRepository {
       data: {
         email: data.email,
         passwordHash: data.passwordHash,
-        status: 'ACTIVE',
+        status: data.status ?? 'ACTIVE',
       },
+    });
+  }
+
+  markEmailVerified(id: bigint, db: DbClient = this.prisma) {
+    return db.user.update({
+      where: { id },
+      data: { status: 'ACTIVE', emailVerifiedAt: new Date() },
+    });
+  }
+
+  updateAvatar(
+    id: bigint,
+    avatarFileObjectId: bigint,
+    avatarUrl: string,
+    db: DbClient = this.prisma,
+  ) {
+    return db.user.update({
+      where: { id },
+      data: { avatarFileObjectId, avatarUrl },
     });
   }
 

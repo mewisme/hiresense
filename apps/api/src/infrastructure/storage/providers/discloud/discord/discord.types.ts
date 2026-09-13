@@ -13,4 +13,5 @@ export interface DiscordUploadResult {
   messageId: string;
   attachmentId: string;
   filename: string;
+  url: string;
 }

@@ -117,7 +117,7 @@ test('public discovery works anonymously on desktop without Base UI warnings', a
   await expect(page.getByRole('tab', { name: 'Sign in' })).toBeVisible();
   await page.getByRole('tab', { name: 'Create account' }).click();
   await expect(page).toHaveURL(/\/login\?returnTo=%2F&mode=register$/);
-  await expect(page.getByLabel('Account type')).toBeVisible();
+  await expect(page.getByLabel('Account type')).toHaveCount(0);
   await expect(page.getByLabel('Confirm password')).toBeVisible();
 
   await page.goto(`/jobs?location=${encodeURIComponent(fixture.location)}`);
@@ -265,24 +265,15 @@ test('public discovery stays overflow-safe across accepted responsive widths and
   expect(issues).toEqual([]);
 });
 
-test('public registration creates a session and returns to public discovery', async ({ page }) => {
+test('public registration creates a candidate account pending email verification', async ({
+  page,
+}) => {
   const email = 'new-candidate@example.com';
   await page.route('**/api/auth/register', async (route) => {
-    expect(route.request().postDataJSON()).toEqual({
-      email,
-      password: PASSWORD,
-      role: 'CANDIDATE',
-    });
+    expect(route.request().postDataJSON()).toEqual({ email, password: PASSWORD });
     await route.fulfill({
       contentType: 'application/json',
-      body: JSON.stringify({
-        accessToken: 'test-access-token',
-        refreshToken: 'test-refresh-token',
-        tokenType: 'Bearer',
-        accessTokenExpiresIn: 900,
-        refreshTokenExpiresIn: 2592000,
-        user: { id: 'test-user', email, roles: ['CANDIDATE'] },
-      }),
+      body: JSON.stringify({ email, verificationRequired: true, emailSent: true }),
     });
   });
 
@@ -291,9 +282,23 @@ test('public registration creates a session and returns to public discovery', as
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
   await page.getByLabel('Confirm password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Create account' }).click();
-  await expect(page).toHaveURL('http://localhost:3000/');
-  await page.getByRole('button', { name: 'Open account menu' }).click();
-  await expect(page.getByText(email)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
+  await expect(page.getByText(`Verify ${email} before signing in.`)).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('hiresense.auth'))).toBeNull();
+
+  await page.route('**/api/auth/verify-email', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      token: 'verification-token-value-long-enough',
+    });
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ verified: true }),
+    });
+  });
+  await page.goto('/verify-email?token=verification-token-value-long-enough');
+  await expect(
+    page.getByText('Your candidate account is active. You can sign in now.'),
+  ).toBeVisible();
 });
 
 test('candidate login returns to the canonical public job with private apply controls', async ({
@@ -331,5 +336,11 @@ test('candidate login returns to the canonical public job with private apply con
   await expect(page.getByRole('button', { name: 'Save job' })).toBeVisible();
   await expect(page.getByLabel('Resume version')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit application' })).toBeVisible();
+
+  await page.goto('/candidate/settings');
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await expect(page.locator('main').getByText(CANDIDATE_EMAIL, { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Avatar')).toBeVisible();
+  await expect(page.getByText('Recruiter access', { exact: true })).toBeVisible();
   expect(issues).toEqual([]);
 });

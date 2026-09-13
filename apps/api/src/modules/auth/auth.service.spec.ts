@@ -1,0 +1,90 @@
+import { createHash } from 'node:crypto';
+import { describe, expect, it, jest } from '@jest/globals';
+import { AuthService } from './auth.service';
+
+describe('AuthService registration', () => {
+  it('creates a pending candidate and stores only the verification token hash', async () => {
+    const tx = {};
+    const user = {
+      id: 1n,
+      publicId: 'user-public',
+      email: 'candidate@example.com',
+      passwordHash: 'hash',
+      status: 'PENDING_VERIFICATION',
+      emailVerifiedAt: null,
+      avatarFileObjectId: null,
+      avatarUrl: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      userRoles: [{ role: { code: 'CANDIDATE' } }],
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: object) => unknown) =>
+        callback(tx),
+      ),
+    };
+    const usersService = {
+      findByEmail: jest.fn(async () => null),
+      createIdentity: jest.fn(async () => user),
+    };
+    const sessionsRepository = {};
+    const authTokensRepository = {
+      invalidate: jest.fn(async () => ({ count: 0 })),
+      create: jest.fn(async () => ({})),
+    };
+    const passwordService = { hash: jest.fn(async () => 'hash') };
+    const tokenService = {};
+    const emailService = { send: jest.fn(async () => undefined) };
+    const configService = {
+      getOrThrow: jest.fn((key: string) => {
+        if (key === 'email.verificationTtlHours') return 24;
+        if (key === 'email.publicWebUrl') return 'https://hiresense.life';
+        throw new Error(`Unexpected config key: ${key}`);
+      }),
+    };
+    const service = new AuthService(
+      prisma as never,
+      usersService as never,
+      sessionsRepository as never,
+      authTokensRepository as never,
+      passwordService as never,
+      tokenService as never,
+      emailService as never,
+      configService as never,
+    );
+
+    const result = await service.register({
+      email: user.email,
+      password: 'Password123!',
+    });
+
+    expect(usersService.createIdentity).toHaveBeenCalledWith(
+      {
+        email: user.email,
+        passwordHash: 'hash',
+        roleCode: 'CANDIDATE',
+        status: 'PENDING_VERIFICATION',
+      },
+      tx,
+    );
+    expect(result).toEqual({
+      email: user.email,
+      verificationRequired: true,
+      emailSent: true,
+    });
+    expect(emailService.send).toHaveBeenCalledTimes(1);
+    const email = emailService.send.mock.calls[0]![0] as { text: string };
+    const rawToken = new URL(
+      email.text.replace('Verify your HireSense email: ', ''),
+    ).searchParams.get('token');
+    expect(rawToken).toBeTruthy();
+    expect(authTokensRepository.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: user.id,
+        tokenType: 'EMAIL_VERIFICATION',
+        tokenHash: createHash('sha256').update(rawToken!).digest('hex'),
+      }),
+      tx,
+    );
+  });
+});

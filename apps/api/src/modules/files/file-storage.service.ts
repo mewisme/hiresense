@@ -23,6 +23,15 @@ export class FileStorageService {
   ) {}
 
   async store(input: StoreFileInput) {
+    const { fileObject } = await this.storeWith(input, false);
+    return fileObject;
+  }
+
+  async storeDirect(input: StoreFileInput) {
+    return this.storeWith(input, true);
+  }
+
+  private async storeWith(input: StoreFileInput, direct: boolean) {
     const storageProvider = this.storageService.defaultProviderCode;
     const fileObject = await this.fileObjectsRepository.createUploading({
       storageProvider,
@@ -35,14 +44,17 @@ export class FileStorageService {
     });
 
     try {
-      const stored = await this.storageService.put({
+      const storageInput = {
         fileObjectId: fileObject.id,
         bucket: input.bucket,
         objectKey: input.objectKey,
         content: input.content,
         contentType: input.mimeType,
         sizeBytes: input.sizeBytes,
-      });
+      };
+      const stored = direct
+        ? await this.storageService.putDirect(storageInput)
+        : await this.storageService.put(storageInput);
 
       if (stored.provider !== storageProvider)
         throw new Error(
@@ -59,10 +71,14 @@ export class FileStorageService {
           `Storage size mismatch: expected ${input.sizeBytes.toString()}, received ${stored.sizeBytes.toString()}`,
         );
 
-      return await this.fileObjectsRepository.markActive(fileObject.id, {
-        sha256: stored.sha256,
-        sizeBytes: stored.sizeBytes,
-      });
+      const activeFileObject = await this.fileObjectsRepository.markActive(
+        fileObject.id,
+        {
+          sha256: stored.sha256,
+          sizeBytes: stored.sizeBytes,
+        },
+      );
+      return { fileObject: activeFileObject, url: stored.url };
     } catch (error) {
       await this.compensateFailedStore(fileObject.id, storageProvider, input);
       throw error;

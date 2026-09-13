@@ -18,11 +18,12 @@ import {
   LogOut,
   Moon,
   ScrollText,
+  Settings,
   Sun,
   UserRound,
   Users,
 } from 'lucide-react';
-import { Avatar, AvatarFallback } from '@hiresense/ui/components/avatar';
+import { Avatar, AvatarFallback, AvatarImage } from '@hiresense/ui/components/avatar';
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -69,6 +70,7 @@ const candidateNavigation: NavigationItem[] = [
   { href: '/candidate/applications', label: 'Applications', icon: FileCheck2 },
   { href: '/candidate/resumes', label: 'Resumes', icon: Files },
   { href: '/candidate/profile', label: 'Profile', icon: UserRound },
+  { href: '/candidate/settings', label: 'Settings', icon: Settings },
 ];
 
 const recruiterNavigation: NavigationItem[] = [
@@ -105,6 +107,7 @@ function getPageTitle(pathname: string, role: AppRole) {
     if (pathname === '/candidate/recommendations') return 'Recommendations';
     if (pathname === '/candidate/saved-jobs') return 'Saved jobs';
     if (pathname === '/candidate/applications') return 'Applications';
+    if (pathname === '/candidate/settings') return 'Settings';
     if (/^\/candidate\/applications\/[^/]+$/.test(pathname)) return 'Application details';
     return 'Candidate';
   }
@@ -215,6 +218,9 @@ function AccountMenu({ role }: { role: AppRole }) {
             render={<SidebarMenuButton size="lg" className="aria-expanded:bg-muted" />}
           >
             <Avatar size="sm">
+              {session?.user.avatarUrl ? (
+                <AvatarImage src={session.user.avatarUrl} alt="Account avatar" />
+              ) : null}
               <AvatarFallback>{initials}</AvatarFallback>
             </Avatar>
             <div className="grid min-w-0 flex-1 text-left leading-tight">
@@ -230,6 +236,12 @@ function AccountMenu({ role }: { role: AppRole }) {
                 <DropdownMenuItem render={<Link href={`/${role}/profile`} />}>
                   <CircleUserRound />
                   Profile
+                </DropdownMenuItem>
+              ) : null}
+              {role === 'candidate' ? (
+                <DropdownMenuItem render={<Link href="/candidate/settings" />}>
+                  <Settings />
+                  Settings
                 </DropdownMenuItem>
               ) : null}
               <DropdownMenuItem
