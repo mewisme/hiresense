@@ -5,15 +5,15 @@ import type { JobSkillRequirement } from './job-skill-requirements.service';
 export const BASELINE_SKILL_MATCH_FORMULA_VERSION = 'skill-weighted-exact-v1';
 
 export interface ResumeSkillForMatching {
-  resumeSkillId: string;
-  skillId: string;
+  resumeSkillId: bigint;
+  skillId: bigint;
   evidenceText: string | null;
 }
 
 export interface BaselineSkillMatchItem {
-  jobVersionSkillId: string;
-  skillId: string;
-  resumeSkillId: string | null;
+  jobVersionSkillId: bigint;
+  skillId: bigint;
+  resumeSkillId: bigint | null;
   status: 'MATCHED' | 'MISSING';
   isRequired: boolean;
   importance: number;

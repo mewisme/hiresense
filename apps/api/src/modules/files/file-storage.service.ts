@@ -11,7 +11,7 @@ export interface StoreFileInput {
   originalFilename: string;
   mimeType: string;
   sizeBytes: bigint;
-  uploadedByUserId: string;
+  uploadedByUserId: bigint;
   content: Readable;
 }
 
@@ -69,7 +69,7 @@ export class FileStorageService {
     }
   }
 
-  async open(fileObjectId: string) {
+  async open(fileObjectId: bigint) {
     const fileObject =
       await this.fileObjectsRepository.findActiveById(fileObjectId);
     if (!fileObject) throw new NotFoundException('File object not found');
@@ -97,7 +97,7 @@ export class FileStorageService {
     }
   }
 
-  async delete(fileObjectId: string): Promise<void> {
+  async delete(fileObjectId: bigint): Promise<void> {
     const fileObject = await this.fileObjectsRepository.findById(fileObjectId);
     if (!fileObject || fileObject.status === 'DELETED') return;
 
@@ -113,7 +113,7 @@ export class FileStorageService {
   }
 
   private async compensateFailedStore(
-    fileObjectId: string,
+    fileObjectId: bigint,
     provider: string,
     input: StoreFileInput,
   ): Promise<void> {

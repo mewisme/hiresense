@@ -32,7 +32,7 @@ export class CompaniesService {
     private readonly companyAccessService: CompanyAccessService,
   ) {}
 
-  async createCompany(userId: string, dto: CreateCompanyDto) {
+  async createCompany(userId: bigint, dto: CreateCompanyDto) {
     const slug = dto.slug ?? normalizeCompanySlug(dto.name);
     if (!slug)
       throw new BadRequestException('Company name cannot produce a valid slug');
@@ -97,7 +97,7 @@ export class CompaniesService {
   }
 
   async updateCompany(
-    userId: string,
+    userId: bigint,
     companyId: string,
     dto: UpdateCompanyDto,
   ) {
@@ -128,7 +128,7 @@ export class CompaniesService {
         );
 
       await this.companiesRepository.update(
-        companyId,
+        membership.company.id,
         {
           name: dto.name,
           description: dto.description,
@@ -146,14 +146,14 @@ export class CompaniesService {
           tx,
         );
         await this.companyIndustriesRepository.replace(
-          companyId,
+          membership.company.id,
           industries.map((industry) => industry.id),
           tx,
         );
       }
 
       const company = await this.companiesRepository.findByIdWithIndustries(
-        companyId,
+        membership.company.id,
         tx,
       );
       if (!company)
@@ -164,11 +164,11 @@ export class CompaniesService {
     });
   }
 
-  async getMyCompanies(userId: string) {
+  async getMyCompanies(userId: bigint) {
     const memberships =
       await this.membershipsRepository.findActiveByUserId(userId);
     return memberships.map((membership) => ({
-      id: membership.id,
+      id: membership.id.toString(),
       role: membership.role,
       status: membership.status,
       joinedAt: membership.joinedAt,
@@ -176,7 +176,7 @@ export class CompaniesService {
     }));
   }
 
-  async getCompanyForMember(userId: string, companyId: string) {
+  async getCompanyForMember(userId: bigint, companyId: string) {
     const membership = await this.companyAccessService.requireActiveMembership(
       userId,
       companyId,
@@ -184,7 +184,7 @@ export class CompaniesService {
     return {
       company: this.toCompanyResponse(membership.company),
       membership: {
-        id: membership.id,
+        id: membership.id.toString(),
         role: membership.role,
         status: membership.status,
         joinedAt: membership.joinedAt,
@@ -194,7 +194,7 @@ export class CompaniesService {
 
   private toCompanyResponse(company: CompanyWithIndustries) {
     return {
-      id: company.id,
+      id: company.publicId,
       name: company.name,
       slug: company.slug,
       description: company.description,
@@ -206,7 +206,7 @@ export class CompaniesService {
       createdAt: company.createdAt,
       updatedAt: company.updatedAt,
       industries: company.industries.map((item) => ({
-        id: item.industry.id,
+        id: item.industry.publicId,
         name: item.industry.name,
         normalizedName: item.industry.normalizedName,
       })),

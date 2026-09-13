@@ -8,13 +8,14 @@ type DbClient = PrismaService | Prisma.TransactionClient;
 export class ApplicationCompanyMembershipsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findByCompanyAndUser(
-    companyId: string,
-    userId: string,
+  findByCompanyPublicIdAndUser(
+    companyPublicId: string,
+    userId: bigint,
     db: DbClient = this.prisma,
   ) {
-    return db.companyMembership.findUnique({
-      where: { companyId_userId: { companyId, userId } },
+    return db.companyMembership.findFirst({
+      where: { userId, company: { publicId: companyPublicId } },
+      include: { company: true },
     });
   }
 }

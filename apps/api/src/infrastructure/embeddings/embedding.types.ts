@@ -4,10 +4,10 @@ import type { EmbeddingProfileIdentity, EmbeddingTask } from '@hiresense/types';
 export type EmbeddingOwner =
   | {
       sourceType: 'RESUME_PARSE_RUN';
-      resumeParseRunId: string;
+      resumeParseRunId: bigint;
       jobVersionId: null;
     }
-  | { sourceType: 'JOB_VERSION'; resumeParseRunId: null; jobVersionId: string };
+  | { sourceType: 'JOB_VERSION'; resumeParseRunId: null; jobVersionId: bigint };
 
 export interface EmbeddingUnit {
   sourceKey: string;
@@ -16,7 +16,7 @@ export interface EmbeddingUnit {
 }
 
 export interface EmbeddingRecordRef {
-  id: string;
+  id: bigint;
   identityHash: string;
   sourceKey: string;
   sourceHash: string;
@@ -53,7 +53,7 @@ export function embeddingIdentityHash(
   return sha256(
     [
       owner.sourceType,
-      ownerId,
+      ownerId.toString(),
       unit.sourceKey,
       sha256(unit.text),
       task,

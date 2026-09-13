@@ -14,6 +14,7 @@ interface MockMembership {
   userId: string;
   role: string;
   status: string;
+  company: { id: string };
 }
 
 interface MockJob {
@@ -66,6 +67,7 @@ function membership(overrides: Partial<MockMembership> = {}): MockMembership {
     userId,
     role: 'RECRUITER',
     status: 'ACTIVE',
+    company: { id: companyId },
     ...overrides,
   };
 }
@@ -124,7 +126,7 @@ function createMocks() {
     >();
   const findByCompanyId =
     jest.fn<(companyId: string, db?: unknown) => Promise<MockJob[]>>();
-  const findActiveOwnedById =
+  const findActiveOwnedByPublicId =
     jest.fn<
       (
         jobId: string,
@@ -158,7 +160,7 @@ function createMocks() {
   findByCompanyId.mockImplementation(async () => [job()]);
   findDraftsByJobIds.mockImplementation(async () => []);
   findByIds.mockImplementation(async () => [version()]);
-  findActiveOwnedById.mockImplementation(async () => job());
+  findActiveOwnedByPublicId.mockImplementation(async () => job());
   findByJobId.mockImplementation(async () => [version()]);
   findLatestDraftByJobIdWithSkills.mockImplementation(async () => null);
   findByJobAndIdWithSkills.mockImplementation(async () => ({
@@ -170,7 +172,7 @@ function createMocks() {
 
   const jobsRepository = {
     findByCompanyId,
-    findActiveOwnedById,
+    findActiveOwnedByPublicId,
   } as unknown as JobsRepository;
 
   const jobVersionsRepository = {
@@ -185,7 +187,7 @@ function createMocks() {
   const jobVersionLocationsRepository = {} as JobVersionLocationsRepository;
 
   const membershipsRepository = {
-    findByCompanyAndUser: findMembership,
+    findByCompanyPublicIdAndUser: findMembership,
   } as unknown as JobCompanyMembershipsRepository;
 
   const service = new JobsService(
@@ -202,7 +204,7 @@ function createMocks() {
     mocks: {
       findMembership,
       findByCompanyId,
-      findActiveOwnedById,
+      findActiveOwnedByPublicId,
       findDraftsByJobIds,
       findByIds,
       findByJobId,
@@ -369,7 +371,7 @@ describe('JobsService management read', () => {
     it('does not query a published snapshot when currentPublishedVersionId is null', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById.mockImplementation(async () =>
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
         job({
           status: 'DRAFT',
           currentPublishedVersionId: null,
@@ -386,7 +388,7 @@ describe('JobsService management read', () => {
     it('returns NotFound when the job does not belong to the company', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById.mockImplementation(async () => null);
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () => null);
 
       await expect(
         service.getManagedDetail(companyId, jobId, userId),
@@ -418,7 +420,7 @@ describe('JobsService management read', () => {
         service.getManagedDetail(companyId, jobId, userId),
       ).rejects.toBeInstanceOf(ForbiddenException);
 
-      expect(mocks.findActiveOwnedById).not.toHaveBeenCalled();
+      expect(mocks.findActiveOwnedByPublicId).not.toHaveBeenCalled();
     });
   });
 });

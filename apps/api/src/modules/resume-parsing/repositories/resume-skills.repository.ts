@@ -5,7 +5,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateResumeSkillInput {
-  skillId: string;
+  skillId: bigint;
   confidence?: number | null;
   evidenceText?: string | null;
 }
@@ -15,7 +15,7 @@ export class ResumeSkillsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   async createMany(
-    parseRunId: string,
+    parseRunId: bigint,
     items: CreateResumeSkillInput[],
     db: DbClient = this.prisma,
   ) {
@@ -32,7 +32,7 @@ export class ResumeSkillsRepository {
     });
   }
 
-  findByParseRunId(parseRunId: string, db: DbClient = this.prisma) {
+  findByParseRunId(parseRunId: bigint, db: DbClient = this.prisma) {
     return db.resumeSkill.findMany({
       where: { parseRunId },
       include: { skill: true },

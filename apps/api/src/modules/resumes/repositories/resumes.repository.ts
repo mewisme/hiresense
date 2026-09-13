@@ -5,7 +5,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateResumeInput {
-  candidateProfileId: string;
+  candidateProfileId: bigint;
   name: string;
   isDefault?: boolean;
 }
@@ -14,13 +14,13 @@ export interface CreateResumeInput {
 export class ResumesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findById(id: bigint, db: DbClient = this.prisma) {
     return db.resume.findUnique({ where: { id } });
   }
 
   findActiveOwnedById(
-    id: string,
-    candidateProfileId: string,
+    id: bigint,
+    candidateProfileId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.resume.findFirst({
@@ -28,8 +28,18 @@ export class ResumesRepository {
     });
   }
 
+  findActiveOwnedByPublicId(
+    publicId: string,
+    candidateProfileId: bigint,
+    db: DbClient = this.prisma,
+  ) {
+    return db.resume.findFirst({
+      where: { publicId, candidateProfileId, deletedAt: null },
+    });
+  }
+
   findByCandidateProfileId(
-    candidateProfileId: string,
+    candidateProfileId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.resume.findMany({
@@ -38,7 +48,7 @@ export class ResumesRepository {
     });
   }
 
-  findMostRecentActive(candidateProfileId: string, db: DbClient = this.prisma) {
+  findMostRecentActive(candidateProfileId: bigint, db: DbClient = this.prisma) {
     return db.resume.findFirst({
       where: { candidateProfileId, deletedAt: null },
       orderBy: { updatedAt: 'desc' },
@@ -46,7 +56,7 @@ export class ResumesRepository {
   }
 
   countActiveByCandidateProfileId(
-    candidateProfileId: string,
+    candidateProfileId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.resume.count({ where: { candidateProfileId, deletedAt: null } });
@@ -63,25 +73,25 @@ export class ResumesRepository {
   }
 
   setCurrentVersion(
-    id: string,
-    currentVersionId: string,
+    id: bigint,
+    currentVersionId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.resume.update({ where: { id }, data: { currentVersionId } });
   }
 
-  clearDefaults(candidateProfileId: string, db: DbClient = this.prisma) {
+  clearDefaults(candidateProfileId: bigint, db: DbClient = this.prisma) {
     return db.resume.updateMany({
       where: { candidateProfileId, deletedAt: null, isDefault: true },
       data: { isDefault: false },
     });
   }
 
-  setDefault(id: string, db: DbClient = this.prisma) {
+  setDefault(id: bigint, db: DbClient = this.prisma) {
     return db.resume.update({ where: { id }, data: { isDefault: true } });
   }
 
-  softDelete(id: string, db: DbClient = this.prisma) {
+  softDelete(id: bigint, db: DbClient = this.prisma) {
     return db.resume.update({
       where: { id },
       data: { isDefault: false, deletedAt: new Date() },
@@ -89,23 +99,23 @@ export class ResumesRepository {
   }
 
   async lockCandidateProfile(
-    candidateProfileId: string,
+    candidateProfileId: bigint,
     db: Prisma.TransactionClient,
   ): Promise<boolean> {
-    const rows = await db.$queryRaw<Array<{ id: string }>>(
-      Prisma.sql`SELECT id FROM candidate_profiles WHERE id = CAST(${candidateProfileId} AS uuid) FOR UPDATE`,
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
+      Prisma.sql`SELECT id FROM candidate_profiles WHERE id = ${candidateProfileId} FOR UPDATE`,
     );
 
     return rows.length > 0;
   }
 
-  async lockActiveOwnedById(
-    id: string,
-    candidateProfileId: string,
+  async lockActiveOwnedByPublicId(
+    publicId: string,
+    candidateProfileId: bigint,
     db: Prisma.TransactionClient,
   ): Promise<boolean> {
-    const rows = await db.$queryRaw<Array<{ id: string }>>(
-      Prisma.sql`SELECT id FROM resumes WHERE id = CAST(${id} AS uuid) AND candidate_profile_id = CAST(${candidateProfileId} AS uuid) AND deleted_at IS NULL FOR UPDATE`,
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
+      Prisma.sql`SELECT id FROM resumes WHERE public_id = ${publicId} AND candidate_profile_id = ${candidateProfileId} AND deleted_at IS NULL FOR UPDATE`,
     );
 
     return rows.length > 0;

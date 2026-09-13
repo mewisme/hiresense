@@ -7,8 +7,17 @@ import { ResumeVersionsRepository } from './repositories/resume-versions.reposit
 import { ResumesRepository } from './repositories/resumes.repository';
 import { ResumesService } from './resumes.service';
 
+const CANDIDATE_PROFILE_ID = 1n;
+const USER_ID = 2n;
+const RESUME_ID = 10n;
+const RESUME_2_ID = 11n;
+const VERSION_ID = 20n;
+const VERSION_2_ID = 21n;
+const VERSION_3_ID = 22n;
+const FILE_ID = 30n;
+
 interface MockFileObject {
-  id: string;
+  id: bigint;
   storageProvider: string;
   bucket: string;
   objectKey: string;
@@ -16,29 +25,31 @@ interface MockFileObject {
   mimeType: string;
   sizeBytes: bigint;
   sha256: string;
-  uploadedByUserId: string;
+  uploadedByUserId: bigint;
   status: string;
   createdAt: Date;
   deletedAt: Date | null;
 }
 
 interface MockResume {
-  id: string;
-  candidateProfileId: string;
+  id: bigint;
+  publicId: string;
+  candidateProfileId: bigint;
   name: string;
   isDefault: boolean;
-  currentVersionId: string | null;
+  currentVersionId: bigint | null;
   createdAt: Date;
   updatedAt: Date;
   deletedAt: Date | null;
 }
 
 interface MockResumeVersion {
-  id: string;
-  resumeId: string;
+  id: bigint;
+  publicId: string;
+  resumeId: bigint;
   versionNo: number;
-  fileObjectId: string;
-  createdByUserId: string;
+  fileObjectId: bigint;
+  createdByUserId: bigint;
   createdAt: Date;
 }
 
@@ -53,7 +64,7 @@ function fileInput() {
   };
 }
 
-function activeFileObject(id = 'file-1'): MockFileObject {
+function activeFileObject(id = FILE_ID): MockFileObject {
   return {
     id,
     storageProvider: 'DISCLOUD',
@@ -63,7 +74,7 @@ function activeFileObject(id = 'file-1'): MockFileObject {
     mimeType: 'application/pdf',
     sizeBytes: 100n,
     sha256: 'file-sha256',
-    uploadedByUserId: 'user-1',
+    uploadedByUserId: USER_ID,
     status: 'ACTIVE',
     createdAt: new Date('2026-08-16T00:00:00.000Z'),
     deletedAt: null,
@@ -72,11 +83,12 @@ function activeFileObject(id = 'file-1'): MockFileObject {
 
 function resume(overrides: Partial<MockResume> = {}): MockResume {
   return {
-    id: 'resume-1',
-    candidateProfileId: 'candidate-1',
+    id: RESUME_ID,
+    publicId: 'resume-1',
+    candidateProfileId: CANDIDATE_PROFILE_ID,
     name: 'Backend CV',
     isDefault: true,
-    currentVersionId: 'version-1',
+    currentVersionId: VERSION_ID,
     createdAt: new Date('2026-08-16T00:00:00.000Z'),
     updatedAt: new Date('2026-08-16T00:00:00.000Z'),
     deletedAt: null,
@@ -88,11 +100,12 @@ function resumeVersion(
   overrides: Partial<MockResumeVersion> = {},
 ): MockResumeVersion {
   return {
-    id: 'version-1',
-    resumeId: 'resume-1',
+    id: VERSION_ID,
+    publicId: 'version-1',
+    resumeId: RESUME_ID,
     versionNo: 1,
-    fileObjectId: 'file-1',
-    createdByUserId: 'user-1',
+    fileObjectId: FILE_ID,
+    createdByUserId: USER_ID,
     createdAt: new Date('2026-08-16T00:00:00.000Z'),
     ...overrides,
   };
@@ -108,53 +121,62 @@ function createMocks() {
   transaction.mockImplementation(async (callback) => callback(tx));
 
   const storeFile = jest.fn<(input: unknown) => Promise<MockFileObject>>();
-  const deleteFile = jest.fn<(fileObjectId: string) => Promise<void>>();
+  const deleteFile = jest.fn<(fileObjectId: bigint) => Promise<void>>();
   storeFile.mockImplementation(async () => activeFileObject());
   deleteFile.mockImplementation(async () => undefined);
 
   const lockCandidateProfile =
-    jest.fn<(candidateProfileId: string, db: unknown) => Promise<boolean>>();
-  const lockActiveOwnedById =
+    jest.fn<(candidateProfileId: bigint, db: unknown) => Promise<boolean>>();
+  const lockActiveOwnedByPublicId =
     jest.fn<
-      (id: string, candidateProfileId: string, db: unknown) => Promise<boolean>
+      (
+        publicId: string,
+        candidateProfileId: bigint,
+        db: unknown,
+      ) => Promise<boolean>
     >();
   const countActiveByCandidateProfileId =
-    jest.fn<(candidateProfileId: string, db?: unknown) => Promise<number>>();
+    jest.fn<(candidateProfileId: bigint, db?: unknown) => Promise<number>>();
   const createResume =
     jest.fn<(input: unknown, db?: unknown) => Promise<MockResume>>();
   const setCurrentVersion =
     jest.fn<
       (
-        id: string,
-        currentVersionId: string,
+        id: bigint,
+        currentVersionId: bigint,
         db?: unknown,
       ) => Promise<MockResume>
     >();
-  const findActiveOwnedById =
+  const findActiveOwnedByPublicId =
     jest.fn<
       (
-        id: string,
-        candidateProfileId: string,
+        publicId: string,
+        candidateProfileId: bigint,
         db?: unknown,
       ) => Promise<MockResume | null>
     >();
   const findMostRecentActive =
     jest.fn<
-      (candidateProfileId: string, db?: unknown) => Promise<MockResume | null>
+      (candidateProfileId: bigint, db?: unknown) => Promise<MockResume | null>
     >();
   const clearDefaults =
     jest.fn<
-      (candidateProfileId: string, db?: unknown) => Promise<{ count: number }>
+      (candidateProfileId: bigint, db?: unknown) => Promise<{ count: number }>
     >();
   const setDefault =
-    jest.fn<(id: string, db?: unknown) => Promise<MockResume>>();
+    jest.fn<(id: bigint, db?: unknown) => Promise<MockResume>>();
   const softDelete =
-    jest.fn<(id: string, db?: unknown) => Promise<MockResume>>();
+    jest.fn<(id: bigint, db?: unknown) => Promise<MockResume>>();
 
   const createVersion =
     jest.fn<(input: unknown, db?: unknown) => Promise<MockResumeVersion>>();
   const getNextVersionNo =
-    jest.fn<(resumeId: string, db?: unknown) => Promise<number>>();
+    jest.fn<(resumeId: bigint, db?: unknown) => Promise<number>>();
+  const findVersionById =
+    jest.fn<(id: bigint, db?: unknown) => Promise<MockResumeVersion | null>>();
+
+  findActiveOwnedByPublicId.mockImplementation(async () => resume());
+  findVersionById.mockImplementation(async () => resumeVersion());
 
   const prisma = { $transaction: transaction } as unknown as PrismaService;
   const fileStorageService = {
@@ -164,11 +186,11 @@ function createMocks() {
 
   const resumesRepository = {
     lockCandidateProfile,
-    lockActiveOwnedById,
+    lockActiveOwnedByPublicId,
     countActiveByCandidateProfileId,
     create: createResume,
     setCurrentVersion,
-    findActiveOwnedById,
+    findActiveOwnedByPublicId,
     findMostRecentActive,
     clearDefaults,
     setDefault,
@@ -178,6 +200,7 @@ function createMocks() {
   const resumeVersionsRepository = {
     create: createVersion,
     getNextVersionNo,
+    findById: findVersionById,
   } as unknown as ResumeVersionsRepository;
 
   const service = new ResumesService(
@@ -195,17 +218,18 @@ function createMocks() {
       storeFile,
       deleteFile,
       lockCandidateProfile,
-      lockActiveOwnedById,
+      lockActiveOwnedByPublicId,
       countActiveByCandidateProfileId,
       createResume,
       setCurrentVersion,
-      findActiveOwnedById,
+      findActiveOwnedByPublicId,
       findMostRecentActive,
       clearDefaults,
       setDefault,
       softDelete,
       createVersion,
       getNextVersionNo,
+      findVersionById,
     },
   };
 }
@@ -223,15 +247,15 @@ describe('ResumesService', () => {
     mocks.setCurrentVersion.mockImplementation(async () => resume());
 
     const result = await service.create({
-      candidateProfileId: 'candidate-1',
-      createdByUserId: 'user-1',
+      candidateProfileId: CANDIDATE_PROFILE_ID,
+      createdByUserId: USER_ID,
       name: 'Backend CV',
       file: fileInput(),
     });
 
     expect(mocks.createResume).toHaveBeenCalledWith(
       {
-        candidateProfileId: 'candidate-1',
+        candidateProfileId: CANDIDATE_PROFILE_ID,
         name: 'Backend CV',
         isDefault: true,
       },
@@ -239,22 +263,22 @@ describe('ResumesService', () => {
     );
     expect(mocks.createVersion).toHaveBeenCalledWith(
       {
-        resumeId: 'resume-1',
+        resumeId: RESUME_ID,
         versionNo: 1,
-        fileObjectId: 'file-1',
-        createdByUserId: 'user-1',
+        fileObjectId: FILE_ID,
+        createdByUserId: USER_ID,
       },
       tx,
     );
     expect(mocks.setCurrentVersion).toHaveBeenCalledWith(
-      'resume-1',
-      'version-1',
+      RESUME_ID,
+      VERSION_ID,
       tx,
     );
-    expect(result.resume.currentVersionId).toBe('version-1');
+    expect(result.resume.currentVersionId).toBe(VERSION_ID);
     expect(result.resume.isDefault).toBe(true);
     expect(result.version.versionNo).toBe(1);
-    expect(result.fileObject.id).toBe('file-1');
+    expect(result.fileObject.id).toBe(FILE_ID);
   });
 
   it('does not make a later resume default', async () => {
@@ -264,7 +288,8 @@ describe('ResumesService', () => {
     mocks.countActiveByCandidateProfileId.mockImplementation(async () => 2);
     mocks.createResume.mockImplementation(async () =>
       resume({
-        id: 'resume-2',
+        id: RESUME_2_ID,
+        publicId: 'resume-2',
         name: 'Frontend CV',
         isDefault: false,
         currentVersionId: null,
@@ -272,29 +297,31 @@ describe('ResumesService', () => {
     );
     mocks.createVersion.mockImplementation(async () =>
       resumeVersion({
-        id: 'version-2',
-        resumeId: 'resume-2',
+        id: VERSION_2_ID,
+        publicId: 'version-2',
+        resumeId: RESUME_2_ID,
       }),
     );
     mocks.setCurrentVersion.mockImplementation(async () =>
       resume({
-        id: 'resume-2',
+        id: RESUME_2_ID,
+        publicId: 'resume-2',
         name: 'Frontend CV',
         isDefault: false,
-        currentVersionId: 'version-2',
+        currentVersionId: VERSION_2_ID,
       }),
     );
 
     const result = await service.create({
-      candidateProfileId: 'candidate-1',
-      createdByUserId: 'user-1',
+      candidateProfileId: CANDIDATE_PROFILE_ID,
+      createdByUserId: USER_ID,
       name: 'Frontend CV',
       file: fileInput(),
     });
 
     expect(mocks.createResume).toHaveBeenCalledWith(
       expect.objectContaining({
-        candidateProfileId: 'candidate-1',
+        candidateProfileId: CANDIDATE_PROFILE_ID,
         name: 'Frontend CV',
         isDefault: false,
       }),
@@ -306,67 +333,68 @@ describe('ResumesService', () => {
   it('creates the next version and updates currentVersionId', async () => {
     const { tx, service, mocks } = createMocks();
 
-    mocks.lockActiveOwnedById.mockImplementation(async () => true);
+    mocks.lockActiveOwnedByPublicId.mockImplementation(async () => true);
     mocks.getNextVersionNo.mockImplementation(async () => 3);
     mocks.createVersion.mockImplementation(async () =>
       resumeVersion({
-        id: 'version-3',
+        id: VERSION_3_ID,
+        publicId: 'version-3',
         versionNo: 3,
       }),
     );
     mocks.setCurrentVersion.mockImplementation(async () =>
       resume({
-        currentVersionId: 'version-3',
+        currentVersionId: VERSION_3_ID,
       }),
     );
 
     const result = await service.addVersion({
       resumeId: 'resume-1',
-      candidateProfileId: 'candidate-1',
-      createdByUserId: 'user-1',
+      candidateProfileId: CANDIDATE_PROFILE_ID,
+      createdByUserId: USER_ID,
       file: fileInput(),
     });
 
-    expect(mocks.lockActiveOwnedById).toHaveBeenCalledWith(
+    expect(mocks.lockActiveOwnedByPublicId).toHaveBeenCalledWith(
       'resume-1',
-      'candidate-1',
+      CANDIDATE_PROFILE_ID,
       tx,
     );
-    expect(mocks.getNextVersionNo).toHaveBeenCalledWith('resume-1', tx);
+    expect(mocks.getNextVersionNo).toHaveBeenCalledWith(RESUME_ID, tx);
     expect(mocks.createVersion).toHaveBeenCalledWith(
       {
-        resumeId: 'resume-1',
+        resumeId: RESUME_ID,
         versionNo: 3,
-        fileObjectId: 'file-1',
-        createdByUserId: 'user-1',
+        fileObjectId: FILE_ID,
+        createdByUserId: USER_ID,
       },
       tx,
     );
     expect(mocks.setCurrentVersion).toHaveBeenCalledWith(
-      'resume-1',
-      'version-3',
+      RESUME_ID,
+      VERSION_3_ID,
       tx,
     );
     expect(result.version.versionNo).toBe(3);
-    expect(result.resume.currentVersionId).toBe('version-3');
+    expect(result.resume.currentVersionId).toBe(VERSION_3_ID);
   });
 
   it('cleans up the uploaded file when addVersion ownership check fails', async () => {
     const { service, mocks } = createMocks();
 
-    mocks.lockActiveOwnedById.mockImplementation(async () => false);
+    mocks.lockActiveOwnedByPublicId.mockImplementation(async () => false);
 
     await expect(
       service.addVersion({
         resumeId: 'resume-other',
-        candidateProfileId: 'candidate-1',
-        createdByUserId: 'user-1',
+        candidateProfileId: CANDIDATE_PROFILE_ID,
+        createdByUserId: USER_ID,
         file: fileInput(),
       }),
     ).rejects.toBeInstanceOf(NotFoundException);
 
     expect(mocks.deleteFile).toHaveBeenCalledTimes(1);
-    expect(mocks.deleteFile).toHaveBeenCalledWith('file-1');
+    expect(mocks.deleteFile).toHaveBeenCalledWith(FILE_ID);
     expect(mocks.getNextVersionNo).not.toHaveBeenCalled();
     expect(mocks.createVersion).not.toHaveBeenCalled();
   });
@@ -382,15 +410,15 @@ describe('ResumesService', () => {
 
     await expect(
       service.create({
-        candidateProfileId: 'candidate-1',
-        createdByUserId: 'user-1',
+        candidateProfileId: CANDIDATE_PROFILE_ID,
+        createdByUserId: USER_ID,
         name: 'Backend CV',
         file: fileInput(),
       }),
     ).rejects.toThrow('database failed');
 
     expect(mocks.deleteFile).toHaveBeenCalledTimes(1);
-    expect(mocks.deleteFile).toHaveBeenCalledWith('file-1');
+    expect(mocks.deleteFile).toHaveBeenCalledWith(FILE_ID);
   });
 
   it('preserves the original transaction error when cleanup also fails', async () => {
@@ -407,44 +435,56 @@ describe('ResumesService', () => {
 
     await expect(
       service.create({
-        candidateProfileId: 'candidate-1',
-        createdByUserId: 'user-1',
+        candidateProfileId: CANDIDATE_PROFILE_ID,
+        createdByUserId: USER_ID,
         name: 'Backend CV',
         file: fileInput(),
       }),
     ).rejects.toThrow('database failed');
 
-    expect(mocks.deleteFile).toHaveBeenCalledWith('file-1');
+    expect(mocks.deleteFile).toHaveBeenCalledWith(FILE_ID);
   });
 
   it('clears previous defaults before setting another resume as default', async () => {
     const { tx, service, mocks } = createMocks();
     const target = resume({
-      id: 'resume-2',
+      id: RESUME_2_ID,
+      publicId: 'resume-2',
       name: 'Frontend CV',
       isDefault: false,
-      currentVersionId: 'version-2',
+      currentVersionId: VERSION_2_ID,
     });
 
     mocks.lockCandidateProfile.mockImplementation(async () => true);
-    mocks.findActiveOwnedById.mockImplementation(async () => target);
+    mocks.findActiveOwnedByPublicId.mockImplementation(async () => target);
     mocks.clearDefaults.mockImplementation(async () => ({ count: 1 }));
     mocks.setDefault.mockImplementation(async () => ({
       ...target,
       isDefault: true,
     }));
+    mocks.findVersionById.mockImplementation(async () =>
+      resumeVersion({
+        id: VERSION_2_ID,
+        publicId: 'version-2',
+        resumeId: RESUME_2_ID,
+      }),
+    );
 
-    const result = await service.setDefault('resume-2', 'candidate-1');
+    const result = await service.setDefault('resume-2', CANDIDATE_PROFILE_ID);
 
-    expect(mocks.lockCandidateProfile).toHaveBeenCalledWith('candidate-1', tx);
-    expect(mocks.findActiveOwnedById).toHaveBeenCalledWith(
-      'resume-2',
-      'candidate-1',
+    expect(mocks.lockCandidateProfile).toHaveBeenCalledWith(
+      CANDIDATE_PROFILE_ID,
       tx,
     );
-    expect(mocks.clearDefaults).toHaveBeenCalledWith('candidate-1', tx);
-    expect(mocks.setDefault).toHaveBeenCalledWith('resume-2', tx);
-    expect(result.isDefault).toBe(true);
+    expect(mocks.findActiveOwnedByPublicId).toHaveBeenCalledWith(
+      'resume-2',
+      CANDIDATE_PROFILE_ID,
+      tx,
+    );
+    expect(mocks.clearDefaults).toHaveBeenCalledWith(CANDIDATE_PROFILE_ID, tx);
+    expect(mocks.setDefault).toHaveBeenCalledWith(RESUME_2_ID, tx);
+    expect(result.resume.isDefault).toBe(true);
+    expect(result.currentVersion?.id).toBe(VERSION_2_ID);
 
     const clearOrder = mocks.clearDefaults.mock.invocationCallOrder[0];
     const setOrder = mocks.setDefault.mock.invocationCallOrder[0];
@@ -458,10 +498,10 @@ describe('ResumesService', () => {
     const { service, mocks } = createMocks();
 
     mocks.lockCandidateProfile.mockImplementation(async () => true);
-    mocks.findActiveOwnedById.mockImplementation(async () => null);
+    mocks.findActiveOwnedByPublicId.mockImplementation(async () => null);
 
     await expect(
-      service.setDefault('resume-other', 'candidate-1'),
+      service.setDefault('resume-other', CANDIDATE_PROFILE_ID),
     ).rejects.toBeInstanceOf(NotFoundException);
 
     expect(mocks.clearDefaults).not.toHaveBeenCalled();
@@ -473,15 +513,16 @@ describe('ResumesService', () => {
 
     const current = resume();
     const replacement = resume({
-      id: 'resume-2',
+      id: RESUME_2_ID,
+      publicId: 'resume-2',
       name: 'Frontend CV',
       isDefault: false,
-      currentVersionId: 'version-2',
+      currentVersionId: VERSION_2_ID,
     });
     const deletedAt = new Date('2026-08-16T01:00:00.000Z');
 
     mocks.lockCandidateProfile.mockImplementation(async () => true);
-    mocks.findActiveOwnedById.mockImplementation(async () => current);
+    mocks.findActiveOwnedByPublicId.mockImplementation(async () => current);
     mocks.softDelete.mockImplementation(async () => ({
       ...current,
       isDefault: false,
@@ -493,17 +534,23 @@ describe('ResumesService', () => {
       isDefault: true,
     }));
 
-    const result = await service.delete('resume-1', 'candidate-1');
+    const result = await service.delete('resume-1', CANDIDATE_PROFILE_ID);
 
-    expect(mocks.lockCandidateProfile).toHaveBeenCalledWith('candidate-1', tx);
-    expect(mocks.findActiveOwnedById).toHaveBeenCalledWith(
-      'resume-1',
-      'candidate-1',
+    expect(mocks.lockCandidateProfile).toHaveBeenCalledWith(
+      CANDIDATE_PROFILE_ID,
       tx,
     );
-    expect(mocks.softDelete).toHaveBeenCalledWith('resume-1', tx);
-    expect(mocks.findMostRecentActive).toHaveBeenCalledWith('candidate-1', tx);
-    expect(mocks.setDefault).toHaveBeenCalledWith('resume-2', tx);
+    expect(mocks.findActiveOwnedByPublicId).toHaveBeenCalledWith(
+      'resume-1',
+      CANDIDATE_PROFILE_ID,
+      tx,
+    );
+    expect(mocks.softDelete).toHaveBeenCalledWith(RESUME_ID, tx);
+    expect(mocks.findMostRecentActive).toHaveBeenCalledWith(
+      CANDIDATE_PROFILE_ID,
+      tx,
+    );
+    expect(mocks.setDefault).toHaveBeenCalledWith(RESUME_2_ID, tx);
     expect(result.deletedAt).toEqual(deletedAt);
     expect(result.isDefault).toBe(false);
   });
@@ -512,20 +559,21 @@ describe('ResumesService', () => {
     const { service, mocks } = createMocks();
 
     const target = resume({
-      id: 'resume-2',
+      id: RESUME_2_ID,
+      publicId: 'resume-2',
       name: 'Frontend CV',
       isDefault: false,
-      currentVersionId: 'version-2',
+      currentVersionId: VERSION_2_ID,
     });
 
     mocks.lockCandidateProfile.mockImplementation(async () => true);
-    mocks.findActiveOwnedById.mockImplementation(async () => target);
+    mocks.findActiveOwnedByPublicId.mockImplementation(async () => target);
     mocks.softDelete.mockImplementation(async () => ({
       ...target,
       deletedAt: new Date('2026-08-16T01:00:00.000Z'),
     }));
 
-    await service.delete('resume-2', 'candidate-1');
+    await service.delete('resume-2', CANDIDATE_PROFILE_ID);
 
     expect(mocks.softDelete).toHaveBeenCalled();
     expect(mocks.findMostRecentActive).not.toHaveBeenCalled();
@@ -538,7 +586,7 @@ describe('ResumesService', () => {
     const current = resume();
 
     mocks.lockCandidateProfile.mockImplementation(async () => true);
-    mocks.findActiveOwnedById.mockImplementation(async () => current);
+    mocks.findActiveOwnedByPublicId.mockImplementation(async () => current);
     mocks.softDelete.mockImplementation(async () => ({
       ...current,
       isDefault: false,
@@ -546,7 +594,7 @@ describe('ResumesService', () => {
     }));
     mocks.findMostRecentActive.mockImplementation(async () => null);
 
-    await service.delete('resume-1', 'candidate-1');
+    await service.delete('resume-1', CANDIDATE_PROFILE_ID);
 
     expect(mocks.findMostRecentActive).toHaveBeenCalled();
     expect(mocks.setDefault).not.toHaveBeenCalled();
@@ -556,10 +604,10 @@ describe('ResumesService', () => {
     const { service, mocks } = createMocks();
 
     mocks.lockCandidateProfile.mockImplementation(async () => true);
-    mocks.findActiveOwnedById.mockImplementation(async () => null);
+    mocks.findActiveOwnedByPublicId.mockImplementation(async () => null);
 
     await expect(
-      service.delete('resume-other', 'candidate-1'),
+      service.delete('resume-other', CANDIDATE_PROFILE_ID),
     ).rejects.toBeInstanceOf(NotFoundException);
 
     expect(mocks.softDelete).not.toHaveBeenCalled();

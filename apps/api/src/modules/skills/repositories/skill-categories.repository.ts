@@ -8,9 +8,9 @@ type DbClient = PrismaService | Prisma.TransactionClient;
 export class SkillCategoriesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findByPublicId(publicId: string, db: DbClient = this.prisma) {
     return db.skillCategory.findUnique({
-      where: { id },
+      where: { publicId },
     });
   }
 

@@ -1,4 +1,5 @@
-import { Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Controller, Get, Param, Post } from '@nestjs/common';
+import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
@@ -13,8 +14,8 @@ export class MatchingController {
   @Post('runs')
   async run(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('applicationId', ParseUUIDPipe) applicationId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('applicationId', ParsePublicIdPipe) applicationId: string,
   ) {
     return toApplicationMatchRunResponse(
       await this.matchingService.runForRecruiter(
@@ -29,8 +30,8 @@ export class MatchingController {
   @Post('semantic-runs')
   async runSemantic(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('applicationId', ParseUUIDPipe) applicationId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('applicationId', ParsePublicIdPipe) applicationId: string,
   ) {
     return toApplicationMatchRunResponse(
       await this.matchingService.runSemanticForRecruiter(
@@ -45,8 +46,8 @@ export class MatchingController {
   @Post('hybrid-runs')
   async runHybrid(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('applicationId', ParseUUIDPipe) applicationId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('applicationId', ParsePublicIdPipe) applicationId: string,
   ) {
     return toApplicationMatchRunResponse(
       await this.matchingService.runHybridForRecruiter(
@@ -61,8 +62,8 @@ export class MatchingController {
   @Get('current')
   async getCurrent(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('applicationId', ParseUUIDPipe) applicationId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('applicationId', ParsePublicIdPipe) applicationId: string,
   ) {
     return toApplicationMatchRunResponse(
       await this.matchingService.getCurrentForRecruiter(
@@ -77,9 +78,9 @@ export class MatchingController {
   @Get('runs/:matchRunId')
   async getRun(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('applicationId', ParseUUIDPipe) applicationId: string,
-    @Param('matchRunId', ParseUUIDPipe) matchRunId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('applicationId', ParsePublicIdPipe) applicationId: string,
+    @Param('matchRunId', ParsePublicIdPipe) matchRunId: string,
   ) {
     return toApplicationMatchRunResponse(
       await this.matchingService.getRunForRecruiter(

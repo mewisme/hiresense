@@ -5,11 +5,14 @@ import { toApplicationMatchRunResponse } from './application-match-run-response.
 
 function matchRun(): ApplicationMatchRunResult {
   return {
-    id: '0198c8e8-0000-7000-8000-000000000001',
-    applicationId: '0198c8e8-0000-7000-8000-000000000002',
-    resumeParseRunId: '0198c8e8-0000-7000-8000-000000000003',
-    jobVersionId: '0198c8e8-0000-7000-8000-000000000004',
-    pipelineVersionId: '0198c8e8-0000-7000-8000-000000000005',
+    id: 1n,
+    publicId: 'MatchRun0001',
+    applicationId: 2n,
+    resumeParseRunId: 3n,
+    jobVersionId: 4n,
+    pipelineVersionId: 5n,
+    application: { publicId: 'Applicat0001' },
+    jobVersion: { publicId: 'Version000001' },
     status: 'SUCCEEDED',
     overallScore: new Prisma.Decimal('85.29'),
     startedAt: new Date('2026-08-27T00:00:00.000Z'),
@@ -18,15 +21,18 @@ function matchRun(): ApplicationMatchRunResult {
     errorMessage: null,
     createdAt: new Date('2026-08-27T00:00:00.000Z'),
     pipelineVersion: {
-      id: '0198c8e8-0000-7000-8000-000000000005',
+      id: 5n,
+      publicId: 'Pipeline0001',
       code: 'matching-baseline-v1',
       pipelineType: 'MATCHING',
       semanticVersion: '1.0.0',
       codeRevision: null,
     },
     resumeParseRun: {
-      id: '0198c8e8-0000-7000-8000-000000000003',
-      pipelineVersionId: '0198c8e8-0000-7000-8000-000000000006',
+      id: 3n,
+      publicId: 'ParseRun00001',
+      pipelineVersionId: 6n,
+      pipelineVersion: { publicId: 'Pipeline0002' },
       status: 'SUCCEEDED',
       detectedLanguage: 'en',
       rawOutput: {
@@ -67,8 +73,8 @@ function matchRun(): ApplicationMatchRunResult {
     },
     components: [
       {
-        id: '0198c8e8-0000-7000-8000-000000000007',
-        matchRunId: '0198c8e8-0000-7000-8000-000000000001',
+        id: 7n,
+        matchRunId: 1n,
         componentCode: 'SKILL',
         rawScore: new Prisma.Decimal('100'),
         weight: new Prisma.Decimal('0.705882'),
@@ -79,25 +85,26 @@ function matchRun(): ApplicationMatchRunResult {
     ],
     skillResults: [
       {
-        id: '0198c8e8-0000-7000-8000-000000000008',
-        matchRunId: '0198c8e8-0000-7000-8000-000000000001',
-        jobVersionSkillId: '0198c8e8-0000-7000-8000-000000000009',
-        resumeSkillId: '0198c8e8-0000-7000-8000-000000000010',
+        id: 8n,
+        matchRunId: 1n,
+        jobVersionSkillId: 9n,
+        resumeSkillId: 10n,
         status: 'MATCHED',
         similarityScore: new Prisma.Decimal('1'),
         evidenceText: 'TypeScript',
         createdAt: new Date('2026-08-27T00:00:01.000Z'),
         jobVersionSkill: {
-          id: '0198c8e8-0000-7000-8000-000000000009',
-          jobVersionId: '0198c8e8-0000-7000-8000-000000000004',
-          skillId: '0198c8e8-0000-7000-8000-000000000011',
+          id: 9n,
+          jobVersionId: 4n,
+          skillId: 11n,
           importance: 5,
           isRequired: true,
           weight: new Prisma.Decimal('1'),
           minExperienceMonths: null,
           createdAt: new Date('2026-08-27T00:00:00.000Z'),
           skill: {
-            id: '0198c8e8-0000-7000-8000-000000000011',
+            id: 11n,
+            publicId: 'Skill0000001',
             name: 'TypeScript',
             normalizedName: 'typescript',
             category: 'PROGRAMMING_LANGUAGE',
@@ -108,14 +115,15 @@ function matchRun(): ApplicationMatchRunResult {
           },
         },
         resumeSkill: {
-          id: '0198c8e8-0000-7000-8000-000000000010',
-          parseRunId: '0198c8e8-0000-7000-8000-000000000003',
-          skillId: '0198c8e8-0000-7000-8000-000000000011',
+          id: 10n,
+          parseRunId: 3n,
+          skillId: 11n,
           confidence: new Prisma.Decimal('0.95'),
           evidenceText: 'TypeScript',
           createdAt: new Date('2026-08-27T00:00:00.000Z'),
           skill: {
-            id: '0198c8e8-0000-7000-8000-000000000011',
+            id: 11n,
+            publicId: 'Skill0000001',
             name: 'TypeScript',
             normalizedName: 'typescript',
             category: 'PROGRAMMING_LANGUAGE',
@@ -134,7 +142,7 @@ describe('toApplicationMatchRunResponse', () => {
   it('serializes Decimal scores and exposes explainable component and skill details', () => {
     const response = toApplicationMatchRunResponse(matchRun());
     expect(response).toMatchObject({
-      id: '0198c8e8-0000-7000-8000-000000000001',
+      id: 'MatchRun0001',
       status: 'SUCCEEDED',
       overallScore: 85.29,
       pipeline: { code: 'matching-baseline-v1', pipelineType: 'MATCHING' },
@@ -222,7 +230,8 @@ describe('toApplicationMatchRunResponse', () => {
           unknownCount: 0,
           attribution: [
             {
-              jobVersionSkillId: run.skillResults[0].jobVersionSkillId,
+              jobVersionSkillId:
+                run.skillResults[0].jobVersionSkillId.toString(),
               status: 'MATCHED',
               requirementInputHash: 'a'.repeat(64),
               evidenceInputHash: 'b'.repeat(64),

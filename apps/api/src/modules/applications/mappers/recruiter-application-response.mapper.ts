@@ -20,7 +20,7 @@ type RecruiterApplicationHistory = Prisma.ApplicationStageHistoryGetPayload<{
   include: {
     fromStage: true;
     toStage: true;
-    changedBy: { select: { id: true; email: true } };
+    changedBy: { select: { publicId: true; email: true } };
   };
 }>;
 
@@ -28,7 +28,7 @@ function toStageResponse(
   stage: RecruiterApplicationListRecord['currentStage'],
 ) {
   return {
-    id: stage.id,
+    id: stage.publicId,
     code: stage.code,
     name: stage.name,
     ordinal: stage.ordinal,
@@ -42,16 +42,16 @@ export function toRecruiterApplicationListItemResponse(
 ) {
   const ranking = toRankingResponse(application);
   return {
-    id: application.id,
-    jobId: application.jobId,
-    jobVersionId: application.jobVersionId,
-    resumeVersionId: application.resumeVersionId,
+    id: application.publicId,
+    jobId: application.job.publicId,
+    jobVersionId: application.jobVersion.publicId,
+    resumeVersionId: application.resumeVersion.publicId,
     source: application.source,
     appliedAt: application.appliedAt,
     withdrawnAt: application.withdrawnAt,
     currentStage: toStageResponse(application.currentStage),
     candidate: {
-      id: application.candidateProfile.id,
+      id: application.candidateProfile.publicId,
       fullName: application.candidateProfile.fullName,
       headline: application.candidateProfile.headline,
       city: application.candidateProfile.city,
@@ -61,15 +61,15 @@ export function toRecruiterApplicationListItemResponse(
         application.candidateProfile.experienceMonthsDeclared,
     },
     jobVersion: {
-      id: application.jobVersion.id,
+      id: application.jobVersion.publicId,
       versionNo: application.jobVersion.versionNo,
       title: application.jobVersion.title,
     },
     resumeVersion: {
-      id: application.resumeVersion.id,
+      id: application.resumeVersion.publicId,
       versionNo: application.resumeVersion.versionNo,
       resume: {
-        id: application.resumeVersion.resume.id,
+        id: application.resumeVersion.resume.publicId,
         name: application.resumeVersion.resume.name,
       },
     },
@@ -126,7 +126,7 @@ function toRankingResponse(application: RecruiterApplicationListRecord) {
       run && !blocking && run.overallScore != null
         ? Number(run.overallScore)
         : null,
-    matchRunId: run?.id ?? null,
+    matchRunId: run?.publicId ?? null,
     pipelineCode: run?.pipelineVersion.code ?? null,
     pipelineVersion: run?.pipelineVersion.semanticVersion ?? null,
     completedAt: run?.completedAt ?? null,
@@ -139,17 +139,17 @@ export function toRecruiterApplicationDetailResponse(
   history: RecruiterApplicationHistory[],
 ) {
   return {
-    id: application.id,
-    jobId: application.jobId,
-    jobVersionId: application.jobVersionId,
-    resumeVersionId: application.resumeVersionId,
+    id: application.publicId,
+    jobId: application.job.publicId,
+    jobVersionId: application.jobVersion.publicId,
+    resumeVersionId: application.resumeVersion.publicId,
     source: application.source,
     coverLetter: application.coverLetter,
     appliedAt: application.appliedAt,
     withdrawnAt: application.withdrawnAt,
     currentStage: toStageResponse(application.currentStage),
     candidate: {
-      id: application.candidateProfile.id,
+      id: application.candidateProfile.publicId,
       fullName: application.candidateProfile.fullName,
       phone: application.candidateProfile.phone,
       headline: application.candidateProfile.headline,
@@ -165,17 +165,17 @@ export function toRecruiterApplicationDetailResponse(
       linkedinUrl: application.candidateProfile.linkedinUrl,
     },
     company: {
-      id: application.job.company.id,
+      id: application.job.company.publicId,
       name: application.job.company.name,
       slug: application.job.company.slug,
     },
     job: {
-      id: application.job.id,
+      id: application.job.publicId,
       slug: application.job.slug,
       status: application.job.status,
     },
     jobVersion: {
-      id: application.jobVersion.id,
+      id: application.jobVersion.publicId,
       versionNo: application.jobVersion.versionNo,
       versionStatus: application.jobVersion.versionStatus,
       title: application.jobVersion.title,
@@ -192,7 +192,7 @@ export function toRecruiterApplicationDetailResponse(
       salaryCurrency: application.jobVersion.salaryCurrency,
       publishedAt: application.jobVersion.publishedAt,
       skills: application.jobVersion.skills.map((item) => ({
-        skillId: item.skillId,
+        skillId: item.skill.publicId,
         name: item.skill.name,
         importance: item.importance,
         isRequired: item.isRequired,
@@ -201,30 +201,30 @@ export function toRecruiterApplicationDetailResponse(
       })),
     },
     resumeVersion: {
-      id: application.resumeVersion.id,
+      id: application.resumeVersion.publicId,
       versionNo: application.resumeVersion.versionNo,
       resume: {
-        id: application.resumeVersion.resume.id,
+        id: application.resumeVersion.resume.publicId,
         name: application.resumeVersion.resume.name,
       },
     },
     history: history.map((item) => ({
-      id: item.id,
+      id: item.id.toString(),
       fromStage: item.fromStage
         ? {
-            id: item.fromStage.id,
+            id: item.fromStage.publicId,
             code: item.fromStage.code,
             name: item.fromStage.name,
           }
         : null,
       toStage: {
-        id: item.toStage.id,
+        id: item.toStage.publicId,
         code: item.toStage.code,
         name: item.toStage.name,
       },
       changedBy: item.changedBy
         ? {
-            id: item.changedBy.id,
+            id: item.changedBy.publicId,
             email: item.changedBy.email,
           }
         : null,

@@ -27,19 +27,28 @@ export class SkillsService {
   ) {}
 
   listCategories() {
-    return this.skillCategoriesRepository.findAll();
+    return this.skillCategoriesRepository.findAll().then((categories) =>
+      categories.map((category) => ({
+        id: category.publicId,
+        code: category.code,
+        name: category.name,
+        description: category.description,
+      })),
+    );
   }
 
-  listActiveSkills(categoryId?: string) {
+  async listActiveSkills(categoryId?: string) {
     if (categoryId) {
-      return this.skillsRepository.findActiveByCategoryId(categoryId);
+      const skills =
+        await this.skillsRepository.findActiveByCategoryPublicId(categoryId);
+      return skills.map((skill) => this.toResponse(skill));
     }
-
-    return this.skillsRepository.findAllActive();
+    const skills = await this.skillsRepository.findAllActive();
+    return skills.map((skill) => this.toResponse(skill));
   }
 
   async getSkillById(skillId: string): Promise<SkillWithCategory> {
-    const skill = await this.skillsRepository.findById(skillId);
+    const skill = await this.skillsRepository.findByPublicId(skillId);
 
     if (!skill || !skill.isActive) {
       throw new NotFoundException('Skill not found');
@@ -76,7 +85,7 @@ export class SkillsService {
     }
 
     if (input.categoryId) {
-      const category = await this.skillCategoriesRepository.findById(
+      const category = await this.skillCategoriesRepository.findByPublicId(
         input.categoryId,
       );
 
@@ -89,7 +98,11 @@ export class SkillsService {
       return await this.skillsRepository.create({
         name,
         normalizedName,
-        categoryId: input.categoryId,
+        categoryId: input.categoryId
+          ? (await this.skillCategoriesRepository.findByPublicId(
+              input.categoryId,
+            ))!.id
+          : undefined,
         description: input.description,
         isActive: true,
       });
@@ -103,5 +116,22 @@ export class SkillsService {
 
       throw error;
     }
+  }
+
+  toResponse(skill: SkillWithCategory) {
+    return {
+      id: skill.publicId,
+      name: skill.name,
+      normalizedName: skill.normalizedName,
+      description: skill.description,
+      isActive: skill.isActive,
+      category: skill.category
+        ? {
+            id: skill.category.publicId,
+            code: skill.category.code,
+            name: skill.category.name,
+          }
+        : null,
+    };
   }
 }

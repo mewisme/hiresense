@@ -12,10 +12,10 @@ import {
 import { JobSkillRequirementsService } from './job-skill-requirements.service';
 
 export interface ApplicationSkillMatchPreview {
-  applicationId: string;
-  jobVersionId: string;
-  resumeVersionId: string;
-  resumeParseRunId: string;
+  applicationId: bigint;
+  jobVersionId: bigint;
+  resumeVersionId: bigint;
+  resumeParseRunId: bigint;
   skillScore: BaselineSkillMatchScore;
 }
 
@@ -28,7 +28,7 @@ export class ApplicationSkillMatchingService {
     private readonly baselineSkillMatchingService: BaselineSkillMatchingService,
   ) {}
 
-  async preview(applicationId: string): Promise<ApplicationSkillMatchPreview> {
+  async preview(applicationId: bigint): Promise<ApplicationSkillMatchPreview> {
     const application =
       await this.matchingRepository.findApplicationSource(applicationId);
     if (!application) throw new NotFoundException('Application not found');

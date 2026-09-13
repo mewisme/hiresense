@@ -7,7 +7,7 @@ import { CreateJobSkillDto } from './create-job-skill.dto';
 import { PublicJobsQueryDto } from './public-jobs-query.dto';
 import { UpdateJobDto } from './update-job.dto';
 
-const skillId = '0198c8e8-0000-7000-8000-000000000031';
+const skillId = 'Skill0000001';
 
 async function errors<T extends object>(type: new () => T, value: object) {
   return validate(plainToInstance(type, value));
@@ -27,7 +27,7 @@ describe('Job DTOs', () => {
       expect(result).toHaveLength(0);
     });
 
-    it('rejects an invalid skill UUID', async () => {
+    it('rejects an invalid skill public ID', async () => {
       const result = await errors(CreateJobSkillDto, { skillId: 'invalid' });
 
       expect(result.some((error) => error.property === 'skillId')).toBe(true);

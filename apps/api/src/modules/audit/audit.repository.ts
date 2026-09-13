@@ -5,7 +5,7 @@ import { PrismaService } from '../../infrastructure/database/prisma.service';
 export type AuditDbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateAuditEventInput {
-  actorUserId?: string | null;
+  actorUserId?: bigint | null;
   action: string;
   entityType?: string | null;
   entityId?: string | null;
@@ -45,7 +45,7 @@ export class AuditRepository {
         requestId: true,
         metadata: true,
         createdAt: true,
-        actor: { select: { id: true, email: true } },
+        actor: { select: { publicId: true, email: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: input.skip,

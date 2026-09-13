@@ -18,7 +18,7 @@ export class CandidatesService {
     private readonly candidateProfilesRepository: CandidateProfilesRepository,
   ) {}
 
-  async getMyProfile(userId: string): Promise<CandidateProfile> {
+  async getMyProfile(userId: bigint): Promise<CandidateProfile> {
     const profile = await this.candidateProfilesRepository.findByUserId(userId);
 
     if (!profile) {
@@ -28,12 +28,12 @@ export class CandidatesService {
     return profile;
   }
 
-  async findByUserId(userId: string): Promise<CandidateProfile | null> {
+  async findByUserId(userId: bigint): Promise<CandidateProfile | null> {
     return this.candidateProfilesRepository.findByUserId(userId);
   }
 
   async createMyProfile(
-    userId: string,
+    userId: bigint,
     dto: CreateCandidateProfileDto,
   ): Promise<CandidateProfile> {
     try {
@@ -65,7 +65,7 @@ export class CandidatesService {
   }
 
   async updateMyProfile(
-    userId: string,
+    userId: bigint,
     dto: UpdateCandidateProfileDto,
   ): Promise<CandidateProfile> {
     try {

@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
-import type { JobVersion } from '../../generated/prisma/client';
+import type { Job, JobVersion } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import type { CreateJobLocationDto } from './dto/create-job-location.dto';
 import { CreateJobDto } from './dto/create-job.dto';
@@ -55,7 +55,7 @@ export class JobsService {
     private readonly membershipsRepository: JobCompanyMembershipsRepository,
   ) {}
 
-  async create(companyId: string, userId: string, dto: CreateJobDto) {
+  async create(companyId: string, userId: bigint, dto: CreateJobDto) {
     this.validateRanges(dto);
 
     const skills = dto.skills ?? [];
@@ -64,12 +64,16 @@ export class JobsService {
     this.validateDuplicateLocations(locations);
 
     return this.prisma.$transaction(async (tx) => {
-      await this.requireManageMembership(companyId, userId, tx);
-      await this.validateSkills(skills, tx);
+      const membership = await this.requireManageMembership(
+        companyId,
+        userId,
+        tx,
+      );
+      const skillIds = await this.resolveSkillIds(skills, tx);
 
       const job = await this.jobsRepository.create(
         {
-          companyId,
+          companyId: membership.company.id,
           createdByUserId: userId,
           slug: createJobSlug(dto.title),
           status: 'DRAFT',
@@ -106,7 +110,7 @@ export class JobsService {
       await this.jobVersionSkillsRepository.createMany(
         skills.map((skill) => ({
           jobVersionId: version.id,
-          skillId: skill.skillId,
+          skillId: skillIds.get(skill.skillId)!,
           importance: skill.importance ?? 3,
           isRequired: skill.isRequired ?? true,
           weight: new Prisma.Decimal(skill.weight ?? '1'),
@@ -137,7 +141,7 @@ export class JobsService {
   async update(
     companyId: string,
     jobId: string,
-    userId: string,
+    userId: bigint,
     dto: UpdateJobDto,
   ) {
     this.validateUpdatePayload(dto);
@@ -149,22 +153,26 @@ export class JobsService {
       this.validateDuplicateLocations(dto.locations);
 
     return this.prisma.$transaction(async (tx) => {
-      await this.requireManageMembership(companyId, userId, tx);
+      const membership = await this.requireManageMembership(
+        companyId,
+        userId,
+        tx,
+      );
 
       if (dto.skills !== undefined) {
-        await this.validateSkills(dto.skills, tx);
+        await this.resolveSkillIds(dto.skills, tx);
       }
 
-      const locked = await this.jobsRepository.lockActiveOwnedById(
+      const locked = await this.jobsRepository.lockActiveOwnedByPublicId(
         jobId,
-        companyId,
+        membership.company.id,
         tx,
       );
       if (!locked) throw new NotFoundException('Job not found');
 
-      const job = await this.jobsRepository.findActiveOwnedById(
+      const job = await this.jobsRepository.findActiveOwnedByPublicId(
         jobId,
-        companyId,
+        membership.company.id,
         tx,
       );
       if (!job) throw new NotFoundException('Job not found');
@@ -296,20 +304,24 @@ export class JobsService {
     });
   }
 
-  async pause(companyId: string, jobId: string, userId: string) {
+  async pause(companyId: string, jobId: string, userId: bigint) {
     return this.prisma.$transaction(async (tx) => {
-      await this.requireManageMembership(companyId, userId, tx);
-
-      const locked = await this.jobsRepository.lockActiveOwnedById(
-        jobId,
+      const membership = await this.requireManageMembership(
         companyId,
+        userId,
+        tx,
+      );
+
+      const locked = await this.jobsRepository.lockActiveOwnedByPublicId(
+        jobId,
+        membership.company.id,
         tx,
       );
       if (!locked) throw new NotFoundException('Job not found');
 
-      const job = await this.jobsRepository.findActiveOwnedById(
+      const job = await this.jobsRepository.findActiveOwnedByPublicId(
         jobId,
-        companyId,
+        membership.company.id,
         tx,
       );
       if (!job) throw new NotFoundException('Job not found');
@@ -322,28 +334,32 @@ export class JobsService {
 
       const result = await this.jobsRepository.findActiveOwnedById(
         job.id,
-        companyId,
+        membership.company.id,
         tx,
       );
       if (!result) throw new NotFoundException('Job not found');
-      return result;
+      return this.withCurrentPublishedVersionPublicId(result, tx);
     });
   }
 
-  async close(companyId: string, jobId: string, userId: string) {
+  async close(companyId: string, jobId: string, userId: bigint) {
     return this.prisma.$transaction(async (tx) => {
-      await this.requireManageMembership(companyId, userId, tx);
-
-      const locked = await this.jobsRepository.lockActiveOwnedById(
-        jobId,
+      const membership = await this.requireManageMembership(
         companyId,
+        userId,
+        tx,
+      );
+
+      const locked = await this.jobsRepository.lockActiveOwnedByPublicId(
+        jobId,
+        membership.company.id,
         tx,
       );
       if (!locked) throw new NotFoundException('Job not found');
 
-      const job = await this.jobsRepository.findActiveOwnedById(
+      const job = await this.jobsRepository.findActiveOwnedByPublicId(
         jobId,
-        companyId,
+        membership.company.id,
         tx,
       );
       if (!job) throw new NotFoundException('Job not found');
@@ -365,28 +381,32 @@ export class JobsService {
 
       const result = await this.jobsRepository.findActiveOwnedById(
         job.id,
-        companyId,
+        membership.company.id,
         tx,
       );
       if (!result) throw new NotFoundException('Job not found');
-      return result;
+      return this.withCurrentPublishedVersionPublicId(result, tx);
     });
   }
 
-  async reopen(companyId: string, jobId: string, userId: string) {
+  async reopen(companyId: string, jobId: string, userId: bigint) {
     return this.prisma.$transaction(async (tx) => {
-      await this.requireManageMembership(companyId, userId, tx);
-
-      const locked = await this.jobsRepository.lockActiveOwnedById(
-        jobId,
+      const membership = await this.requireManageMembership(
         companyId,
+        userId,
+        tx,
+      );
+
+      const locked = await this.jobsRepository.lockActiveOwnedByPublicId(
+        jobId,
+        membership.company.id,
         tx,
       );
       if (!locked) throw new NotFoundException('Job not found');
 
-      const job = await this.jobsRepository.findActiveOwnedById(
+      const job = await this.jobsRepository.findActiveOwnedByPublicId(
         jobId,
-        companyId,
+        membership.company.id,
         tx,
       );
       if (!job) throw new NotFoundException('Job not found');
@@ -410,28 +430,32 @@ export class JobsService {
 
       const result = await this.jobsRepository.findActiveOwnedById(
         job.id,
-        companyId,
+        membership.company.id,
         tx,
       );
       if (!result) throw new NotFoundException('Job not found');
-      return result;
+      return this.withCurrentPublishedVersionPublicId(result, tx);
     });
   }
 
-  async publish(companyId: string, jobId: string, userId: string) {
+  async publish(companyId: string, jobId: string, userId: bigint) {
     return this.prisma.$transaction(async (tx) => {
-      await this.requireManageMembership(companyId, userId, tx);
-
-      const locked = await this.jobsRepository.lockActiveOwnedById(
-        jobId,
+      const membership = await this.requireManageMembership(
         companyId,
+        userId,
+        tx,
+      );
+
+      const locked = await this.jobsRepository.lockActiveOwnedByPublicId(
+        jobId,
+        membership.company.id,
         tx,
       );
       if (!locked) throw new NotFoundException('Job not found');
 
-      const job = await this.jobsRepository.findActiveOwnedById(
+      const job = await this.jobsRepository.findActiveOwnedByPublicId(
         jobId,
-        companyId,
+        membership.company.id,
         tx,
       );
       if (!job) throw new NotFoundException('Job not found');
@@ -488,10 +512,12 @@ export class JobsService {
     });
   }
 
-  async listManaged(companyId: string, userId: string) {
-    await this.requireViewMembership(companyId, userId);
+  async listManaged(companyId: string, userId: bigint) {
+    const membership = await this.requireViewMembership(companyId, userId);
 
-    const jobs = await this.jobsRepository.findByCompanyId(companyId);
+    const jobs = await this.jobsRepository.findByCompanyId(
+      membership.company.id,
+    );
     if (jobs.length === 0) return [];
 
     const jobIds = jobs.map((job) => job.id);
@@ -504,7 +530,7 @@ export class JobsService {
       this.jobVersionsRepository.findByIds(publishedVersionIds),
     ]);
 
-    const latestDraftByJobId = new Map<string, (typeof drafts)[number]>();
+    const latestDraftByJobId = new Map<bigint, (typeof drafts)[number]>();
 
     for (const draft of drafts) {
       if (!latestDraftByJobId.has(draft.jobId))
@@ -524,10 +550,13 @@ export class JobsService {
     }));
   }
 
-  async getManagedDetail(companyId: string, jobId: string, userId: string) {
-    await this.requireViewMembership(companyId, userId);
+  async getManagedDetail(companyId: string, jobId: string, userId: bigint) {
+    const membership = await this.requireViewMembership(companyId, userId);
 
-    const job = await this.jobsRepository.findActiveOwnedById(jobId, companyId);
+    const job = await this.jobsRepository.findActiveOwnedByPublicId(
+      jobId,
+      membership.company.id,
+    );
     if (!job) throw new NotFoundException('Job not found');
 
     const [versions, currentDraftVersion, currentPublishedVersion] =
@@ -545,20 +574,24 @@ export class JobsService {
     return { job, versions, currentDraftVersion, currentPublishedVersion };
   }
 
-  async archive(companyId: string, jobId: string, userId: string) {
+  async archive(companyId: string, jobId: string, userId: bigint) {
     return this.prisma.$transaction(async (tx) => {
-      await this.requireManageMembership(companyId, userId, tx);
-
-      const locked = await this.jobsRepository.lockActiveOwnedById(
-        jobId,
+      const membership = await this.requireManageMembership(
         companyId,
+        userId,
+        tx,
+      );
+
+      const locked = await this.jobsRepository.lockActiveOwnedByPublicId(
+        jobId,
+        membership.company.id,
         tx,
       );
       if (!locked) throw new NotFoundException('Job not found');
 
-      const job = await this.jobsRepository.findActiveOwnedById(
+      const job = await this.jobsRepository.findActiveOwnedByPublicId(
         jobId,
-        companyId,
+        membership.company.id,
         tx,
       );
       if (!job) throw new NotFoundException('Job not found');
@@ -578,29 +611,33 @@ export class JobsService {
 
       const result = await this.jobsRepository.findActiveOwnedById(
         job.id,
-        companyId,
+        membership.company.id,
         tx,
       );
       if (!result) throw new NotFoundException('Job not found');
 
-      return result;
+      return this.withCurrentPublishedVersionPublicId(result, tx);
     });
   }
 
-  async delete(companyId: string, jobId: string, userId: string) {
+  async delete(companyId: string, jobId: string, userId: bigint) {
     return this.prisma.$transaction(async (tx) => {
-      await this.requireManageMembership(companyId, userId, tx);
-
-      const locked = await this.jobsRepository.lockActiveOwnedById(
-        jobId,
+      const membership = await this.requireManageMembership(
         companyId,
+        userId,
+        tx,
+      );
+
+      const locked = await this.jobsRepository.lockActiveOwnedByPublicId(
+        jobId,
+        membership.company.id,
         tx,
       );
       if (!locked) throw new NotFoundException('Job not found');
 
-      const job = await this.jobsRepository.findActiveOwnedById(
+      const job = await this.jobsRepository.findActiveOwnedByPublicId(
         jobId,
-        companyId,
+        membership.company.id,
         tx,
       );
       if (!job) throw new NotFoundException('Job not found');
@@ -621,23 +658,41 @@ export class JobsService {
         throw new BadRequestException('Job could not be deleted');
 
       return {
-        id: job.id,
+        id: job.publicId,
         status: 'ARCHIVED',
         deletedAt,
       };
     });
   }
 
+  private async withCurrentPublishedVersionPublicId(
+    job: Job,
+    tx: Prisma.TransactionClient,
+  ) {
+    const currentPublishedVersion = job.currentPublishedVersionId
+      ? await this.jobVersionsRepository.findById(
+          job.currentPublishedVersionId,
+          tx,
+        )
+      : null;
+    return {
+      ...job,
+      currentPublishedVersionPublicId:
+        currentPublishedVersion?.publicId ?? null,
+    };
+  }
+
   private async requireManageMembership(
     companyId: string,
-    userId: string,
+    userId: bigint,
     tx?: Prisma.TransactionClient,
-  ): Promise<void> {
-    const membership = await this.membershipsRepository.findByCompanyAndUser(
-      companyId,
-      userId,
-      tx,
-    );
+  ) {
+    const membership =
+      await this.membershipsRepository.findByCompanyPublicIdAndUser(
+        companyId,
+        userId,
+        tx,
+      );
 
     if (
       !membership ||
@@ -648,6 +703,8 @@ export class JobsService {
         'You do not have permission to manage jobs for this company',
       );
     }
+
+    return membership;
   }
 
   private validateDuplicateSkills(skillIds: string[]): void {
@@ -697,7 +754,7 @@ export class JobsService {
   }
 
   private async replaceSkills(
-    jobVersionId: string,
+    jobVersionId: bigint,
     skills: CreateJobSkillDto[],
     tx: Prisma.TransactionClient,
   ): Promise<void> {
@@ -706,10 +763,11 @@ export class JobsService {
       tx,
     );
 
+    const skillIds = await this.resolveSkillIds(skills, tx);
     await this.jobVersionSkillsRepository.createMany(
       skills.map((skill) => ({
         jobVersionId,
-        skillId: skill.skillId,
+        skillId: skillIds.get(skill.skillId)!,
         importance: skill.importance ?? 3,
         isRequired: skill.isRequired ?? true,
         weight: new Prisma.Decimal(skill.weight ?? '1'),
@@ -720,7 +778,7 @@ export class JobsService {
   }
 
   private async replaceLocations(
-    jobVersionId: string,
+    jobVersionId: bigint,
     locations: CreateJobLocationDto[],
     tx: Prisma.TransactionClient,
   ): Promise<void> {
@@ -735,7 +793,7 @@ export class JobsService {
   }
 
   private toLocationInputs(
-    jobVersionId: string,
+    jobVersionId: bigint,
     locations: CreateJobLocationDto[],
   ) {
     return locations.map((location, ordinal) => ({
@@ -808,23 +866,25 @@ export class JobsService {
     };
   }
 
-  private async validateSkills(
+  private async resolveSkillIds(
     skills: CreateJobSkillDto[],
     tx?: Prisma.TransactionClient,
-  ): Promise<void> {
-    if (skills.length === 0) return;
+  ): Promise<Map<string, bigint>> {
+    if (skills.length === 0) return new Map();
 
     const ids = skills.map((skill) => skill.skillId);
-    const activeIds = await this.jobVersionSkillsRepository.findActiveSkillIds(
+    const active = await this.jobVersionSkillsRepository.findActiveByPublicIds(
       ids,
       tx,
     );
 
-    if (activeIds.length !== ids.length) {
+    if (active.length !== ids.length) {
       throw new BadRequestException(
         'One or more job skills do not exist or are inactive',
       );
     }
+
+    return new Map(active.map((skill) => [skill.publicId, skill.id]));
   }
 
   private validateMergedRanges(version: EditableJobVersion): void {
@@ -931,14 +991,12 @@ export class JobsService {
     return deadline;
   }
 
-  private async requireViewMembership(
-    companyId: string,
-    userId: string,
-  ): Promise<void> {
-    const membership = await this.membershipsRepository.findByCompanyAndUser(
-      companyId,
-      userId,
-    );
+  private async requireViewMembership(companyId: string, userId: bigint) {
+    const membership =
+      await this.membershipsRepository.findByCompanyPublicIdAndUser(
+        companyId,
+        userId,
+      );
 
     if (
       !membership ||
@@ -949,6 +1007,8 @@ export class JobsService {
         'You do not have permission to view jobs for this company',
       );
     }
+
+    return membership;
   }
 
   private validateUpdatePayload(dto: UpdateJobDto): void {

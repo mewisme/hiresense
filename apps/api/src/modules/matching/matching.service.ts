@@ -18,65 +18,67 @@ export class MatchingService {
   async runForRecruiter(
     companyId: string,
     applicationId: string,
-    userId: string,
+    userId: bigint,
   ) {
-    await this.requireRecruiterApplicationAccess(
+    const application = await this.requireRecruiterApplicationAccess(
       companyId,
       applicationId,
       userId,
     );
-    return this.applicationBaselineMatchingService.run(applicationId);
+    return this.applicationBaselineMatchingService.run(application.id);
   }
 
   async runSemanticForRecruiter(
     companyId: string,
     applicationId: string,
-    userId: string,
+    userId: bigint,
   ) {
-    await this.requireRecruiterApplicationAccess(
+    const application = await this.requireRecruiterApplicationAccess(
       companyId,
       applicationId,
       userId,
     );
-    return this.applicationSemanticSkillMatchingService.run(applicationId);
+    return this.applicationSemanticSkillMatchingService.run(application.id);
   }
 
   async runHybridForRecruiter(
     companyId: string,
     applicationId: string,
-    userId: string,
+    userId: bigint,
   ) {
-    await this.requireRecruiterApplicationAccess(
+    const application = await this.requireRecruiterApplicationAccess(
       companyId,
       applicationId,
       userId,
     );
-    return this.applicationHybridMatchingService.run(applicationId);
+    return this.applicationHybridMatchingService.run(application.id);
   }
 
   async getCurrentForRecruiter(
     companyId: string,
     applicationId: string,
-    userId: string,
+    userId: bigint,
   ) {
-    await this.requireRecruiterApplicationAccess(
+    const application = await this.requireRecruiterApplicationAccess(
       companyId,
       applicationId,
       userId,
     );
     const run =
       await this.applicationMatchRunsRepository.findCurrentByApplicationId(
-        applicationId,
+        application.id,
       );
     if (!run) throw new NotFoundException('Application match result not found');
     return run;
   }
 
-  async getCurrentForCandidate(applicationId: string, userId: string) {
-    await this.applicationsService.getMine(applicationId, userId);
+  async getCurrentForCandidate(applicationId: string, userId: bigint) {
+    const application = (
+      await this.applicationsService.getMine(applicationId, userId)
+    ).application;
     const run =
       await this.applicationMatchRunsRepository.findCurrentByApplicationId(
-        applicationId,
+        application.id,
       );
     if (!run) throw new NotFoundException('Application match result not found');
     return run;
@@ -86,17 +88,17 @@ export class MatchingService {
     companyId: string,
     applicationId: string,
     matchRunId: string,
-    userId: string,
+    userId: bigint,
   ) {
-    await this.requireRecruiterApplicationAccess(
+    const application = await this.requireRecruiterApplicationAccess(
       companyId,
       applicationId,
       userId,
     );
     const run =
-      await this.applicationMatchRunsRepository.findByIdForApplication(
+      await this.applicationMatchRunsRepository.findByPublicIdForApplication(
         matchRunId,
-        applicationId,
+        application.id,
       );
     if (!run) throw new NotFoundException('Application match run not found');
     return run;
@@ -105,12 +107,14 @@ export class MatchingService {
   private async requireRecruiterApplicationAccess(
     companyId: string,
     applicationId: string,
-    userId: string,
+    userId: bigint,
   ) {
-    await this.applicationsService.getForRecruiter(
-      companyId,
-      applicationId,
-      userId,
-    );
+    return (
+      await this.applicationsService.getForRecruiter(
+        companyId,
+        applicationId,
+        userId,
+      )
+    ).application;
   }
 }

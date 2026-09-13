@@ -56,7 +56,7 @@ Prisma migrate workflow. For PostgreSQL-specific features, create migrations wit
 
 ```sql
 SHOW timezone;
-SELECT uuidv7();
+SELECT generate_public_id();
 
 SELECT extname, extversion
 FROM pg_extension
@@ -78,7 +78,7 @@ ORDER BY code;
 Expected:
 
 - timezone: `UTC`
-- UUID returned by `uuidv7()`
+- 12-character public ID returned by `generate_public_id()`
 - all six extensions installed
 - active pipelines: `resume-parser-v1.2`, `matching-baseline-v1`
 
@@ -94,7 +94,7 @@ Some database rules intentionally live in migration SQL rather than Prisma DSL:
 - trigram indexes
 - `NULLS NOT DISTINCT` stage uniqueness
 - cross-table snapshot validation triggers
-- database-generated `uuidv7()`
+- database-generated `BIGINT` identity primary keys and 12-character `public_id` values for externally exposed entities
 
 Do not remove these just because Prisma schema cannot express every detail.
 

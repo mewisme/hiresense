@@ -12,8 +12,8 @@ export class PublicJobsService {
 
   async list(query: PublicJobsQueryDto) {
     const jobs = await this.jobsRepository.findPublicPublished(query.companyId);
-    const jobsByVersionId = new Map<string, (typeof jobs)[number]>();
-    const versionIds: string[] = [];
+    const jobsByVersionId = new Map<bigint, (typeof jobs)[number]>();
+    const versionIds: bigint[] = [];
 
     for (const job of jobs) {
       if (!job.currentPublishedVersionId) continue;
@@ -70,7 +70,7 @@ export class PublicJobsService {
   }
 
   async getDetail(jobId: string) {
-    const job = await this.jobsRepository.findPublicPublishedById(jobId);
+    const job = await this.jobsRepository.findPublicPublishedByPublicId(jobId);
     if (!job || !job.currentPublishedVersionId)
       throw new NotFoundException('Job not found');
 

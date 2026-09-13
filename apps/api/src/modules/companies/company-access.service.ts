@@ -21,7 +21,7 @@ export class CompanyAccessService {
   ) {}
 
   async requireActiveMembership(
-    userId: string,
+    userId: bigint,
     companyId: string,
     allowedRoles?: readonly CompanyMembershipRole[],
     db?: DbClient,

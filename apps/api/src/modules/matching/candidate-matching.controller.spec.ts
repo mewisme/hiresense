@@ -5,11 +5,14 @@ import { MatchingService } from './matching.service';
 describe('CandidateMatchingController', () => {
   it('returns the mapped current result for the authenticated candidate', async () => {
     const getCurrentForCandidate = jest.fn(async () => ({
-      id: 'run',
-      applicationId: 'application',
-      resumeParseRunId: 'parse-run',
-      jobVersionId: 'job-version',
-      pipelineVersionId: 'pipeline',
+      id: 1n,
+      publicId: 'MatchRun0001',
+      applicationId: 2n,
+      resumeParseRunId: 3n,
+      jobVersionId: 4n,
+      pipelineVersionId: 5n,
+      application: { publicId: 'Applicat0001' },
+      jobVersion: { publicId: 'Version000001' },
       status: 'SUCCEEDED',
       overallScore: { toString: () => '82.50' },
       startedAt: new Date('2026-08-27T00:00:00.000Z'),
@@ -18,15 +21,18 @@ describe('CandidateMatchingController', () => {
       errorMessage: null,
       createdAt: new Date('2026-08-27T00:00:00.000Z'),
       pipelineVersion: {
-        id: 'pipeline',
+        id: 5n,
+        publicId: 'Pipeline0001',
         code: 'matching-hybrid-v2',
         pipelineType: 'MATCHING',
         semanticVersion: '2.0.0',
         codeRevision: null,
       },
       resumeParseRun: {
-        id: 'parse-run',
-        pipelineVersionId: 'parse-pipeline',
+        id: 3n,
+        publicId: 'ParseRun00001',
+        pipelineVersionId: 6n,
+        pipelineVersion: { publicId: 'Pipeline0002' },
         status: 'SUCCEEDED',
         detectedLanguage: 'en',
         startedAt: null,
@@ -35,8 +41,8 @@ describe('CandidateMatchingController', () => {
       },
       components: [
         {
-          id: 'component',
-          matchRunId: 'run',
+          id: 7n,
+          matchRunId: 1n,
           componentCode: 'SKILL_SEMANTIC',
           rawScore: { toString: () => '72' },
           weight: { toString: () => '0.15' },
@@ -64,22 +70,21 @@ describe('CandidateMatchingController', () => {
 
     const result = await controller.getCurrent(
       {
-        id: 'candidate',
+        id: 8n,
+        publicId: 'Candidate001',
         email: 'candidate@example.com',
         roles: ['CANDIDATE'],
-        sessionId: 'session',
+        sessionId: 9n,
+        sessionPublicId: 'Session000001',
       },
-      'application',
+      'Applicat0001',
     );
 
-    expect(getCurrentForCandidate).toHaveBeenCalledWith(
-      'application',
-      'candidate',
-    );
+    expect(getCurrentForCandidate).toHaveBeenCalledWith('Applicat0001', 8n);
     expect(result).toEqual(
       expect.objectContaining({
-        id: 'run',
-        applicationId: 'application',
+        id: 'MatchRun0001',
+        applicationId: 'Applicat0001',
         overallScore: 82.5,
         explainability: expect.objectContaining({ semanticModel: null }),
       }),

@@ -4,14 +4,14 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUUID,
   Matches,
   Max,
   Min,
 } from 'class-validator';
+import { IsPublicId } from '../../../common/validation/is-public-id.validator';
 
 export class CreateJobSkillDto {
-  @IsUUID()
+  @IsPublicId()
   skillId!: string;
 
   @IsOptional()

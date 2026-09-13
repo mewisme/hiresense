@@ -3,11 +3,11 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUUID,
   Max,
   MaxLength,
   Min,
 } from 'class-validator';
+import { IsPublicId } from '../../../common/validation/is-public-id.validator';
 
 export class PublicJobsQueryDto {
   @IsOptional()
@@ -19,7 +19,7 @@ export class PublicJobsQueryDto {
   q?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsPublicId()
   companyId?: string;
 
   @IsOptional()
@@ -39,7 +39,7 @@ export class PublicJobsQueryDto {
   workplaceType?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsPublicId()
   skillId?: string;
 
   @IsOptional()

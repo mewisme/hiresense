@@ -5,8 +5,8 @@ import { PrismaService } from '../../../../database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateDiscordFilePartInput {
-  fileObjectId: string;
-  chunkId: string;
+  fileObjectId: bigint;
+  chunkId: bigint;
   ordinal: number;
 }
 
@@ -24,7 +24,7 @@ export class DiscordFilePartsRepository {
     });
   }
 
-  findByFileObjectId(fileObjectId: string, db: DbClient = this.prisma) {
+  findByFileObjectId(fileObjectId: bigint, db: DbClient = this.prisma) {
     return db.discordFilePart.findMany({
       where: { fileObjectId },
       orderBy: { ordinal: 'asc' },
@@ -32,20 +32,20 @@ export class DiscordFilePartsRepository {
     });
   }
 
-  countByChunkId(chunkId: string, db: DbClient = this.prisma) {
+  countByChunkId(chunkId: bigint, db: DbClient = this.prisma) {
     return db.discordFilePart.count({
       where: { chunkId },
     });
   }
 
-  deleteByFileObjectId(fileObjectId: string, db: DbClient = this.prisma) {
+  deleteByFileObjectId(fileObjectId: bigint, db: DbClient = this.prisma) {
     return db.discordFilePart.deleteMany({
       where: { fileObjectId },
     });
   }
 
   async existsForFileObject(
-    fileObjectId: string,
+    fileObjectId: bigint,
     db: DbClient = this.prisma,
   ): Promise<boolean> {
     const part = await db.discordFilePart.findFirst({

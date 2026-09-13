@@ -5,8 +5,8 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateJobVersionSkillInput {
-  jobVersionId: string;
-  skillId: string;
+  jobVersionId: bigint;
+  skillId: bigint;
   importance: number;
   isRequired: boolean;
   weight: Prisma.Decimal;
@@ -17,7 +17,7 @@ export interface CreateJobVersionSkillInput {
 export class JobVersionSkillsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findByJobVersionId(jobVersionId: string, db: DbClient = this.prisma) {
+  findByJobVersionId(jobVersionId: bigint, db: DbClient = this.prisma) {
     return db.jobVersionSkill.findMany({
       where: { jobVersionId },
       include: { skill: true },
@@ -25,18 +25,11 @@ export class JobVersionSkillsRepository {
     });
   }
 
-  async findActiveSkillIds(
-    skillIds: string[],
-    db: DbClient = this.prisma,
-  ): Promise<string[]> {
-    if (skillIds.length === 0) return [];
-
-    const skills = await db.skill.findMany({
-      where: { id: { in: skillIds }, isActive: true },
-      select: { id: true },
+  findActiveByPublicIds(publicIds: string[], db: DbClient = this.prisma) {
+    return db.skill.findMany({
+      where: { publicId: { in: publicIds }, isActive: true },
+      select: { id: true, publicId: true },
     });
-
-    return skills.map((skill) => skill.id);
   }
 
   createMany(inputs: CreateJobVersionSkillInput[], db: DbClient = this.prisma) {
@@ -54,7 +47,7 @@ export class JobVersionSkillsRepository {
     });
   }
 
-  deleteByJobVersionId(jobVersionId: string, db: DbClient = this.prisma) {
+  deleteByJobVersionId(jobVersionId: bigint, db: DbClient = this.prisma) {
     return db.jobVersionSkill.deleteMany({ where: { jobVersionId } });
   }
 }

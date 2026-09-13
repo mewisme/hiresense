@@ -32,11 +32,11 @@ export class ApplicationBaselineMatchingService {
     private readonly baselineOverallMatchingService: BaselineOverallMatchingService,
   ) {}
 
-  async preview(applicationId: string) {
+  async preview(applicationId: bigint) {
     return this.calculate(await this.loadInputs(applicationId));
   }
 
-  async run(applicationId: string) {
+  async run(applicationId: bigint) {
     const inputs = await this.loadInputs(applicationId);
     const run = await this.applicationMatchRunsRepository.createPending({
       applicationId: inputs.application.id,
@@ -138,7 +138,7 @@ export class ApplicationBaselineMatchingService {
     return persisted;
   }
 
-  private async loadInputs(applicationId: string) {
+  private async loadInputs(applicationId: bigint) {
     const application =
       await this.matchingRepository.findApplicationSource(applicationId);
     if (!application) throw new NotFoundException('Application not found');
@@ -217,6 +217,13 @@ export class ApplicationBaselineMatchingService {
       resumeParseRunId: parseRun.id,
       pipelineVersionId: pipeline.id,
       pipelineCode: pipeline.code,
+      publicIdentity: {
+        applicationId: application.publicId,
+        jobVersionId: application.jobVersion.publicId,
+        resumeVersionId: application.resumeVersion.publicId,
+        resumeParseRunId: parseRun.publicId,
+        pipelineVersionId: pipeline.publicId,
+      },
       skillScore,
       skillResults,
       experienceScore,

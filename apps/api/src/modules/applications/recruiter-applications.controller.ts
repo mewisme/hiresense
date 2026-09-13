@@ -3,12 +3,12 @@ import {
   Controller,
   Get,
   Param,
-  ParseUUIDPipe,
   Patch,
   Query,
   Res,
   StreamableFile,
 } from '@nestjs/common';
+import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
 import type { Response } from 'express';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -31,7 +31,7 @@ export class RecruiterApplicationsController {
   @Get('recruitment-stages')
   async listStages(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
   ) {
     return this.applicationsService.listStagesForRecruiter(companyId, user.id);
   }
@@ -39,8 +39,8 @@ export class RecruiterApplicationsController {
   @Get('jobs/:jobId/applications')
   async list(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('jobId', ParseUUIDPipe) jobId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('jobId', ParsePublicIdPipe) jobId: string,
     @Query() query: RecruiterApplicationsQueryDto,
   ) {
     const result = await this.applicationsService.listForRecruiter(
@@ -52,7 +52,7 @@ export class RecruiterApplicationsController {
     return {
       items: result.items.map(toRecruiterApplicationListItemResponse),
       jobVersions: result.jobVersions.map((version) => ({
-        id: version.id,
+        id: version.publicId,
         versionNo: version.versionNo,
         versionStatus: version.versionStatus,
         title: version.title,
@@ -66,8 +66,8 @@ export class RecruiterApplicationsController {
   @Get('applications/:applicationId')
   async getDetail(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('applicationId', ParseUUIDPipe) applicationId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('applicationId', ParsePublicIdPipe) applicationId: string,
   ) {
     const result = await this.applicationsService.getForRecruiter(
       companyId,
@@ -83,8 +83,8 @@ export class RecruiterApplicationsController {
   @Get('applications/:applicationId/resume')
   async downloadResume(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('applicationId', ParseUUIDPipe) applicationId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('applicationId', ParsePublicIdPipe) applicationId: string,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
     const result = await this.applicationsService.openRecruiterResume(
@@ -110,8 +110,8 @@ export class RecruiterApplicationsController {
   @Patch('applications/:applicationId/stage')
   async changeStage(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('applicationId', ParseUUIDPipe) applicationId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('applicationId', ParsePublicIdPipe) applicationId: string,
     @Body() dto: ChangeApplicationStageDto,
   ) {
     const result = await this.applicationsService.changeStage(

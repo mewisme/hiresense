@@ -3,7 +3,8 @@ import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { SkillDictionaryService } from '../skills/skill-dictionary.service';
 
 interface CanonicalSkill {
-  id: string;
+  id: bigint;
+  publicId: string;
   name: string;
   normalizedName: string;
 }

@@ -5,7 +5,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateJobVersionInput {
-  jobId: string;
+  jobId: bigint;
   versionNo: number;
   title: string;
   summary?: string | null;
@@ -22,7 +22,7 @@ export interface CreateJobVersionInput {
   salaryMax?: Prisma.Decimal | null;
   salaryCurrency?: string | null;
   applicationDeadline?: Date | null;
-  createdByUserId: string;
+  createdByUserId: bigint;
 }
 
 export interface UpdateDraftJobVersionInput {
@@ -57,42 +57,50 @@ export interface PublicJobVersionsQuery {
 export class JobVersionsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findById(id: bigint, db: DbClient = this.prisma) {
     return db.jobVersion.findUnique({ where: { id } });
   }
 
-  findByJobAndId(jobId: string, id: string, db: DbClient = this.prisma) {
+  findByJobAndId(jobId: bigint, id: bigint, db: DbClient = this.prisma) {
     return db.jobVersion.findFirst({ where: { id, jobId } });
   }
 
-  findByJobId(jobId: string, db: DbClient = this.prisma) {
+  findByJobAndPublicId(
+    jobId: bigint,
+    publicId: string,
+    db: DbClient = this.prisma,
+  ) {
+    return db.jobVersion.findFirst({ where: { publicId, jobId } });
+  }
+
+  findByJobId(jobId: bigint, db: DbClient = this.prisma) {
     return db.jobVersion.findMany({
       where: { jobId },
       orderBy: { versionNo: 'desc' },
     });
   }
 
-  findLatestByJobId(jobId: string, db: DbClient = this.prisma) {
+  findLatestByJobId(jobId: bigint, db: DbClient = this.prisma) {
     return db.jobVersion.findFirst({
       where: { jobId },
       orderBy: { versionNo: 'desc' },
     });
   }
 
-  findLatestDraftByJobId(jobId: string, db: DbClient = this.prisma) {
+  findLatestDraftByJobId(jobId: bigint, db: DbClient = this.prisma) {
     return db.jobVersion.findFirst({
       where: { jobId, versionStatus: 'DRAFT' },
       orderBy: { versionNo: 'desc' },
     });
   }
 
-  findPublishedById(id: string, db: DbClient = this.prisma) {
+  findPublishedById(id: bigint, db: DbClient = this.prisma) {
     return db.jobVersion.findFirst({
       where: { id, versionStatus: 'PUBLISHED', publishedAt: { not: null } },
     });
   }
 
-  findByIdWithSkills(id: string, db: DbClient = this.prisma) {
+  findByIdWithSkills(id: bigint, db: DbClient = this.prisma) {
     return db.jobVersion.findUnique({
       where: { id },
       include: {
@@ -105,13 +113,13 @@ export class JobVersionsRepository {
     });
   }
 
-  findByIds(ids: string[], db: DbClient = this.prisma) {
+  findByIds(ids: bigint[], db: DbClient = this.prisma) {
     if (ids.length === 0)
       return db.jobVersion.findMany({ where: { id: { in: [] } } });
     return db.jobVersion.findMany({ where: { id: { in: ids } } });
   }
 
-  findDraftsByJobIds(jobIds: string[], db: DbClient = this.prisma) {
+  findDraftsByJobIds(jobIds: bigint[], db: DbClient = this.prisma) {
     if (jobIds.length === 0)
       return db.jobVersion.findMany({ where: { jobId: { in: [] } } });
 
@@ -122,8 +130,8 @@ export class JobVersionsRepository {
   }
 
   findByJobAndIdWithSkills(
-    jobId: string,
-    id: string,
+    jobId: bigint,
+    id: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.jobVersion.findFirst({
@@ -138,7 +146,7 @@ export class JobVersionsRepository {
     });
   }
 
-  findLatestDraftByJobIdWithSkills(jobId: string, db: DbClient = this.prisma) {
+  findLatestDraftByJobIdWithSkills(jobId: bigint, db: DbClient = this.prisma) {
     return db.jobVersion.findFirst({
       where: { jobId, versionStatus: 'DRAFT' },
       include: {
@@ -153,8 +161,8 @@ export class JobVersionsRepository {
   }
 
   findByJobAndOptionalIdWithSkills(
-    jobId: string,
-    id: string | null,
+    jobId: bigint,
+    id: bigint | null,
     db: DbClient = this.prisma,
   ) {
     if (!id) {
@@ -173,7 +181,7 @@ export class JobVersionsRepository {
   }
 
   findPublicCurrentVersions(
-    versionIds: string[],
+    versionIds: bigint[],
     query: PublicJobVersionsQuery,
     db: DbClient = this.prisma,
   ) {
@@ -193,8 +201,8 @@ export class JobVersionsRepository {
   }
 
   findPublishedByJobAndIdWithSkills(
-    jobId: string,
-    id: string,
+    jobId: bigint,
+    id: bigint,
     now: Date = new Date(),
     db: DbClient = this.prisma,
   ) {
@@ -220,7 +228,7 @@ export class JobVersionsRepository {
   }
 
   countPublicCurrentVersions(
-    versionIds: string[],
+    versionIds: bigint[],
     query: PublicJobVersionsQuery,
     db: DbClient = this.prisma,
   ) {
@@ -230,7 +238,7 @@ export class JobVersionsRepository {
   }
 
   async getNextVersionNo(
-    jobId: string,
+    jobId: bigint,
     db: DbClient = this.prisma,
   ): Promise<number> {
     const latest = await db.jobVersion.findFirst({
@@ -269,7 +277,7 @@ export class JobVersionsRepository {
   }
 
   updateDraft(
-    id: string,
+    id: bigint,
     input: UpdateDraftJobVersionInput,
     db: DbClient = this.prisma,
   ) {
@@ -279,7 +287,7 @@ export class JobVersionsRepository {
     });
   }
 
-  publishDraft(id: string, publishedAt: Date, db: DbClient = this.prisma) {
+  publishDraft(id: bigint, publishedAt: Date, db: DbClient = this.prisma) {
     return db.jobVersion.updateMany({
       where: { id, versionStatus: 'DRAFT', publishedAt: null },
       data: { versionStatus: 'PUBLISHED', publishedAt },
@@ -287,7 +295,7 @@ export class JobVersionsRepository {
   }
 
   private createPublicWhere(
-    versionIds: string[],
+    versionIds: bigint[],
     query: PublicJobVersionsQuery,
   ): Prisma.JobVersionWhereInput {
     return {
@@ -334,7 +342,7 @@ export class JobVersionsRepository {
       ...(query.employmentType ? { employmentType: query.employmentType } : {}),
       ...(query.workplaceType ? { workplaceType: query.workplaceType } : {}),
       ...(query.skillId
-        ? { skills: { some: { skillId: query.skillId } } }
+        ? { skills: { some: { skill: { publicId: query.skillId } } } }
         : {}),
     };
   }

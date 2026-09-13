@@ -7,6 +7,9 @@ import { AdminRepository } from './admin.repository';
 import { AdminService } from './admin.service';
 
 const NOW = new Date('2026-09-12T00:00:00.000Z');
+const ADMIN_INTERNAL_ID = 1n;
+const USER_INTERNAL_ID = 2n;
+const COMPANY_INTERNAL_ID = 3n;
 
 function createService() {
   const getOverview = jest.fn<AdminRepository['getOverview']>();
@@ -19,13 +22,14 @@ function createService() {
   const listAiRuns = jest.fn<AdminRepository['listAiRuns']>();
   const listAuditEvents = jest.fn<AuditService['list']>();
   const recordAuditEvent = jest.fn<AuditService['record']>();
-  const lockUserById = jest.fn<AdminRepository['lockUserById']>();
+  const lockUserByPublicId = jest.fn<AdminRepository['lockUserByPublicId']>();
   const findUserOperationalById =
     jest.fn<AdminRepository['findUserOperationalById']>();
   const updateUserStatus = jest.fn<AdminRepository['updateUserStatus']>();
   const revokeActiveUserSessions =
     jest.fn<AdminRepository['revokeActiveUserSessions']>();
-  const lockCompanyById = jest.fn<AdminRepository['lockCompanyById']>();
+  const lockCompanyByPublicId =
+    jest.fn<AdminRepository['lockCompanyByPublicId']>();
   const findCompanyOperationalById =
     jest.fn<AdminRepository['findCompanyOperationalById']>();
   const updateCompanyStatus = jest.fn<AdminRepository['updateCompanyStatus']>();
@@ -42,11 +46,11 @@ function createService() {
     listJobs,
     listApplications,
     listAiRuns,
-    lockUserById,
+    lockUserByPublicId,
     findUserOperationalById,
     updateUserStatus,
     revokeActiveUserSessions,
-    lockCompanyById,
+    lockCompanyByPublicId,
     findCompanyOperationalById,
     updateCompanyStatus,
   } as unknown as AdminRepository;
@@ -69,11 +73,11 @@ function createService() {
       listAiRuns,
       listAuditEvents,
       recordAuditEvent,
-      lockUserById,
+      lockUserByPublicId,
       findUserOperationalById,
       updateUserStatus,
       revokeActiveUserSessions,
-      lockCompanyById,
+      lockCompanyByPublicId,
       findCompanyOperationalById,
       updateCompanyStatus,
       $transaction,
@@ -114,7 +118,8 @@ describe('AdminService', () => {
     mocks.listUsers.mockResolvedValue({
       items: [
         {
-          id: 'user-1',
+          id: USER_INTERNAL_ID,
+          publicId: 'user-1',
           email: 'admin@example.com',
           status: 'ACTIVE',
           emailVerifiedAt: NOW,
@@ -139,15 +144,22 @@ describe('AdminService', () => {
     mocks.listJobs.mockResolvedValue({
       items: [
         {
-          id: 'job-1',
+          id: 10n,
+          publicId: 'job-1',
           slug: 'backend-engineer',
           status: 'PUBLISHED',
           firstPublishedAt: NOW,
           closedAt: null,
           createdAt: NOW,
-          company: { id: 'company-1', name: 'Acme', slug: 'acme' },
+          company: {
+            id: COMPANY_INTERNAL_ID,
+            publicId: 'company-1',
+            name: 'Acme',
+            slug: 'acme',
+          },
           job_versions_jobs_current_published_version_id_idTojob_versions: {
-            id: 'version-1',
+            id: 11n,
+            publicId: 'version-1',
             versionNo: 1,
             title: 'Backend Engineer',
             publishedAt: NOW,
@@ -167,7 +179,8 @@ describe('AdminService', () => {
   it('returns company member operational metadata without profile details', async () => {
     const { service, mocks } = createService();
     mocks.findCompanyWithMembers.mockResolvedValue({
-      id: 'company-1',
+      id: COMPANY_INTERNAL_ID,
+      publicId: 'company-1',
       name: 'Acme',
       slug: 'acme',
       status: 'ACTIVE',
@@ -175,13 +188,14 @@ describe('AdminService', () => {
       updatedAt: NOW,
       memberships: [
         {
-          id: 'membership-1',
+          id: 4n,
           role: 'OWNER',
           status: 'ACTIVE',
           joinedAt: NOW,
           createdAt: NOW,
           user: {
-            id: 'user-1',
+            id: USER_INTERNAL_ID,
+            publicId: 'user-1',
             email: 'owner@example.com',
             status: 'ACTIVE',
             lastLoginAt: NOW,
@@ -201,14 +215,18 @@ describe('AdminService', () => {
     mocks.listAuditEvents.mockResolvedValue({
       items: [
         {
-          id: 'audit-1',
+          id: 5n,
           action: 'ADMIN_USER_DISABLED',
           entityType: 'USER',
           entityId: 'user-1',
           requestId: 'req-1',
           metadata: { reason: 'support-request' },
           createdAt: NOW,
-          actor: { id: 'admin-1', email: 'admin@example.com' },
+          actor: {
+            id: ADMIN_INTERNAL_ID,
+            publicId: 'admin-1',
+            email: 'admin@example.com',
+          },
         },
       ],
       total: 1,
@@ -224,9 +242,10 @@ describe('AdminService', () => {
 
   it('disables an account, revokes sessions, and audits atomically', async () => {
     const { service, mocks } = createService();
-    mocks.lockUserById.mockResolvedValue(true);
+    mocks.lockUserByPublicId.mockResolvedValue(USER_INTERNAL_ID);
     mocks.findUserOperationalById.mockResolvedValue({
-      id: 'user-1',
+      id: USER_INTERNAL_ID,
+      publicId: 'user-1',
       email: 'user@example.com',
       status: 'ACTIVE',
       userRoles: [{ role: { code: 'CANDIDATE' } }],
@@ -235,25 +254,30 @@ describe('AdminService', () => {
     mocks.revokeActiveUserSessions.mockResolvedValue(2);
     mocks.recordAuditEvent.mockResolvedValue({} as never);
 
-    const result = await service.changeUserStatus('admin-1', 'user-1', {
-      status: 'DISABLED',
-      confirmation: 'DISABLE',
-      reason: 'support request',
-    });
+    const result = await service.changeUserStatus(
+      ADMIN_INTERNAL_ID,
+      'admin-1',
+      'user-1',
+      {
+        status: 'DISABLED',
+        confirmation: 'DISABLE',
+        reason: 'support request',
+      },
+    );
 
     expect(mocks.updateUserStatus).toHaveBeenCalledWith(
-      'user-1',
+      USER_INTERNAL_ID,
       'DISABLED',
       mocks.transaction,
     );
     expect(mocks.revokeActiveUserSessions).toHaveBeenCalledWith(
-      'user-1',
+      USER_INTERNAL_ID,
       expect.any(Date),
       mocks.transaction,
     );
     expect(mocks.recordAuditEvent).toHaveBeenCalledWith(
       expect.objectContaining({
-        actorUserId: 'admin-1',
+        actorUserId: ADMIN_INTERNAL_ID,
         action: 'ADMIN_USER_DISABLED',
         entityType: 'USER',
         entityId: 'user-1',
@@ -270,7 +294,7 @@ describe('AdminService', () => {
     const { service, mocks } = createService();
 
     await expect(
-      service.changeUserStatus('admin-1', 'admin-1', {
+      service.changeUserStatus(ADMIN_INTERNAL_ID, 'admin-1', 'admin-1', {
         status: 'DISABLED',
         confirmation: 'DISABLE',
         reason: 'test',
@@ -283,7 +307,7 @@ describe('AdminService', () => {
     const { service, mocks } = createService();
 
     await expect(
-      service.changeUserStatus('admin-1', 'user-1', {
+      service.changeUserStatus(ADMIN_INTERNAL_ID, 'admin-1', 'user-1', {
         status: 'ACTIVE',
         confirmation: 'DISABLE',
         reason: 'restore access',
@@ -294,9 +318,10 @@ describe('AdminService', () => {
 
   it('suspends a company and audits the state change atomically', async () => {
     const { service, mocks } = createService();
-    mocks.lockCompanyById.mockResolvedValue(true);
+    mocks.lockCompanyByPublicId.mockResolvedValue(COMPANY_INTERNAL_ID);
     mocks.findCompanyOperationalById.mockResolvedValue({
-      id: 'company-1',
+      id: COMPANY_INTERNAL_ID,
+      publicId: 'company-1',
       name: 'Acme',
       slug: 'acme',
       status: 'ACTIVE',
@@ -305,20 +330,24 @@ describe('AdminService', () => {
     mocks.updateCompanyStatus.mockResolvedValue({} as never);
     mocks.recordAuditEvent.mockResolvedValue({} as never);
 
-    const result = await service.changeCompanyStatus('admin-1', 'company-1', {
-      status: 'SUSPENDED',
-      confirmation: 'SUSPEND',
-      reason: 'operational review',
-    });
+    const result = await service.changeCompanyStatus(
+      ADMIN_INTERNAL_ID,
+      'company-1',
+      {
+        status: 'SUSPENDED',
+        confirmation: 'SUSPEND',
+        reason: 'operational review',
+      },
+    );
 
     expect(mocks.updateCompanyStatus).toHaveBeenCalledWith(
-      'company-1',
+      COMPANY_INTERNAL_ID,
       'SUSPENDED',
       mocks.transaction,
     );
     expect(mocks.recordAuditEvent).toHaveBeenCalledWith(
       expect.objectContaining({
-        actorUserId: 'admin-1',
+        actorUserId: ADMIN_INTERNAL_ID,
         action: 'ADMIN_COMPANY_SUSPENDED',
         entityType: 'COMPANY',
         entityId: 'company-1',
@@ -333,9 +362,10 @@ describe('AdminService', () => {
 
   it('rejects reactivating an archived company', async () => {
     const { service, mocks } = createService();
-    mocks.lockCompanyById.mockResolvedValue(true);
+    mocks.lockCompanyByPublicId.mockResolvedValue(COMPANY_INTERNAL_ID);
     mocks.findCompanyOperationalById.mockResolvedValue({
-      id: 'company-1',
+      id: COMPANY_INTERNAL_ID,
+      publicId: 'company-1',
       name: 'Acme',
       slug: 'acme',
       status: 'ARCHIVED',
@@ -343,7 +373,7 @@ describe('AdminService', () => {
     });
 
     await expect(
-      service.changeCompanyStatus('admin-1', 'company-1', {
+      service.changeCompanyStatus(ADMIN_INTERNAL_ID, 'company-1', {
         status: 'ACTIVE',
         confirmation: 'REACTIVATE',
         reason: 'restore access',

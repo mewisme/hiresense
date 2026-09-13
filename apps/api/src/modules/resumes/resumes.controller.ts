@@ -6,7 +6,6 @@ import {
   Get,
   NotFoundException,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   Res,
@@ -14,6 +13,7 @@ import {
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
+import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Express, Response } from 'express';
 import { Auth } from '../auth/decorators/auth.decorator';
@@ -61,7 +61,7 @@ export class ResumesController {
       name: dto.name,
       file: {
         bucket: RESUME_STORAGE_BUCKET,
-        objectKey: createResumeObjectKey(user.id),
+        objectKey: createResumeObjectKey(user.publicId),
         originalFilename: file.originalname,
         mimeType: 'application/pdf',
         sizeBytes: BigInt(file.size),
@@ -70,18 +70,18 @@ export class ResumesController {
     });
 
     return {
-      id: result.resume.id,
+      id: result.resume.publicId,
       name: result.resume.name,
       isDefault: result.resume.isDefault,
-      currentVersionId: result.resume.currentVersionId,
+      currentVersionId: result.version.publicId,
       version: {
-        id: result.version.id,
+        id: result.version.publicId,
         versionNo: result.version.versionNo,
-        fileObjectId: result.version.fileObjectId,
+        fileObjectId: result.version.fileObjectId.toString(),
         createdAt: result.version.createdAt,
       },
       file: {
-        id: result.fileObject.id,
+        id: result.fileObject.id.toString(),
         originalFilename: result.fileObject.originalFilename,
         mimeType: result.fileObject.mimeType,
         sizeBytes: result.fileObject.sizeBytes.toString(),
@@ -100,7 +100,7 @@ export class ResumesController {
   )
   async addVersion(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('resumeId', ParseUUIDPipe) resumeId: string,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
     @UploadedFile() file?: Express.Multer.File,
   ) {
     validateResumePdf(file);
@@ -112,7 +112,7 @@ export class ResumesController {
       createdByUserId: user.id,
       file: {
         bucket: RESUME_STORAGE_BUCKET,
-        objectKey: createResumeObjectKey(user.id),
+        objectKey: createResumeObjectKey(user.publicId),
         originalFilename: file.originalname,
         mimeType: 'application/pdf',
         sizeBytes: BigInt(file.size),
@@ -121,16 +121,16 @@ export class ResumesController {
     });
 
     return {
-      id: result.resume.id,
-      currentVersionId: result.resume.currentVersionId,
+      id: result.resume.publicId,
+      currentVersionId: result.version.publicId,
       version: {
-        id: result.version.id,
+        id: result.version.publicId,
         versionNo: result.version.versionNo,
-        fileObjectId: result.version.fileObjectId,
+        fileObjectId: result.version.fileObjectId.toString(),
         createdAt: result.version.createdAt,
       },
       file: {
-        id: result.fileObject.id,
+        id: result.fileObject.id.toString(),
         originalFilename: result.fileObject.originalFilename,
         mimeType: result.fileObject.mimeType,
         sizeBytes: result.fileObject.sizeBytes.toString(),
@@ -145,10 +145,10 @@ export class ResumesController {
     const items = await this.resumesService.list(candidate.id);
 
     return items.map(({ resume, currentVersion }) => ({
-      id: resume.id,
+      id: resume.publicId,
       name: resume.name,
       isDefault: resume.isDefault,
-      currentVersionId: resume.currentVersionId,
+      currentVersionId: currentVersion?.publicId ?? null,
       currentVersion: currentVersion
         ? toResumeVersionResponse(currentVersion)
         : null,
@@ -160,16 +160,21 @@ export class ResumesController {
   @Get(':resumeId')
   async detail(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('resumeId', ParseUUIDPipe) resumeId: string,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
   ) {
     const candidate = await this.requireCandidate(user.id);
     const result = await this.resumesService.getDetail(resumeId, candidate.id);
+    const currentVersion = result.resume.currentVersionId
+      ? result.versions.find(
+          (version) => version.id === result.resume.currentVersionId,
+        )
+      : null;
 
     return {
-      id: result.resume.id,
+      id: result.resume.publicId,
       name: result.resume.name,
       isDefault: result.resume.isDefault,
-      currentVersionId: result.resume.currentVersionId,
+      currentVersionId: currentVersion?.publicId ?? null,
       versions: result.versions.map(toResumeVersionResponse),
       createdAt: result.resume.createdAt,
       updatedAt: result.resume.updatedAt,
@@ -179,7 +184,7 @@ export class ResumesController {
   @Get(':resumeId/download')
   async downloadCurrent(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('resumeId', ParseUUIDPipe) resumeId: string,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
     const candidate = await this.requireCandidate(user.id);
@@ -202,8 +207,8 @@ export class ResumesController {
   @Get(':resumeId/versions/:versionId/download')
   async downloadVersion(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('resumeId', ParseUUIDPipe) resumeId: string,
-    @Param('versionId', ParseUUIDPipe) versionId: string,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
+    @Param('versionId', ParsePublicIdPipe) versionId: string,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
     const candidate = await this.requireCandidate(user.id);
@@ -227,31 +232,31 @@ export class ResumesController {
   @Patch(':resumeId/default')
   async setDefault(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('resumeId', ParseUUIDPipe) resumeId: string,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
   ) {
     const candidate = await this.requireCandidate(user.id);
-    const resume = await this.resumesService.setDefault(resumeId, candidate.id);
+    const result = await this.resumesService.setDefault(resumeId, candidate.id);
 
     return {
-      id: resume.id,
-      name: resume.name,
-      isDefault: resume.isDefault,
-      currentVersionId: resume.currentVersionId,
-      updatedAt: resume.updatedAt,
+      id: result.resume.publicId,
+      name: result.resume.name,
+      isDefault: result.resume.isDefault,
+      currentVersionId: result.currentVersion?.publicId ?? null,
+      updatedAt: result.resume.updatedAt,
     };
   }
 
   @Delete(':resumeId')
   async delete(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('resumeId', ParseUUIDPipe) resumeId: string,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
   ) {
     const candidate = await this.requireCandidate(user.id);
     const resume = await this.resumesService.delete(resumeId, candidate.id);
-    return { id: resume.id, deleted: true };
+    return { id: resume.publicId, deleted: true };
   }
 
-  private async requireCandidate(userId: string) {
+  private async requireCandidate(userId: bigint) {
     const candidate = await this.candidatesService.findByUserId(userId);
     if (!candidate) throw new NotFoundException('Candidate profile not found');
     return candidate;

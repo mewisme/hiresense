@@ -10,7 +10,7 @@ datasource db {
 }
 
 model Role {
-  id          String     @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  id          BigInt     @id @default(autoincrement())
   code        String     @unique(map: "roles_code_uq")
   name        String
   description String?
@@ -21,7 +21,8 @@ model Role {
 }
 
 model User {
-  id                           String                    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  id                           BigInt                    @id @default(autoincrement())
+  publicId                     String                    @unique(map: "users_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
   email                        String                    @unique(map: "users_email_uq") @db.Citext
   passwordHash                 String                    @map("password_hash")
   status                       String                    @default("ACTIVE")
@@ -52,8 +53,8 @@ model User {
 }
 
 model AuditEvent {
-  id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  actorUserId String?  @map("actor_user_id") @db.Uuid
+  id          BigInt   @id @default(autoincrement())
+  actorUserId BigInt?  @map("actor_user_id")
   action      String   @db.VarChar(128)
   entityType  String?  @map("entity_type") @db.VarChar(64)
   entityId    String?  @map("entity_id") @db.VarChar(128)
@@ -70,9 +71,9 @@ model AuditEvent {
 }
 
 model UserRole {
-  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  userId    String   @map("user_id") @db.Uuid
-  roleId    String   @map("role_id") @db.Uuid
+  id        BigInt   @id @default(autoincrement())
+  userId    BigInt   @map("user_id")
+  roleId    BigInt   @map("role_id")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   role      Role     @relation(fields: [roleId], references: [id], onUpdate: NoAction, map: "user_roles_role_id_fk")
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "user_roles_user_id_fk")
@@ -82,8 +83,9 @@ model UserRole {
 }
 
 model AuthSession {
-  id               String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  userId           String    @map("user_id") @db.Uuid
+  id               BigInt    @id @default(autoincrement())
+  publicId         String    @unique(map: "auth_sessions_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  userId           BigInt    @map("user_id")
   refreshTokenHash String    @map("refresh_token_hash")
   deviceName       String?   @map("device_name")
   userAgent        String?   @map("user_agent")
@@ -99,8 +101,8 @@ model AuthSession {
 }
 
 model AuthToken {
-  id         String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  userId     String    @map("user_id") @db.Uuid
+  id         BigInt    @id @default(autoincrement())
+  userId     BigInt    @map("user_id")
   tokenType  String    @map("token_type")
   tokenHash  String    @map("token_hash")
   expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
@@ -113,8 +115,9 @@ model AuthToken {
 }
 
 model CandidateProfile {
-  id                       String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  userId                   String        @unique(map: "candidate_profiles_user_id_uq") @map("user_id") @db.Uuid
+  id                       BigInt        @id @default(autoincrement())
+  publicId                 String        @unique(map: "candidate_profiles_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  userId                   BigInt        @unique(map: "candidate_profiles_user_id_uq") @map("user_id")
   fullName                 String        @map("full_name")
   phone                    String?
   headline                 String?
@@ -137,8 +140,9 @@ model CandidateProfile {
 }
 
 model RecruiterProfile {
-  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  userId    String   @unique(map: "recruiter_profiles_user_id_uq") @map("user_id") @db.Uuid
+  id        BigInt   @id @default(autoincrement())
+  publicId  String   @unique(map: "recruiter_profiles_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  userId    BigInt   @unique(map: "recruiter_profiles_user_id_uq") @map("user_id")
   fullName  String   @map("full_name")
   phone     String?
   jobTitle  String?  @map("job_title")
@@ -150,7 +154,8 @@ model RecruiterProfile {
 }
 
 model Company {
-  id                  String              @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  id                  BigInt              @id @default(autoincrement())
+  publicId            String              @unique(map: "companies_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
   name                String
   slug                String              @unique(map: "companies_slug_uq")
   description         String?
@@ -159,7 +164,7 @@ model Company {
   companySizeMin      Int?                @map("company_size_min")
   companySizeMax      Int?                @map("company_size_max")
   status              String              @default("ACTIVE")
-  createdByUserId     String              @map("created_by_user_id") @db.Uuid
+  createdByUserId     BigInt              @map("created_by_user_id")
   createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime            @default(now()) @map("updated_at") @db.Timestamptz(6)
   deletedAt           DateTime?           @map("deleted_at") @db.Timestamptz(6)
@@ -175,7 +180,8 @@ model Company {
 }
 
 model Industry {
-  id             String            @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  id             BigInt            @id @default(autoincrement())
+  publicId       String            @unique(map: "industries_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
   name           String
   normalizedName String            @unique(map: "industries_normalized_name_uq") @map("normalized_name")
   isActive       Boolean           @default(true) @map("is_active")
@@ -188,8 +194,8 @@ model Industry {
 }
 
 model CompanyIndustry {
-  companyId  String   @map("company_id") @db.Uuid
-  industryId String   @map("industry_id") @db.Uuid
+  companyId  BigInt   @map("company_id")
+  industryId BigInt   @map("industry_id")
   ordinal    Int      @default(0)
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "company_industries_company_id_fk")
@@ -202,9 +208,9 @@ model CompanyIndustry {
 }
 
 model CompanyMembership {
-  id        String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  companyId String    @map("company_id") @db.Uuid
-  userId    String    @map("user_id") @db.Uuid
+  id        BigInt    @id @default(autoincrement())
+  companyId BigInt    @map("company_id")
+  userId    BigInt    @map("user_id")
   role      String
   status    String    @default("ACTIVE")
   joinedAt  DateTime? @map("joined_at") @db.Timestamptz(6)
@@ -219,7 +225,8 @@ model CompanyMembership {
 }
 
 model SkillCategory {
-  id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  id          BigInt   @id @default(autoincrement())
+  publicId    String   @unique(map: "skill_categories_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
   code        String   @unique(map: "skill_categories_code_uq")
   name        String
   description String?
@@ -231,8 +238,9 @@ model SkillCategory {
 }
 
 model Skill {
-  id               String            @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  categoryId       String?           @map("category_id") @db.Uuid
+  id               BigInt            @id @default(autoincrement())
+  publicId         String            @unique(map: "skills_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  categoryId       BigInt?           @map("category_id")
   name             String
   normalizedName   String            @unique(map: "skills_normalized_name_uq") @map("normalized_name")
   description      String?
@@ -249,7 +257,7 @@ model Skill {
 }
 
 model FileObject {
-  id               String            @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  id               BigInt            @id @default(autoincrement())
   storageProvider  String            @map("storage_provider")
   bucket           String
   objectKey        String            @map("object_key")
@@ -257,7 +265,7 @@ model FileObject {
   mimeType         String            @map("mime_type")
   sizeBytes        BigInt            @map("size_bytes")
   sha256           String?
-  uploadedByUserId String            @map("uploaded_by_user_id") @db.Uuid
+  uploadedByUserId BigInt            @map("uploaded_by_user_id")
   status           String            @default("UPLOADING")
   createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   deletedAt        DateTime?         @map("deleted_at") @db.Timestamptz(6)
@@ -270,7 +278,7 @@ model FileObject {
 }
 
 model DiscordStorageChunk {
-  id                 String            @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  id                 BigInt            @id @default(autoincrement())
   channelId          String            @map("channel_id") @db.VarChar(32)
   sha256             String            @db.VarChar(64)
   sizeBytes          BigInt            @map("size_bytes")
@@ -290,9 +298,9 @@ model DiscordStorageChunk {
 }
 
 model DiscordFilePart {
-  id           String              @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  fileObjectId String              @map("file_object_id") @db.Uuid
-  chunkId      String              @map("chunk_id") @db.Uuid
+  id           BigInt              @id @default(autoincrement())
+  fileObjectId BigInt              @map("file_object_id")
+  chunkId      BigInt              @map("chunk_id")
   ordinal      Int
   createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   chunk        DiscordStorageChunk @relation(fields: [chunkId], references: [id], onUpdate: NoAction, map: "discord_file_parts_chunk_fk")
@@ -304,14 +312,15 @@ model DiscordFilePart {
 }
 
 model Resume {
-  id                                                             String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  candidateProfileId                                             String           @unique(map: "resumes_one_default_per_candidate_uq", where: raw("((is_default = true) AND (deleted_at IS NULL))")) @map("candidate_profile_id") @db.Uuid
+  id                                                             BigInt           @id @default(autoincrement())
+  publicId                                                       String           @unique(map: "resumes_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  candidateProfileId                                             BigInt           @unique(map: "resumes_one_default_per_candidate_uq", where: raw("((is_default = true) AND (deleted_at IS NULL))")) @map("candidate_profile_id")
   name                                                           String
   isDefault                                                      Boolean          @default(false) @map("is_default")
   createdAt                                                      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                                                      DateTime         @default(now()) @map("updated_at") @db.Timestamptz(6)
   deletedAt                                                      DateTime?        @map("deleted_at") @db.Timestamptz(6)
-  currentVersionId                                               String?          @map("current_version_id") @db.Uuid
+  currentVersionId                                               BigInt?          @map("current_version_id")
   versions                                                       ResumeVersion[]  @relation("ResumeVersions")
   candidateProfile                                               CandidateProfile @relation(fields: [candidateProfileId], references: [id], onUpdate: NoAction, map: "resumes_candidate_profile_id_fk")
   resume_versions_resumes_current_version_id_idToresume_versions ResumeVersion?   @relation("resumes_current_version_id_idToresume_versions", fields: [currentVersionId, id], references: [id, resumeId], onUpdate: NoAction, map: "resumes_current_version_belongs_to_resume_fk")
@@ -321,11 +330,12 @@ model Resume {
 }
 
 model ResumeVersion {
-  id                                                     String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  resumeId                                               String           @map("resume_id") @db.Uuid
+  id                                                     BigInt           @id @default(autoincrement())
+  publicId                                               String           @unique(map: "resume_versions_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  resumeId                                               BigInt           @map("resume_id")
   versionNo                                              Int              @map("version_no")
-  fileObjectId                                           String           @map("file_object_id") @db.Uuid
-  createdByUserId                                        String           @map("created_by_user_id") @db.Uuid
+  fileObjectId                                           BigInt           @map("file_object_id")
+  createdByUserId                                        BigInt           @map("created_by_user_id")
   createdAt                                              DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   applications                                           Application[]
   parseRuns                                              ResumeParseRun[]
@@ -341,9 +351,10 @@ model ResumeVersion {
 }
 
 model Job {
-  id                                                              String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  companyId                                                       String        @map("company_id") @db.Uuid
-  createdByUserId                                                 String        @map("created_by_user_id") @db.Uuid
+  id                                                              BigInt        @id @default(autoincrement())
+  publicId                                                        String        @unique(map: "jobs_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  companyId                                                       BigInt        @map("company_id")
+  createdByUserId                                                 BigInt        @map("created_by_user_id")
   slug                                                            String
   status                                                          String        @default("DRAFT")
   firstPublishedAt                                                DateTime?     @map("first_published_at") @db.Timestamptz(6)
@@ -351,7 +362,7 @@ model Job {
   createdAt                                                       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                                                       DateTime      @default(now()) @map("updated_at") @db.Timestamptz(6)
   deletedAt                                                       DateTime?     @map("deleted_at") @db.Timestamptz(6)
-  currentPublishedVersionId                                       String?       @map("current_published_version_id") @db.Uuid
+  currentPublishedVersionId                                       BigInt?       @map("current_published_version_id")
   applications                                                    Application[]
   versions                                                        JobVersion[]  @relation("JobVersions")
   company                                                         Company       @relation(fields: [companyId], references: [id], onUpdate: NoAction, map: "jobs_company_id_fk")
@@ -364,8 +375,9 @@ model Job {
 }
 
 model JobVersion {
-  id                                                      String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  jobId                                                   String                @map("job_id") @db.Uuid
+  id                                                      BigInt                @id @default(autoincrement())
+  publicId                                                String                @unique(map: "job_versions_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  jobId                                                   BigInt                @map("job_id")
   versionNo                                               Int                   @map("version_no")
   versionStatus                                           String                @default("DRAFT") @map("version_status")
   title                                                   String
@@ -383,7 +395,7 @@ model JobVersion {
   salaryMax                                               Decimal?              @map("salary_max") @db.Decimal(19, 4)
   salaryCurrency                                          String?               @map("salary_currency") @db.Char(3)
   applicationDeadline                                     DateTime?             @map("application_deadline") @db.Timestamptz(6)
-  createdByUserId                                         String                @map("created_by_user_id") @db.Uuid
+  createdByUserId                                         BigInt                @map("created_by_user_id")
   publishedAt                                             DateTime?             @map("published_at") @db.Timestamptz(6)
   createdAt                                               DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   matchRuns                                               ApplicationMatchRun[]
@@ -404,8 +416,8 @@ model JobVersion {
 }
 
 model JobVersionLocation {
-  id           String     @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  jobVersionId String     @map("job_version_id") @db.Uuid
+  id           BigInt     @id @default(autoincrement())
+  jobVersionId BigInt     @map("job_version_id")
   displayName  String     @map("display_name")
   city         String?
   region       String?
@@ -420,9 +432,9 @@ model JobVersionLocation {
 }
 
 model JobVersionSkill {
-  id                  String             @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  jobVersionId        String             @map("job_version_id") @db.Uuid
-  skillId             String             @map("skill_id") @db.Uuid
+  id                  BigInt             @id @default(autoincrement())
+  jobVersionId        BigInt             @map("job_version_id")
+  skillId             BigInt             @map("skill_id")
   importance          Int                @default(3) @db.SmallInt
   isRequired          Boolean            @default(true) @map("is_required")
   weight              Decimal            @default(1.000000) @db.Decimal(7, 6)
@@ -438,8 +450,9 @@ model JobVersionSkill {
 }
 
 model RecruitmentStage {
-  id              String                    @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  companyId       String?                   @map("company_id") @db.Uuid
+  id              BigInt                    @id @default(autoincrement())
+  publicId        String                    @unique(map: "recruitment_stages_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  companyId       BigInt?                   @map("company_id")
   code            String
   name            String
   ordinal         Int
@@ -458,19 +471,20 @@ model RecruitmentStage {
 }
 
 model Application {
-  id                 String                    @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  jobId              String                    @map("job_id") @db.Uuid
-  jobVersionId       String                    @map("job_version_id") @db.Uuid
-  candidateProfileId String                    @map("candidate_profile_id") @db.Uuid
-  resumeVersionId    String                    @map("resume_version_id") @db.Uuid
-  currentStageId     String                    @map("current_stage_id") @db.Uuid
+  id                 BigInt                    @id @default(autoincrement())
+  publicId           String                    @unique(map: "applications_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  jobId              BigInt                    @map("job_id")
+  jobVersionId       BigInt                    @map("job_version_id")
+  candidateProfileId BigInt                    @map("candidate_profile_id")
+  resumeVersionId    BigInt                    @map("resume_version_id")
+  currentStageId     BigInt                    @map("current_stage_id")
   source             String                    @default("DIRECT")
   coverLetter        String?                   @map("cover_letter")
   appliedAt          DateTime                  @default(now()) @map("applied_at") @db.Timestamptz(6)
   withdrawnAt        DateTime?                 @map("withdrawn_at") @db.Timestamptz(6)
   createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime                  @default(now()) @map("updated_at") @db.Timestamptz(6)
-  currentMatchRunId  String?                   @map("current_match_run_id") @db.Uuid
+  currentMatchRunId  BigInt?                   @map("current_match_run_id")
   matchRuns          ApplicationMatchRun[]     @relation("ApplicationMatchRuns")
   history            ApplicationStageHistory[]
   interviews         Interview[]
@@ -488,10 +502,11 @@ model Application {
 }
 
 model Interview {
-  id                String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  applicationId     String           @map("application_id") @db.Uuid
-  scheduledByUserId String           @map("scheduled_by_user_id") @db.Uuid
-  interviewerUserId String           @map("interviewer_user_id") @db.Uuid
+  id                BigInt           @id @default(autoincrement())
+  publicId          String           @unique(map: "interviews_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  applicationId     BigInt           @map("application_id")
+  scheduledByUserId BigInt           @map("scheduled_by_user_id")
+  interviewerUserId BigInt           @map("interviewer_user_id")
   startsAt          DateTime         @map("starts_at") @db.Timestamptz(6)
   endsAt            DateTime         @map("ends_at") @db.Timestamptz(6)
   timezone          String
@@ -510,9 +525,9 @@ model Interview {
 }
 
 model InterviewEvent {
-  id          String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  interviewId String    @map("interview_id") @db.Uuid
-  actorUserId String    @map("actor_user_id") @db.Uuid
+  id          BigInt    @id @default(autoincrement())
+  interviewId BigInt    @map("interview_id")
+  actorUserId BigInt    @map("actor_user_id")
   eventType   String    @map("event_type")
   startsAt    DateTime? @map("starts_at") @db.Timestamptz(6)
   endsAt      DateTime? @map("ends_at") @db.Timestamptz(6)
@@ -527,11 +542,11 @@ model InterviewEvent {
 }
 
 model ApplicationStageHistory {
-  id              String            @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  applicationId   String            @map("application_id") @db.Uuid
-  fromStageId     String?           @map("from_stage_id") @db.Uuid
-  toStageId       String            @map("to_stage_id") @db.Uuid
-  changedByUserId String?           @map("changed_by_user_id") @db.Uuid
+  id              BigInt            @id @default(autoincrement())
+  applicationId   BigInt            @map("application_id")
+  fromStageId     BigInt?           @map("from_stage_id")
+  toStageId       BigInt            @map("to_stage_id")
+  changedByUserId BigInt?           @map("changed_by_user_id")
   note            String?
   createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   application     Application       @relation(fields: [applicationId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "application_stage_history_application_id_fk")
@@ -544,7 +559,8 @@ model ApplicationStageHistory {
 }
 
 model AiPipelineVersion {
-  id                  String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  id                  BigInt                @id @default(autoincrement())
+  publicId            String                @unique(map: "ai_pipeline_versions_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
   code                String                @unique(map: "ai_pipeline_versions_code_uq")
   pipelineType        String                @map("pipeline_type")
   semanticVersion     String                @map("semantic_version")
@@ -560,10 +576,11 @@ model AiPipelineVersion {
 }
 
 model JobIntelligenceRun {
-  id                String            @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  jobVersionId      String            @map("job_version_id") @db.Uuid
-  pipelineVersionId String            @map("pipeline_version_id") @db.Uuid
-  requestedByUserId String            @map("requested_by_user_id") @db.Uuid
+  id                BigInt            @id @default(autoincrement())
+  publicId          String            @unique(map: "job_intelligence_runs_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  jobVersionId      BigInt            @map("job_version_id")
+  pipelineVersionId BigInt            @map("pipeline_version_id")
+  requestedByUserId BigInt            @map("requested_by_user_id")
   status            String            @default("PENDING")
   sourceSnapshot    Json              @map("source_snapshot")
   sourceHash        String            @map("source_hash") @db.VarChar(64)
@@ -586,9 +603,10 @@ model JobIntelligenceRun {
 }
 
 model ResumeParseRun {
-  id                String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  resumeVersionId   String                @map("resume_version_id") @db.Uuid
-  pipelineVersionId String                @map("pipeline_version_id") @db.Uuid
+  id                BigInt                @id @default(autoincrement())
+  publicId          String                @unique(map: "resume_parse_runs_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  resumeVersionId   BigInt                @map("resume_version_id")
+  pipelineVersionId BigInt                @map("pipeline_version_id")
   status            String                @default("PENDING")
   rawText           String?               @map("raw_text")
   rawOutput         Json?                 @map("raw_output")
@@ -612,9 +630,9 @@ model ResumeParseRun {
 }
 
 model ResumeSkill {
-  id           String             @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  parseRunId   String             @map("parse_run_id") @db.Uuid
-  skillId      String             @map("skill_id") @db.Uuid
+  id           BigInt             @id @default(autoincrement())
+  parseRunId   BigInt             @map("parse_run_id")
+  skillId      BigInt             @map("skill_id")
   confidence   Decimal?           @db.Decimal(7, 6)
   evidenceText String?            @map("evidence_text")
   createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -628,8 +646,8 @@ model ResumeSkill {
 }
 
 model ResumeExperience {
-  id               String         @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  parseRunId       String         @map("parse_run_id") @db.Uuid
+  id               BigInt         @id @default(autoincrement())
+  parseRunId       BigInt         @map("parse_run_id")
   companyName      String?        @map("company_name")
   jobTitle         String?        @map("job_title")
   startDate        DateTime?      @map("start_date") @db.Date
@@ -647,8 +665,8 @@ model ResumeExperience {
 }
 
 model ResumeEducation {
-  id              String         @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  parseRunId      String         @map("parse_run_id") @db.Uuid
+  id              BigInt         @id @default(autoincrement())
+  parseRunId      BigInt         @map("parse_run_id")
   institutionName String?        @map("institution_name")
   degree          String?
   fieldOfStudy    String?        @map("field_of_study")
@@ -665,11 +683,12 @@ model ResumeEducation {
 }
 
 model ApplicationMatchRun {
-  id                     String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  applicationId          String                @map("application_id") @db.Uuid
-  resumeParseRunId       String                @map("resume_parse_run_id") @db.Uuid
-  jobVersionId           String                @map("job_version_id") @db.Uuid
-  pipelineVersionId      String                @map("pipeline_version_id") @db.Uuid
+  id                     BigInt                @id @default(autoincrement())
+  publicId               String                @unique(map: "application_match_runs_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  applicationId          BigInt                @map("application_id")
+  resumeParseRunId       BigInt                @map("resume_parse_run_id")
+  jobVersionId           BigInt                @map("job_version_id")
+  pipelineVersionId      BigInt                @map("pipeline_version_id")
   status                 String                @default("PENDING")
   overallScore           Decimal?              @map("overall_score") @db.Decimal(5, 2)
   startedAt              DateTime?             @map("started_at") @db.Timestamptz(6)
@@ -692,8 +711,8 @@ model ApplicationMatchRun {
 }
 
 model MatchScoreComponent {
-  id            String              @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  matchRunId    String              @map("match_run_id") @db.Uuid
+  id            BigInt              @id @default(autoincrement())
+  matchRunId    BigInt              @map("match_run_id")
   componentCode String              @map("component_code")
   rawScore      Decimal?            @map("raw_score") @db.Decimal(5, 2)
   weight        Decimal             @db.Decimal(7, 6)
@@ -707,10 +726,10 @@ model MatchScoreComponent {
 }
 
 model MatchSkillResult {
-  id                String              @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  matchRunId        String              @map("match_run_id") @db.Uuid
-  jobVersionSkillId String              @map("job_version_skill_id") @db.Uuid
-  resumeSkillId     String?             @map("resume_skill_id") @db.Uuid
+  id                BigInt              @id @default(autoincrement())
+  matchRunId        BigInt              @map("match_run_id")
+  jobVersionSkillId BigInt              @map("job_version_skill_id")
+  resumeSkillId     BigInt?             @map("resume_skill_id")
   status            String
   similarityScore   Decimal?            @map("similarity_score") @db.Decimal(7, 6)
   evidenceText      String?             @map("evidence_text")
@@ -725,11 +744,11 @@ model MatchSkillResult {
 }
 
 model EmbeddingRecord {
-  id               String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  id               BigInt                @id @default(autoincrement())
   identityHash     String                @unique(map: "embedding_records_identity_hash_uq") @map("identity_hash") @db.Char(64)
   sourceType       String                @map("source_type") @db.VarChar(32)
-  resumeParseRunId String?               @map("resume_parse_run_id") @db.Uuid
-  jobVersionId     String?               @map("job_version_id") @db.Uuid
+  resumeParseRunId BigInt?               @map("resume_parse_run_id")
+  jobVersionId     BigInt?               @map("job_version_id")
   sourceKey        String                @map("source_key") @db.VarChar(255)
   granularity      String                @db.VarChar(64)
   sourceHash       String                @map("source_hash") @db.Char(64)

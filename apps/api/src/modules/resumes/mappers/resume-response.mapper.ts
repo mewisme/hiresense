@@ -6,12 +6,12 @@ type ResumeVersionWithFile = Prisma.ResumeVersionGetPayload<{
 
 export function toResumeVersionResponse(version: ResumeVersionWithFile) {
   return {
-    id: version.id,
+    id: version.publicId,
     versionNo: version.versionNo,
-    fileObjectId: version.fileObjectId,
+    fileObjectId: version.fileObjectId.toString(),
     createdAt: version.createdAt,
     file: {
-      id: version.fileObject.id,
+      id: version.fileObject.id.toString(),
       originalFilename: version.fileObject.originalFilename,
       mimeType: version.fileObject.mimeType,
       sizeBytes: version.fileObject.sizeBytes.toString(),

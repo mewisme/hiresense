@@ -12,7 +12,9 @@ export class SkillDictionaryService {
 
   async prepare(pipelineConfig: unknown, db?: DbClient) {
     const dictionary = await this.skillsRepository.findActiveDictionary(db);
-    const canonicalById = new Map(dictionary.map((skill) => [skill.id, skill]));
+    const canonicalById = new Map(
+      dictionary.map((skill) => [skill.publicId, skill]),
+    );
     const canonicalByNormalizedName = new Map(
       dictionary.map((skill) => [skill.normalizedName, skill]),
     );
@@ -28,12 +30,12 @@ export class SkillDictionaryService {
           `Skill alias conflicts with canonical skill: ${item.alias}`,
         );
 
-      return [{ skillId: target.id, alias: item.alias }];
+      return [{ skillId: target.publicId, alias: item.alias }];
     });
 
     return {
       skills: dictionary.map((skill) => ({
-        id: skill.id,
+        id: skill.publicId,
         name: skill.name,
         normalizedName: skill.normalizedName,
       })),

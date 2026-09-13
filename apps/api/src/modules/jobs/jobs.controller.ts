@@ -4,10 +4,10 @@ import {
   Delete,
   Get,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
 } from '@nestjs/common';
+import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
@@ -28,19 +28,19 @@ export class JobsController {
   @Post()
   async create(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
     @Body() dto: CreateJobDto,
   ) {
     const result = await this.jobsService.create(companyId, user.id, dto);
 
     return {
-      id: result.job.id,
-      companyId: result.job.companyId,
+      id: result.job.publicId,
+      companyId,
       slug: result.job.slug,
       status: result.job.status,
-      currentPublishedVersionId: result.job.currentPublishedVersionId,
+      currentPublishedVersionId: null,
       version: {
-        id: result.version.id,
+        id: result.version.publicId,
         versionNo: result.version.versionNo,
         versionStatus: result.version.versionStatus,
         title: result.version.title,
@@ -61,7 +61,7 @@ export class JobsController {
         createdAt: result.version.createdAt,
       },
       locations: result.locations.map((item) => ({
-        id: item.id,
+        id: item.id.toString(),
         displayName: item.displayName,
         city: item.city,
         region: item.region,
@@ -69,7 +69,7 @@ export class JobsController {
         ordinal: item.ordinal,
       })),
       skills: result.skills.map((item) => ({
-        skillId: item.skillId,
+        skillId: item.skill.publicId,
         name: item.skill.name,
         importance: item.importance,
         isRequired: item.isRequired,
@@ -84,8 +84,8 @@ export class JobsController {
   @Patch(':jobId')
   async update(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('jobId', ParseUUIDPipe) jobId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('jobId', ParsePublicIdPipe) jobId: string,
     @Body() dto: UpdateJobDto,
   ) {
     const result = await this.jobsService.update(
@@ -96,14 +96,14 @@ export class JobsController {
     );
 
     return {
-      id: result.job.id,
-      companyId: result.job.companyId,
+      id: result.job.publicId,
+      companyId,
       slug: result.job.slug,
       status: result.job.status,
-      currentPublishedVersionId: result.job.currentPublishedVersionId,
+      currentPublishedVersionId: null,
       createdNewVersion: result.createdNewVersion,
       version: {
-        id: result.version.id,
+        id: result.version.publicId,
         versionNo: result.version.versionNo,
         versionStatus: result.version.versionStatus,
         title: result.version.title,
@@ -124,7 +124,7 @@ export class JobsController {
         createdAt: result.version.createdAt,
       },
       locations: result.version.locations.map((item) => ({
-        id: item.id,
+        id: item.id.toString(),
         displayName: item.displayName,
         city: item.city,
         region: item.region,
@@ -132,7 +132,7 @@ export class JobsController {
         ordinal: item.ordinal,
       })),
       skills: result.version.skills.map((item) => ({
-        skillId: item.skillId,
+        skillId: item.skill.publicId,
         name: item.skill.name,
         importance: item.importance,
         isRequired: item.isRequired,
@@ -145,19 +145,19 @@ export class JobsController {
   @Post(':jobId/publish')
   async publish(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('jobId', ParseUUIDPipe) jobId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('jobId', ParsePublicIdPipe) jobId: string,
   ) {
     const result = await this.jobsService.publish(companyId, jobId, user.id);
 
     return {
-      id: result.job.id,
+      id: result.job.publicId,
       status: result.job.status,
-      currentPublishedVersionId: result.job.currentPublishedVersionId,
+      currentPublishedVersionId: result.version.publicId,
       firstPublishedAt: result.job.firstPublishedAt,
       closedAt: result.job.closedAt,
       version: {
-        id: result.version.id,
+        id: result.version.publicId,
         versionNo: result.version.versionNo,
         versionStatus: result.version.versionStatus,
         publishedAt: result.version.publishedAt,
@@ -172,34 +172,37 @@ export class JobsController {
   @Post(':jobId/pause')
   async pause(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('jobId', ParseUUIDPipe) jobId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('jobId', ParsePublicIdPipe) jobId: string,
   ) {
-    return this.jobsService.pause(companyId, jobId, user.id);
+    const result = await this.jobsService.pause(companyId, jobId, user.id);
+    return toJobResponse(result, result.currentPublishedVersionPublicId);
   }
 
   @Post(':jobId/close')
   async close(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('jobId', ParseUUIDPipe) jobId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('jobId', ParsePublicIdPipe) jobId: string,
   ) {
-    return this.jobsService.close(companyId, jobId, user.id);
+    const result = await this.jobsService.close(companyId, jobId, user.id);
+    return toJobResponse(result, result.currentPublishedVersionPublicId);
   }
 
   @Post(':jobId/reopen')
   async reopen(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('jobId', ParseUUIDPipe) jobId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('jobId', ParsePublicIdPipe) jobId: string,
   ) {
-    return this.jobsService.reopen(companyId, jobId, user.id);
+    const result = await this.jobsService.reopen(companyId, jobId, user.id);
+    return toJobResponse(result, result.currentPublishedVersionPublicId);
   }
 
   @Get()
   async list(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
   ) {
     const results = await this.jobsService.listManaged(companyId, user.id);
 
@@ -215,8 +218,8 @@ export class JobsController {
   @Get(':jobId')
   async detail(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('jobId', ParseUUIDPipe) jobId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('jobId', ParsePublicIdPipe) jobId: string,
   ) {
     const result = await this.jobsService.getManagedDetail(
       companyId,
@@ -239,17 +242,18 @@ export class JobsController {
   @Post(':jobId/archive')
   async archive(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('jobId', ParseUUIDPipe) jobId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('jobId', ParsePublicIdPipe) jobId: string,
   ) {
-    return this.jobsService.archive(companyId, jobId, user.id);
+    const result = await this.jobsService.archive(companyId, jobId, user.id);
+    return toJobResponse(result, result.currentPublishedVersionPublicId);
   }
 
   @Delete(':jobId')
   async delete(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('jobId', ParseUUIDPipe) jobId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('jobId', ParsePublicIdPipe) jobId: string,
   ) {
     return this.jobsService.delete(companyId, jobId, user.id);
   }

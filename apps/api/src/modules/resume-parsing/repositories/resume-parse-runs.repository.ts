@@ -5,8 +5,8 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateResumeParseRunInput {
-  resumeVersionId: string;
-  pipelineVersionId: string;
+  resumeVersionId: bigint;
+  pipelineVersionId: bigint;
 }
 
 export interface CompleteResumeParseRunInput {
@@ -37,22 +37,39 @@ export class ResumeParseRunsRepository {
     });
   }
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findById(id: bigint, db: DbClient = this.prisma) {
     return db.resumeParseRun.findUnique({ where: { id } });
   }
 
-  findByIdWithPipeline(id: string, db: DbClient = this.prisma) {
+  findByPublicIdWithPipeline(publicId: string, db: DbClient = this.prisma) {
     return db.resumeParseRun.findUnique({
-      where: { id },
-      include: { pipelineVersion: true },
+      where: { publicId },
+      include: {
+        pipelineVersion: true,
+        resumeVersion: { select: { publicId: true } },
+      },
     });
   }
 
-  findByIdWithResult(id: string, db: DbClient = this.prisma) {
+  findByIdWithResult(id: bigint, db: DbClient = this.prisma) {
     return db.resumeParseRun.findUnique({
       where: { id },
       include: {
         pipelineVersion: true,
+        resumeVersion: { select: { publicId: true } },
+        skills: { include: { skill: true }, orderBy: { createdAt: 'asc' } },
+        experiences: { orderBy: { ordinal: 'asc' } },
+        educations: { orderBy: { ordinal: 'asc' } },
+      },
+    });
+  }
+
+  findByPublicIdWithResult(publicId: string, db: DbClient = this.prisma) {
+    return db.resumeParseRun.findUnique({
+      where: { publicId },
+      include: {
+        pipelineVersion: true,
+        resumeVersion: { select: { publicId: true } },
         skills: { include: { skill: true }, orderBy: { createdAt: 'asc' } },
         experiences: { orderBy: { ordinal: 'asc' } },
         educations: { orderBy: { ordinal: 'asc' } },
@@ -61,13 +78,14 @@ export class ResumeParseRunsRepository {
   }
 
   findLatestByResumeVersionId(
-    resumeVersionId: string,
+    resumeVersionId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.resumeParseRun.findFirst({
       where: { resumeVersionId },
       include: {
         pipelineVersion: true,
+        resumeVersion: { select: { publicId: true } },
         skills: { include: { skill: true }, orderBy: { createdAt: 'asc' } },
         experiences: { orderBy: { ordinal: 'asc' } },
         educations: { orderBy: { ordinal: 'asc' } },
@@ -77,25 +95,29 @@ export class ResumeParseRunsRepository {
   }
 
   findLatestByResumeVersionAndPipeline(
-    resumeVersionId: string,
-    pipelineVersionId: string,
+    resumeVersionId: bigint,
+    pipelineVersionId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.resumeParseRun.findFirst({
       where: { resumeVersionId, pipelineVersionId },
-      include: { pipelineVersion: true },
+      include: {
+        pipelineVersion: true,
+        resumeVersion: { select: { publicId: true } },
+      },
       orderBy: { createdAt: 'desc' },
     });
   }
 
   findLatestSucceededByResumeVersionId(
-    resumeVersionId: string,
+    resumeVersionId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.resumeParseRun.findFirst({
       where: { resumeVersionId, status: 'SUCCEEDED' },
       include: {
         pipelineVersion: true,
+        resumeVersion: { select: { publicId: true } },
         skills: { include: { skill: true }, orderBy: { createdAt: 'asc' } },
         experiences: { orderBy: { ordinal: 'asc' } },
         educations: { orderBy: { ordinal: 'asc' } },
@@ -105,7 +127,7 @@ export class ResumeParseRunsRepository {
   }
 
   async markProcessing(
-    id: string,
+    id: bigint,
     startedAt: Date = new Date(),
     db: DbClient = this.prisma,
   ): Promise<boolean> {
@@ -123,7 +145,7 @@ export class ResumeParseRunsRepository {
   }
 
   async markSucceeded(
-    id: string,
+    id: bigint,
     input: CompleteResumeParseRunInput,
     db: DbClient = this.prisma,
   ): Promise<boolean> {
@@ -146,7 +168,7 @@ export class ResumeParseRunsRepository {
   }
 
   async markFailed(
-    id: string,
+    id: bigint,
     input: FailResumeParseRunInput,
     db: DbClient = this.prisma,
   ): Promise<boolean> {
@@ -163,7 +185,7 @@ export class ResumeParseRunsRepository {
   }
 
   async markRetryPending(
-    id: string,
+    id: bigint,
     input: { errorCode: string; errorMessage: string },
     db: DbClient = this.prisma,
   ): Promise<boolean> {
@@ -181,7 +203,7 @@ export class ResumeParseRunsRepository {
   }
 
   async resetProcessingToPending(
-    id: string,
+    id: bigint,
     db: DbClient = this.prisma,
   ): Promise<boolean> {
     const result = await db.resumeParseRun.updateMany({
@@ -214,10 +236,10 @@ export class ResumeParseRunsRepository {
   ): Promise<string[]> {
     const rows = await db.resumeParseRun.findMany({
       where: { status: 'PENDING' },
-      select: { id: true },
+      select: { publicId: true },
       orderBy: { createdAt: 'asc' },
       take,
     });
-    return rows.map((row) => row.id);
+    return rows.map((row) => row.publicId);
   }
 }

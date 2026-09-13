@@ -174,7 +174,7 @@ function version(overrides: Partial<MockJobVersion> = {}): MockJobVersion {
 function createMocks() {
   const findPublicPublished =
     jest.fn<(companyId?: string) => Promise<MockJob[]>>();
-  const findPublicPublishedById =
+  const findPublicPublishedByPublicId =
     jest.fn<(id: string) => Promise<MockJob | null>>();
   const findPublicCurrentVersions =
     jest.fn<
@@ -193,14 +193,14 @@ function createMocks() {
     >();
 
   findPublicPublished.mockImplementation(async () => [job()]);
-  findPublicPublishedById.mockImplementation(async () => job());
+  findPublicPublishedByPublicId.mockImplementation(async () => job());
   findPublicCurrentVersions.mockImplementation(async () => [version()]);
   countPublicCurrentVersions.mockImplementation(async () => 1);
   findPublishedByJobAndIdWithSkills.mockImplementation(async () => version());
 
   const jobsRepository = {
     findPublicPublished,
-    findPublicPublishedById,
+    findPublicPublishedByPublicId,
   } as unknown as JobsRepository;
 
   const jobVersionsRepository = {
@@ -215,7 +215,7 @@ function createMocks() {
     service,
     mocks: {
       findPublicPublished,
-      findPublicPublishedById,
+      findPublicPublishedByPublicId,
       findPublicCurrentVersions,
       countPublicCurrentVersions,
       findPublishedByJobAndIdWithSkills,
@@ -506,7 +506,9 @@ describe('PublicJobsService', () => {
         currentPublishedVersionId: publishedVersionId,
       });
 
-      mocks.findPublicPublishedById.mockImplementation(async () => publicJob);
+      mocks.findPublicPublishedByPublicId.mockImplementation(
+        async () => publicJob,
+      );
       mocks.findPublishedByJobAndIdWithSkills.mockImplementation(
         async (receivedJobId, versionId) => {
           expect(receivedJobId).toBe(jobId);
@@ -522,7 +524,7 @@ describe('PublicJobsService', () => {
 
       const result = await service.getDetail(jobId);
 
-      expect(mocks.findPublicPublishedById).toHaveBeenCalledWith(jobId);
+      expect(mocks.findPublicPublishedByPublicId).toHaveBeenCalledWith(jobId);
       expect(mocks.findPublishedByJobAndIdWithSkills).toHaveBeenCalledWith(
         jobId,
         publishedVersionId,
@@ -536,7 +538,7 @@ describe('PublicJobsService', () => {
     it('returns NotFound when the job is not public', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findPublicPublishedById.mockImplementation(async () => null);
+      mocks.findPublicPublishedByPublicId.mockImplementation(async () => null);
 
       await expect(service.getDetail(jobId)).rejects.toBeInstanceOf(
         NotFoundException,
@@ -548,7 +550,7 @@ describe('PublicJobsService', () => {
     it('returns NotFound when currentPublishedVersionId is null', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findPublicPublishedById.mockImplementation(async () =>
+      mocks.findPublicPublishedByPublicId.mockImplementation(async () =>
         job({
           currentPublishedVersionId: null,
         }),
@@ -564,7 +566,7 @@ describe('PublicJobsService', () => {
     it('returns NotFound when the referenced published version cannot be loaded', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findPublicPublishedById.mockImplementation(async () => job());
+      mocks.findPublicPublishedByPublicId.mockImplementation(async () => job());
       mocks.findPublishedByJobAndIdWithSkills.mockImplementation(
         async () => null,
       );
@@ -586,7 +588,9 @@ describe('PublicJobsService', () => {
       const publicJob = job();
       const publishedVersion = version();
 
-      mocks.findPublicPublishedById.mockImplementation(async () => publicJob);
+      mocks.findPublicPublishedByPublicId.mockImplementation(
+        async () => publicJob,
+      );
       mocks.findPublishedByJobAndIdWithSkills.mockImplementation(
         async () => publishedVersion,
       );

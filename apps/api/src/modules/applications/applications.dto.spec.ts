@@ -6,12 +6,12 @@ import { ApplyJobDto } from './dto/apply-job.dto';
 import { ChangeApplicationStageDto } from './dto/change-application-stage.dto';
 import { RecruiterApplicationsQueryDto } from './dto/recruiter-applications-query.dto';
 
-const UUID = '0198f4e1-7c2a-7bcd-8123-123456789abc';
+const PUBLIC_ID = 'Public000001';
 
 describe('Application DTOs', () => {
   it('accepts valid ApplyJobDto and trims coverLetter', async () => {
     const dto = plainToInstance(ApplyJobDto, {
-      resumeVersionId: UUID,
+      resumeVersionId: PUBLIC_ID,
       coverLetter: '  Hello recruiter  ',
     });
 
@@ -21,7 +21,7 @@ describe('Application DTOs', () => {
 
   it('normalizes blank coverLetter to null', async () => {
     const dto = plainToInstance(ApplyJobDto, {
-      resumeVersionId: UUID,
+      resumeVersionId: PUBLIC_ID,
       coverLetter: '   ',
     });
 
@@ -29,7 +29,7 @@ describe('Application DTOs', () => {
     expect(dto.coverLetter).toBeNull();
   });
 
-  it('rejects invalid ResumeVersion UUID', async () => {
+  it('rejects invalid resume version public ID', async () => {
     const dto = plainToInstance(ApplyJobDto, {
       resumeVersionId: 'not-a-uuid',
     });
@@ -49,7 +49,7 @@ describe('Application DTOs', () => {
 
   it('transforms recruiter pagination strings to numbers', async () => {
     const dto = plainToInstance(RecruiterApplicationsQueryDto, {
-      stageId: UUID,
+      stageId: PUBLIC_ID,
       page: '2',
       limit: '50',
     });
@@ -70,13 +70,13 @@ describe('Application DTOs', () => {
 
   it('accepts version-scoped match score ranking', async () => {
     const dto = plainToInstance(RecruiterApplicationsQueryDto, {
-      jobVersionId: UUID,
+      jobVersionId: PUBLIC_ID,
       sortBy: 'MATCH_SCORE',
       sortDirection: 'asc',
     });
 
     expect(await validate(dto)).toHaveLength(0);
-    expect(dto.jobVersionId).toBe(UUID);
+    expect(dto.jobVersionId).toBe(PUBLIC_ID);
     expect(dto.sortBy).toBe('MATCH_SCORE');
     expect(dto.sortDirection).toBe('asc');
   });
@@ -92,7 +92,7 @@ describe('Application DTOs', () => {
 
   it('trims stage change note', async () => {
     const dto = plainToInstance(ChangeApplicationStageDto, {
-      stageId: UUID,
+      stageId: PUBLIC_ID,
       note: '  Passed screening  ',
     });
 
@@ -102,7 +102,7 @@ describe('Application DTOs', () => {
 
   it('normalizes blank stage change note to null', async () => {
     const dto = plainToInstance(ChangeApplicationStageDto, {
-      stageId: UUID,
+      stageId: PUBLIC_ID,
       note: '   ',
     });
 

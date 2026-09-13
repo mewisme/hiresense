@@ -3,9 +3,9 @@ import {
   Get,
   NotFoundException,
   Param,
-  ParseUUIDPipe,
   Post,
 } from '@nestjs/common';
+import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
@@ -24,8 +24,8 @@ export class ResumeParsingController {
   @Post(':resumeId/versions/:versionId/parse-runs')
   async parse(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('resumeId', ParseUUIDPipe) resumeId: string,
-    @Param('versionId', ParseUUIDPipe) versionId: string,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
+    @Param('versionId', ParsePublicIdPipe) versionId: string,
   ) {
     const candidate = await this.requireCandidate(user.id);
     const result = await this.resumeParsingService.parseForCandidate(
@@ -39,8 +39,8 @@ export class ResumeParsingController {
   @Post(':resumeId/versions/:versionId/parse-runs/reparse')
   async reparse(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('resumeId', ParseUUIDPipe) resumeId: string,
-    @Param('versionId', ParseUUIDPipe) versionId: string,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
+    @Param('versionId', ParsePublicIdPipe) versionId: string,
   ) {
     const candidate = await this.requireCandidate(user.id);
     const result = await this.resumeParsingService.parseForCandidate(
@@ -55,8 +55,8 @@ export class ResumeParsingController {
   @Get(':resumeId/versions/:versionId/parse-runs/latest')
   async latest(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('resumeId', ParseUUIDPipe) resumeId: string,
-    @Param('versionId', ParseUUIDPipe) versionId: string,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
+    @Param('versionId', ParsePublicIdPipe) versionId: string,
   ) {
     const candidate = await this.requireCandidate(user.id);
     const parseRun = await this.resumeParsingService.getLatestForCandidate(
@@ -67,7 +67,7 @@ export class ResumeParsingController {
     return parseRun ? toResumeParseStatusResponse(parseRun) : null;
   }
 
-  private async requireCandidate(userId: string) {
+  private async requireCandidate(userId: bigint) {
     const candidate = await this.candidatesService.findByUserId(userId);
     if (!candidate) throw new NotFoundException('Candidate profile not found');
     return candidate;

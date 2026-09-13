@@ -18,19 +18,28 @@ export class MatchingRepository {
     });
   }
 
-  findApplicationSource(applicationId: string, db: DbClient = this.prisma) {
+  findApplicationSource(applicationId: bigint, db: DbClient = this.prisma) {
     return db.application.findUnique({
       where: { id: applicationId },
-      select: { id: true, jobVersionId: true, resumeVersionId: true },
+      select: {
+        id: true,
+        publicId: true,
+        jobVersionId: true,
+        resumeVersionId: true,
+        jobVersion: { select: { publicId: true } },
+        resumeVersion: { select: { publicId: true } },
+      },
     });
   }
 
-  findJobVersionRequirements(jobVersionId: string, db: DbClient = this.prisma) {
+  findJobVersionRequirements(jobVersionId: bigint, db: DbClient = this.prisma) {
     return db.jobVersion.findUnique({
       where: { id: jobVersionId },
       select: {
         id: true,
+        publicId: true,
         jobId: true,
+        job: { select: { publicId: true } },
         versionNo: true,
         versionStatus: true,
         experienceMinMonths: true,
@@ -39,13 +48,21 @@ export class MatchingRepository {
         skills: {
           select: {
             id: true,
+            publicId: true,
             jobVersionId: true,
             skillId: true,
             importance: true,
             isRequired: true,
             weight: true,
             minExperienceMonths: true,
-            skill: { select: { id: true, name: true, normalizedName: true } },
+            skill: {
+              select: {
+                id: true,
+                publicId: true,
+                name: true,
+                normalizedName: true,
+              },
+            },
           },
           orderBy: [
             { isRequired: 'desc' },

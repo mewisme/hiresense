@@ -39,11 +39,11 @@ export function toApplicationMatchRunResponse(
       });
   }
   return {
-    id: run.id,
-    applicationId: run.applicationId,
-    resumeParseRunId: run.resumeParseRunId,
-    jobVersionId: run.jobVersionId,
-    pipelineVersionId: run.pipelineVersionId,
+    id: run.publicId,
+    applicationId: run.application.publicId,
+    resumeParseRunId: run.resumeParseRun.publicId,
+    jobVersionId: run.jobVersion.publicId,
+    pipelineVersionId: run.pipelineVersion.publicId,
     status: readRunStatus(run.status),
     overallScore: run.overallScore == null ? null : Number(run.overallScore),
     startedAt: run.startedAt?.toISOString() ?? null,
@@ -52,7 +52,7 @@ export function toApplicationMatchRunResponse(
     errorMessage: run.errorMessage,
     createdAt: run.createdAt.toISOString(),
     pipeline: {
-      id: run.pipelineVersion.id,
+      id: run.pipelineVersion.publicId,
       code: run.pipelineVersion.code,
       pipelineType: run.pipelineVersion.pipelineType,
       semanticVersion: run.pipelineVersion.semanticVersion,
@@ -65,8 +65,8 @@ export function toApplicationMatchRunResponse(
       warnings,
     },
     resumeParseRun: {
-      id: run.resumeParseRun.id,
-      pipelineVersionId: run.resumeParseRun.pipelineVersionId,
+      id: run.resumeParseRun.publicId,
+      pipelineVersionId: run.resumeParseRun.pipelineVersion.publicId,
       status: run.resumeParseRun.status,
       detectedLanguage: run.resumeParseRun.detectedLanguage,
       startedAt: run.resumeParseRun.startedAt?.toISOString() ?? null,
@@ -77,7 +77,7 @@ export function toApplicationMatchRunResponse(
       ),
     },
     components: explanations.map(({ component, explanation }) => ({
-      id: component.id,
+      id: component.id.toString(),
       code: component.componentCode,
       rawScore: component.rawScore == null ? null : Number(component.rawScore),
       weight: Number(component.weight),
@@ -89,10 +89,10 @@ export function toApplicationMatchRunResponse(
       explanation,
     })),
     skills: run.skillResults.map((result) => ({
-      id: result.id,
+      id: result.id.toString(),
       status: readSkillStatus(result.status),
       signal:
-        signalByRequirement.get(result.jobVersionSkillId) ??
+        signalByRequirement.get(result.jobVersionSkillId.toString()) ??
         readFallbackSkillSignal(
           run.pipelineVersion.code,
           result.similarityScore,
@@ -101,8 +101,8 @@ export function toApplicationMatchRunResponse(
         result.similarityScore == null ? null : Number(result.similarityScore),
       evidenceText: result.evidenceText,
       requirement: {
-        jobVersionSkillId: result.jobVersionSkillId,
-        skillId: result.jobVersionSkill.skillId,
+        jobVersionSkillId: result.jobVersionSkillId.toString(),
+        skillId: result.jobVersionSkill.skill.publicId,
         name: result.jobVersionSkill.skill.name,
         normalizedName: result.jobVersionSkill.skill.normalizedName,
         importance: result.jobVersionSkill.importance.toString(),
@@ -112,8 +112,8 @@ export function toApplicationMatchRunResponse(
       },
       resumeSkill: result.resumeSkill
         ? {
-            id: result.resumeSkill.id,
-            skillId: result.resumeSkill.skillId,
+            id: result.resumeSkill.id.toString(),
+            skillId: result.resumeSkill.skill.publicId,
             name: result.resumeSkill.skill.name,
             normalizedName: result.resumeSkill.skill.normalizedName,
             confidence: result.resumeSkill.confidence?.toString() ?? null,

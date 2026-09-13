@@ -18,13 +18,13 @@ HireSense is a recruitment system that turns CVs and job descriptions into struc
 
 ## Tech stack
 
-| Layer      | Technology                                                      |
-| ---------- | --------------------------------------------------------------- |
-| Web        | Next.js 16 (App Router), React 19, Tailwind CSS 4, TypeScript   |
-| API        | NestJS 11, Prisma 7, JWT auth (argon2 hashing), class-validator |
-| AI service | FastAPI (Python 3.14, managed by uv), Pydantic                  |
-| Database   | PostgreSQL 18 + pgvector, UUIDv7 primary keys, UTC timestamps   |
-| Tooling    | pnpm workspaces, ESLint, Prettier, Jest, Docker Compose         |
+| Layer      | Technology                                                                         |
+| ---------- | ---------------------------------------------------------------------------------- |
+| Web        | Next.js 16 (App Router), React 19, Tailwind CSS 4, TypeScript                      |
+| API        | NestJS 11, Prisma 7, JWT auth (argon2 hashing), class-validator                    |
+| AI service | FastAPI (Python 3.14, managed by uv), Pydantic                                     |
+| Database   | PostgreSQL 18 + pgvector, BIGINT internal IDs + 12-char public IDs, UTC timestamps |
+| Tooling    | pnpm workspaces, ESLint, Prettier, Jest, Docker Compose                            |
 
 ## Repository structure
 

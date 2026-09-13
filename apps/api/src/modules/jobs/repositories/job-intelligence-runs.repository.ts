@@ -5,9 +5,9 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateJobIntelligenceRunInput {
-  jobVersionId: string;
-  pipelineVersionId: string;
-  requestedByUserId: string;
+  jobVersionId: bigint;
+  pipelineVersionId: bigint;
+  requestedByUserId: bigint;
   sourceSnapshot: Prisma.InputJsonValue;
   sourceHash: string;
   dictionaryHash: string;
@@ -36,35 +36,54 @@ export class JobIntelligenceRunsRepository {
     });
   }
 
-  findByIdWithPipeline(id: string, db: DbClient = this.prisma) {
+  findByIdWithPipeline(id: bigint, db: DbClient = this.prisma) {
     return db.jobIntelligenceRun.findUnique({
       where: { id },
-      include: { pipelineVersion: true },
+      include: {
+        pipelineVersion: true,
+        jobVersion: { select: { publicId: true } },
+      },
     });
   }
 
-  findLatestByJobVersionId(jobVersionId: string, db: DbClient = this.prisma) {
+  findByPublicIdWithPipeline(publicId: string, db: DbClient = this.prisma) {
+    return db.jobIntelligenceRun.findUnique({
+      where: { publicId },
+      include: {
+        pipelineVersion: true,
+        jobVersion: { select: { publicId: true } },
+      },
+    });
+  }
+
+  findLatestByJobVersionId(jobVersionId: bigint, db: DbClient = this.prisma) {
     return db.jobIntelligenceRun.findFirst({
       where: { jobVersionId },
-      include: { pipelineVersion: true },
+      include: {
+        pipelineVersion: true,
+        jobVersion: { select: { publicId: true } },
+      },
       orderBy: { createdAt: 'desc' },
     });
   }
 
   findLatestByJobVersionAndPipeline(
-    jobVersionId: string,
-    pipelineVersionId: string,
+    jobVersionId: bigint,
+    pipelineVersionId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.jobIntelligenceRun.findFirst({
       where: { jobVersionId, pipelineVersionId },
-      include: { pipelineVersion: true },
+      include: {
+        pipelineVersion: true,
+        jobVersion: { select: { publicId: true } },
+      },
       orderBy: { createdAt: 'desc' },
     });
   }
 
   async markProcessing(
-    id: string,
+    id: bigint,
     startedAt: Date = new Date(),
     db: DbClient = this.prisma,
   ) {
@@ -82,7 +101,7 @@ export class JobIntelligenceRunsRepository {
   }
 
   async markSucceeded(
-    id: string,
+    id: bigint,
     input: CompleteJobIntelligenceRunInput,
     db: DbClient = this.prisma,
   ) {
@@ -102,7 +121,7 @@ export class JobIntelligenceRunsRepository {
   }
 
   async markFailed(
-    id: string,
+    id: bigint,
     input: FailJobIntelligenceRunInput,
     db: DbClient = this.prisma,
   ) {
@@ -119,7 +138,7 @@ export class JobIntelligenceRunsRepository {
   }
 
   async markRetryPending(
-    id: string,
+    id: bigint,
     input: { errorCode: string; errorMessage: string },
     db: DbClient = this.prisma,
   ) {
@@ -136,7 +155,7 @@ export class JobIntelligenceRunsRepository {
     return result.count === 1;
   }
 
-  async resetProcessingToPending(id: string, db: DbClient = this.prisma) {
+  async resetProcessingToPending(id: bigint, db: DbClient = this.prisma) {
     const result = await db.jobIntelligenceRun.updateMany({
       where: { id, status: 'PROCESSING' },
       data: { status: 'PENDING', startedAt: null, completedAt: null },
@@ -167,10 +186,10 @@ export class JobIntelligenceRunsRepository {
   ): Promise<string[]> {
     const rows = await db.jobIntelligenceRun.findMany({
       where: { status: 'PENDING' },
-      select: { id: true },
+      select: { publicId: true },
       orderBy: { createdAt: 'asc' },
       take,
     });
-    return rows.map((row) => row.id);
+    return rows.map((row) => row.publicId);
   }
 }

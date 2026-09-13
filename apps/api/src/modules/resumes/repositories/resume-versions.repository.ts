@@ -5,28 +5,39 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateResumeVersionInput {
-  resumeId: string;
+  resumeId: bigint;
   versionNo: number;
-  fileObjectId: string;
-  createdByUserId: string;
+  fileObjectId: bigint;
+  createdByUserId: bigint;
 }
 
 @Injectable()
 export class ResumeVersionsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findById(id: bigint, db: DbClient = this.prisma) {
     return db.resumeVersion.findUnique({ where: { id } });
   }
 
-  findOwnedById(id: string, resumeId: string, db: DbClient = this.prisma) {
+  findOwnedById(id: bigint, resumeId: bigint, db: DbClient = this.prisma) {
     return db.resumeVersion.findFirst({
       where: { id, resumeId },
       include: { fileObject: true },
     });
   }
 
-  findByResumeId(resumeId: string, db: DbClient = this.prisma) {
+  findOwnedByPublicId(
+    publicId: string,
+    resumeId: bigint,
+    db: DbClient = this.prisma,
+  ) {
+    return db.resumeVersion.findFirst({
+      where: { publicId, resumeId },
+      include: { fileObject: true },
+    });
+  }
+
+  findByResumeId(resumeId: bigint, db: DbClient = this.prisma) {
     return db.resumeVersion.findMany({
       where: { resumeId },
       include: { fileObject: true },
@@ -34,7 +45,7 @@ export class ResumeVersionsRepository {
     });
   }
 
-  findByIds(ids: string[], db: DbClient = this.prisma) {
+  findByIds(ids: bigint[], db: DbClient = this.prisma) {
     if (ids.length === 0) return Promise.resolve([]);
     return db.resumeVersion.findMany({
       where: { id: { in: ids } },
@@ -42,7 +53,7 @@ export class ResumeVersionsRepository {
     });
   }
 
-  findLatestByResumeId(resumeId: string, db: DbClient = this.prisma) {
+  findLatestByResumeId(resumeId: bigint, db: DbClient = this.prisma) {
     return db.resumeVersion.findFirst({
       where: { resumeId },
       orderBy: { versionNo: 'desc' },
@@ -50,7 +61,7 @@ export class ResumeVersionsRepository {
   }
 
   async getNextVersionNo(
-    resumeId: string,
+    resumeId: bigint,
     db: DbClient = this.prisma,
   ): Promise<number> {
     const latest = await db.resumeVersion.findFirst({

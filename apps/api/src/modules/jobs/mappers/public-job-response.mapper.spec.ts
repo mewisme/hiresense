@@ -3,27 +3,28 @@ import { Prisma } from '../../../generated/prisma/client';
 import { toPublicJobResponse } from './public-job-response.mapper';
 
 const now = new Date('2026-08-16T00:00:00.000Z');
-const companyId = '0198c8e8-0000-7000-8000-000000000001';
-const userId = '0198c8e8-0000-7000-8000-000000000002';
-const jobId = '0198c8e8-0000-7000-8000-000000000010';
-const versionId = '0198c8e8-0000-7000-8000-000000000020';
-const skillId = '0198c8e8-0000-7000-8000-000000000031';
+const companyId = 'Company00001';
+const jobId = 'Job000000001';
+const versionId = 'Version000001';
+const skillId = 'Skill0000001';
 
 function publicJob() {
   return {
-    id: jobId,
-    companyId,
-    createdByUserId: userId,
+    id: 10n,
+    publicId: jobId,
+    companyId: 1n,
+    createdByUserId: 2n,
     slug: 'backend-developer-12345678',
     status: 'PUBLISHED',
-    currentPublishedVersionId: versionId,
+    currentPublishedVersionId: 20n,
     firstPublishedAt: now,
     closedAt: null,
     createdAt: now,
     updatedAt: now,
     deletedAt: null,
     company: {
-      id: companyId,
+      id: 1n,
+      publicId: companyId,
       name: 'HireSense Company',
       slug: 'hiresense-company',
       description: 'Software company',
@@ -32,7 +33,7 @@ function publicJob() {
       companySizeMin: 10,
       companySizeMax: 50,
       status: 'ACTIVE',
-      createdByUserId: userId,
+      createdByUserId: 2n,
       createdAt: now,
       updatedAt: now,
       deletedAt: null,
@@ -42,8 +43,9 @@ function publicJob() {
 
 function publicVersion() {
   return {
-    id: versionId,
-    jobId,
+    id: 20n,
+    publicId: versionId,
+    jobId: 10n,
     versionNo: 1,
     versionStatus: 'PUBLISHED',
     title: 'Backend Developer',
@@ -61,13 +63,13 @@ function publicVersion() {
     salaryMax: new Prisma.Decimal('30000000.0000'),
     salaryCurrency: 'VND',
     applicationDeadline: new Date('2026-09-16T00:00:00.000Z'),
-    createdByUserId: userId,
+    createdByUserId: 2n,
     publishedAt: now,
     createdAt: now,
     locations: [
       {
-        id: '0198c8e8-0000-7000-8000-000000000040',
-        jobVersionId: versionId,
+        id: 40n,
+        jobVersionId: 20n,
         displayName: 'Ho Chi Minh City',
         city: 'Ho Chi Minh City',
         region: null,
@@ -78,16 +80,17 @@ function publicVersion() {
     ],
     skills: [
       {
-        id: '0198c8e8-0000-7000-8000-000000000030',
-        jobVersionId: versionId,
-        skillId,
+        id: 30n,
+        jobVersionId: 20n,
+        skillId: 31n,
         importance: 5,
         isRequired: true,
         weight: new Prisma.Decimal('1.000000'),
         minExperienceMonths: 12,
         createdAt: now,
         skill: {
-          id: skillId,
+          id: 31n,
+          publicId: skillId,
           categoryId: null,
           name: 'NestJS',
           normalizedName: 'nestjs',

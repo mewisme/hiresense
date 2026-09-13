@@ -5,10 +5,10 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateApplicationStageHistoryInput {
-  applicationId: string;
-  fromStageId?: string | null;
-  toStageId: string;
-  changedByUserId?: string | null;
+  applicationId: bigint;
+  fromStageId?: bigint | null;
+  toStageId: bigint;
+  changedByUserId?: bigint | null;
   note?: string | null;
 }
 
@@ -16,14 +16,14 @@ export interface CreateApplicationStageHistoryInput {
 export class ApplicationStageHistoryRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findByApplicationId(applicationId: string, db: DbClient = this.prisma) {
+  findByApplicationId(applicationId: bigint, db: DbClient = this.prisma) {
     return db.applicationStageHistory.findMany({
       where: { applicationId },
       include: {
         fromStage: true,
         toStage: true,
         changedBy: {
-          select: { id: true, email: true },
+          select: { publicId: true, email: true },
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -31,7 +31,7 @@ export class ApplicationStageHistoryRepository {
   }
 
   findCandidateVisibleByApplicationId(
-    applicationId: string,
+    applicationId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.applicationStageHistory.findMany({

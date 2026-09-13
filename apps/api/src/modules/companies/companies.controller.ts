@@ -1,12 +1,5 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Patch,
-  Param,
-  ParseUUIDPipe,
-  Post,
-} from '@nestjs/common';
+import { Body, Controller, Get, Patch, Param, Post } from '@nestjs/common';
+import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
 
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -45,12 +38,7 @@ export class CompaniesController {
     @CurrentUser()
     user: AuthenticatedUser,
 
-    @Param(
-      'companyId',
-      new ParseUUIDPipe({
-        version: '7',
-      }),
-    )
+    @Param('companyId', ParsePublicIdPipe)
     companyId: string,
   ) {
     return this.companiesService.getCompanyForMember(user.id, companyId);
@@ -59,7 +47,7 @@ export class CompaniesController {
   @Patch(':companyId')
   updateCompany(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', new ParseUUIDPipe({ version: '7' })) companyId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
     @Body() dto: UpdateCompanyDto,
   ) {
     return this.companiesService.updateCompany(user.id, companyId, dto);

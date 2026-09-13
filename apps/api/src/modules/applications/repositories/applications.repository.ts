@@ -6,18 +6,18 @@ import type { ApplicationSource } from '../types/application-source.type';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateApplicationInput {
-  jobId: string;
-  jobVersionId: string;
-  candidateProfileId: string;
-  resumeVersionId: string;
-  currentStageId: string;
+  jobId: bigint;
+  jobVersionId: bigint;
+  candidateProfileId: bigint;
+  resumeVersionId: bigint;
+  currentStageId: bigint;
   source?: ApplicationSource;
   coverLetter?: string | null;
 }
 
 export interface RecruiterApplicationsQuery {
-  stageId?: string;
-  jobVersionId?: string;
+  stageId?: bigint;
+  jobVersionId?: bigint;
   sortBy: 'APPLIED_AT' | 'MATCH_SCORE';
   sortDirection: 'asc' | 'desc';
   rankingPipelineCode: string;
@@ -26,6 +26,7 @@ export interface RecruiterApplicationsQuery {
 }
 
 const recruiterApplicationListInclude = {
+  job: { select: { publicId: true } },
   candidateProfile: true,
   resumeVersion: {
     include: {
@@ -34,7 +35,7 @@ const recruiterApplicationListInclude = {
         where: { status: 'SUCCEEDED' },
         orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }],
         take: 1,
-        select: { id: true },
+        select: { id: true, publicId: true },
       },
     },
   },
@@ -43,6 +44,7 @@ const recruiterApplicationListInclude = {
   currentMatchRun: {
     select: {
       id: true,
+      publicId: true,
       status: true,
       overallScore: true,
       resumeParseRunId: true,
@@ -62,13 +64,13 @@ export type RecruiterApplicationListRecord = Prisma.ApplicationGetPayload<{
 export class ApplicationsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findById(id: bigint, db: DbClient = this.prisma) {
     return db.application.findUnique({ where: { id } });
   }
 
   findByJobAndCandidate(
-    jobId: string,
-    candidateProfileId: string,
+    jobId: bigint,
+    candidateProfileId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.application.findUnique({
@@ -76,18 +78,18 @@ export class ApplicationsRepository {
     });
   }
 
-  findCandidateOwnedById(
-    id: string,
-    candidateProfileId: string,
+  findCandidateOwnedByPublicId(
+    publicId: string,
+    candidateProfileId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.application.findFirst({
-      where: { id, candidateProfileId },
+      where: { publicId, candidateProfileId },
     });
   }
 
   findByCandidateProfileId(
-    candidateProfileId: string,
+    candidateProfileId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.application.findMany({
@@ -95,20 +97,22 @@ export class ApplicationsRepository {
       include: {
         job: { include: { company: true } },
         jobVersion: true,
+        resumeVersion: { select: { publicId: true } },
         currentStage: true,
       },
       orderBy: { appliedAt: 'desc' },
     });
   }
 
-  findCandidateOwnedByIdWithDetail(
-    id: string,
-    candidateProfileId: string,
+  findCandidateOwnedByPublicIdWithDetail(
+    publicId: string,
+    candidateProfileId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.application.findFirst({
-      where: { id, candidateProfileId },
+      where: { publicId, candidateProfileId },
       include: {
+        candidateProfile: true,
         job: { include: { company: true } },
         jobVersion: {
           include: {
@@ -124,7 +128,7 @@ export class ApplicationsRepository {
     });
   }
 
-  findByJobId(jobId: string, db: DbClient = this.prisma) {
+  findByJobId(jobId: bigint, db: DbClient = this.prisma) {
     return db.application.findMany({
       where: { jobId },
       include: {
@@ -138,20 +142,20 @@ export class ApplicationsRepository {
     });
   }
 
-  findCandidateOwnedByIdWithStage(
-    id: string,
-    candidateProfileId: string,
+  findCandidateOwnedByPublicIdWithStage(
+    publicId: string,
+    candidateProfileId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.application.findFirst({
-      where: { id, candidateProfileId },
+      where: { publicId, candidateProfileId },
       include: { currentStage: true },
     });
   }
 
   async findRecruiterApplications(
-    jobId: string,
-    companyId: string,
+    jobId: bigint,
+    companyId: bigint,
     query: RecruiterApplicationsQuery,
     db: DbClient = this.prisma,
   ) {
@@ -196,8 +200,8 @@ export class ApplicationsRepository {
   }
 
   countRecruiterApplications(
-    jobId: string,
-    companyId: string,
+    jobId: bigint,
+    companyId: bigint,
     query: RecruiterApplicationsQuery,
     db: DbClient = this.prisma,
   ) {
@@ -212,19 +216,19 @@ export class ApplicationsRepository {
   }
 
   private async findRankedRecruiterApplicationIds(
-    jobId: string,
-    companyId: string,
+    jobId: bigint,
+    companyId: bigint,
     query: RecruiterApplicationsQuery,
     db: DbClient,
   ) {
     if (!query.jobVersionId)
       throw new Error('jobVersionId is required for match score ranking');
     const stageFilter = query.stageId
-      ? Prisma.sql`AND a.current_stage_id = CAST(${query.stageId} AS uuid)`
+      ? Prisma.sql`AND a.current_stage_id = ${query.stageId}`
       : Prisma.sql``;
     const scoreDirection =
       query.sortDirection === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
-    const rows = await db.$queryRaw<Array<{ id: string }>>(
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
       Prisma.sql`
         WITH ranked AS (
           SELECT
@@ -251,9 +255,9 @@ export class ApplicationsRepository {
             ORDER BY rpr.created_at DESC, rpr.id DESC
             LIMIT 1
           ) latest_parse ON TRUE
-          WHERE a.job_id = CAST(${jobId} AS uuid)
-            AND j.company_id = CAST(${companyId} AS uuid)
-            AND a.job_version_id = CAST(${query.jobVersionId} AS uuid)
+          WHERE a.job_id = ${jobId}
+            AND j.company_id = ${companyId}
+            AND a.job_version_id = ${query.jobVersionId}
             ${stageFilter}
         )
         SELECT id
@@ -270,14 +274,14 @@ export class ApplicationsRepository {
     return rows.map((row) => row.id);
   }
 
-  findRecruiterOwnedByIdWithDetail(
-    id: string,
-    companyId: string,
+  findRecruiterOwnedByPublicIdWithDetail(
+    publicId: string,
+    companyId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.application.findFirst({
       where: {
-        id,
+        publicId,
         job: { companyId },
       },
       include: {
@@ -297,14 +301,14 @@ export class ApplicationsRepository {
     });
   }
 
-  findRecruiterOwnedByIdWithStage(
-    id: string,
-    companyId: string,
+  findRecruiterOwnedByPublicIdWithStage(
+    publicId: string,
+    companyId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.application.findFirst({
       where: {
-        id,
+        publicId,
         job: { companyId },
       },
       include: {
@@ -314,26 +318,29 @@ export class ApplicationsRepository {
   }
 
   findRecruiterResumeTarget(
-    id: string,
-    companyId: string,
+    publicId: string,
+    companyId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.application.findFirst({
       where: {
-        id,
+        publicId,
         job: { companyId },
       },
       select: {
         id: true,
+        publicId: true,
         resumeVersionId: true,
         resumeVersion: {
           select: {
             id: true,
+            publicId: true,
             versionNo: true,
             fileObjectId: true,
             resume: {
               select: {
                 id: true,
+                publicId: true,
                 name: true,
               },
             },
@@ -354,69 +361,87 @@ export class ApplicationsRepository {
         source: input.source ?? 'DIRECT',
         coverLetter: input.coverLetter ?? null,
       },
+      include: {
+        job: { select: { publicId: true } },
+        jobVersion: { select: { publicId: true } },
+        candidateProfile: { select: { publicId: true } },
+        resumeVersion: { select: { publicId: true } },
+      },
     });
   }
 
   updateCurrentStage(
-    id: string,
-    currentStageId: string,
+    id: bigint,
+    currentStageId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.application.update({
       where: { id },
       data: { currentStageId },
+      include: {
+        job: { select: { publicId: true } },
+        jobVersion: { select: { publicId: true } },
+        candidateProfile: { select: { publicId: true } },
+        resumeVersion: { select: { publicId: true } },
+      },
     });
   }
 
   withdraw(
-    id: string,
-    currentStageId: string,
+    id: bigint,
+    currentStageId: bigint,
     withdrawnAt: Date,
     db: DbClient = this.prisma,
   ) {
     return db.application.update({
       where: { id },
       data: { currentStageId, withdrawnAt },
+      include: {
+        job: { select: { publicId: true } },
+        jobVersion: { select: { publicId: true } },
+        candidateProfile: { select: { publicId: true } },
+        resumeVersion: { select: { publicId: true } },
+      },
     });
   }
 
-  async lockById(id: string, db: Prisma.TransactionClient): Promise<boolean> {
-    const rows = await db.$queryRaw<Array<{ id: string }>>(
-      Prisma.sql`SELECT id FROM applications WHERE id = CAST(${id} AS uuid) FOR UPDATE`,
+  async lockById(id: bigint, db: Prisma.TransactionClient): Promise<boolean> {
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
+      Prisma.sql`SELECT id FROM applications WHERE id = ${id} FOR UPDATE`,
     );
 
     return rows.length > 0;
   }
 
-  async lockCandidateOwnedById(
-    id: string,
-    candidateProfileId: string,
+  async lockCandidateOwnedByPublicId(
+    publicId: string,
+    candidateProfileId: bigint,
     db: Prisma.TransactionClient,
   ): Promise<boolean> {
-    const rows = await db.$queryRaw<Array<{ id: string }>>(
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
       Prisma.sql`
         SELECT id
         FROM applications
-        WHERE id = CAST(${id} AS uuid)
-          AND candidate_profile_id = CAST(${candidateProfileId} AS uuid)
+        WHERE public_id = ${publicId}
+          AND candidate_profile_id = ${candidateProfileId}
         FOR UPDATE
       `,
     );
     return rows.length > 0;
   }
 
-  async lockRecruiterOwnedById(
-    id: string,
-    companyId: string,
+  async lockRecruiterOwnedByPublicId(
+    publicId: string,
+    companyId: bigint,
     db: Prisma.TransactionClient,
   ): Promise<boolean> {
-    const rows = await db.$queryRaw<Array<{ id: string }>>(
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
       Prisma.sql`
         SELECT a.id
         FROM applications a
         JOIN jobs j ON j.id = a.job_id
-        WHERE a.id = CAST(${id} AS uuid)
-          AND j.company_id = CAST(${companyId} AS uuid)
+        WHERE a.public_id = ${publicId}
+          AND j.company_id = ${companyId}
         FOR UPDATE OF a
       `,
     );

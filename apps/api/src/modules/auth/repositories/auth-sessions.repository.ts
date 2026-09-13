@@ -7,7 +7,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateAuthSessionInput {
-  userId: string;
+  userId: bigint;
   expiresAt: Date;
 
   deviceName?: string;
@@ -39,7 +39,7 @@ export class AuthSessionsRepository {
   }
 
   updateRefreshTokenHash(
-    sessionId: string,
+    sessionId: bigint,
     refreshTokenHash: string,
     db: DbClient = this.prisma,
   ) {
@@ -53,10 +53,10 @@ export class AuthSessionsRepository {
     });
   }
 
-  findByIdWithUser(sessionId: string) {
+  findByPublicIdWithUser(publicId: string) {
     return this.prisma.authSession.findUnique({
       where: {
-        id: sessionId,
+        publicId,
       },
       include: {
         user: {
@@ -73,7 +73,7 @@ export class AuthSessionsRepository {
   }
 
   async rotateRefreshToken(input: {
-    sessionId: string;
+    sessionId: bigint;
     expectedCurrentHash: string;
     nextHash: string;
     usedAt: Date;
@@ -101,7 +101,7 @@ export class AuthSessionsRepository {
     return result.count === 1;
   }
 
-  async revoke(sessionId: string, userId: string): Promise<boolean> {
+  async revoke(sessionId: bigint, userId: bigint): Promise<boolean> {
     const result = await this.prisma.authSession.updateMany({
       where: {
         id: sessionId,

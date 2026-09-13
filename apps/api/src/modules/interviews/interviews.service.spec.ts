@@ -11,13 +11,19 @@ import { InterviewsService } from './interviews.service';
 
 const STARTS_AT = new Date('2026-09-14T02:00:00.000Z');
 const ENDS_AT = new Date('2026-09-14T03:00:00.000Z');
+const RECRUITER_USER_ID = 2n;
+const CANDIDATE_USER_ID = 3n;
+const COMPANY_INTERNAL_ID = 10n;
+const APPLICATION_INTERNAL_ID = 20n;
+const INTERVIEW_INTERNAL_ID = 30n;
 
 function interview(overrides: Record<string, unknown> = {}) {
   return {
-    id: 'interview-1',
-    applicationId: 'application-1',
-    scheduledByUserId: 'recruiter-1',
-    interviewerUserId: 'recruiter-1',
+    id: INTERVIEW_INTERNAL_ID,
+    publicId: 'interview-1',
+    applicationId: APPLICATION_INTERNAL_ID,
+    scheduledByUserId: RECRUITER_USER_ID,
+    interviewerUserId: RECRUITER_USER_ID,
     startsAt: STARTS_AT,
     endsAt: ENDS_AT,
     timezone: 'Asia/Ho_Chi_Minh',
@@ -25,6 +31,9 @@ function interview(overrides: Record<string, unknown> = {}) {
     cancelledAt: null,
     createdAt: STARTS_AT,
     updatedAt: STARTS_AT,
+    application: { publicId: 'application-1' },
+    scheduledBy: { publicId: 'recruiter-1' },
+    interviewer: { publicId: 'recruiter-1' },
     events: [],
     ...overrides,
   };
@@ -38,15 +47,22 @@ function createMocks() {
     ),
   } as unknown as PrismaService;
   const companyAccessService = {
-    requireActiveMembership: jest.fn(async () => ({ role: 'RECRUITER' })),
+    requireActiveMembership: jest.fn(async () => ({
+      role: 'RECRUITER',
+      company: { id: COMPANY_INTERNAL_ID },
+    })),
   } as unknown as CompanyAccessService;
   const repository = {
     findApplicationForCompany: jest.fn(async () => ({
-      id: 'application-1',
+      id: APPLICATION_INTERNAL_ID,
+      publicId: 'application-1',
       withdrawnAt: null,
       currentStage: { isTerminal: false },
     })),
-    findCandidateApplication: jest.fn(async () => ({ id: 'application-1' })),
+    findCandidateApplication: jest.fn(async () => ({
+      id: APPLICATION_INTERNAL_ID,
+      publicId: 'application-1',
+    })),
     listByApplication: jest.fn(async () => [interview()]),
     listRecruiterStageActivity: jest.fn(async () => []),
     listCandidateStageActivity: jest.fn(async () => []),
@@ -58,7 +74,8 @@ function createMocks() {
     create: jest.fn(async () => interview()),
     reschedule: jest.fn(async () => interview()),
     cancel: jest.fn(async () => interview({ status: 'CANCELLED' })),
-    createEvent: jest.fn(async () => ({ id: 'event-1' })),
+    createEvent: jest.fn(async () => ({ id: 40n })),
+    findByIdForCompany: jest.fn(async () => interview()),
   } as unknown as InterviewsRepository;
   return {
     service: new InterviewsService(prisma, companyAccessService, repository),
@@ -72,16 +89,16 @@ describe('InterviewsService', () => {
   it('requires company view membership before recruiter listing', async () => {
     const { service, companyAccessService, repository } = createMocks();
     await expect(
-      service.listForRecruiter('company-1', 'application-1', 'recruiter-1'),
+      service.listForRecruiter('company-1', 'application-1', RECRUITER_USER_ID),
     ).resolves.toHaveLength(1);
     expect(companyAccessService.requireActiveMembership).toHaveBeenCalledWith(
-      'recruiter-1',
+      RECRUITER_USER_ID,
       'company-1',
       ['OWNER', 'ADMIN', 'RECRUITER', 'REVIEWER'],
     );
     expect(repository.findApplicationForCompany).toHaveBeenCalledWith(
       'application-1',
-      'company-1',
+      COMPANY_INTERNAL_ID,
     );
   });
 
@@ -91,7 +108,7 @@ describe('InterviewsService', () => {
       .mocked(repository.findCandidateApplication)
       .mockResolvedValueOnce(null);
     await expect(
-      service.listForCandidate('application-1', 'candidate-other'),
+      service.listForCandidate('application-1', CANDIDATE_USER_ID),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(repository.listByApplication).not.toHaveBeenCalled();
   });
@@ -100,16 +117,17 @@ describe('InterviewsService', () => {
     const { service, companyAccessService, repository } = createMocks();
     jest.mocked(repository.listRecruiterStageActivity).mockResolvedValueOnce([
       {
-        id: 'stage-event-1',
-        applicationId: 'application-1',
+        id: 201n,
+        applicationId: APPLICATION_INTERNAL_ID,
         fromStageId: null,
-        toStageId: 'stage-applied',
-        changedByUserId: 'recruiter-1',
+        toStageId: 101n,
+        changedByUserId: RECRUITER_USER_ID,
         note: 'Imported application',
         createdAt: new Date('2026-09-12T01:00:00.000Z'),
         fromStage: null,
         toStage: {
-          id: 'stage-applied',
+          id: 101n,
+          publicId: 'stage-applied',
           companyId: null,
           code: 'APPLIED',
           name: 'Applied',
@@ -120,39 +138,45 @@ describe('InterviewsService', () => {
           createdAt: STARTS_AT,
           updatedAt: STARTS_AT,
         },
-        changedBy: { id: 'recruiter-1', email: 'recruiter@example.com' },
+        changedBy: {
+          publicId: 'recruiter-1',
+          email: 'recruiter@example.com',
+        },
       },
     ] as never);
     jest
       .mocked(repository.listRecruiterInterviewActivity)
       .mockResolvedValueOnce([
         {
-          id: 'interview-event-1',
+          id: 202n,
           eventType: 'SCHEDULED',
           startsAt: STARTS_AT,
           endsAt: ENDS_AT,
           timezone: 'Asia/Ho_Chi_Minh',
           note: 'Bring portfolio',
           createdAt: new Date('2026-09-12T02:00:00.000Z'),
-          interview: { id: 'interview-1', status: 'SCHEDULED' },
-          actor: { id: 'recruiter-1', email: 'recruiter@example.com' },
+          interview: { publicId: 'interview-1', status: 'SCHEDULED' },
+          actor: {
+            publicId: 'recruiter-1',
+            email: 'recruiter@example.com',
+          },
         },
       ] as never);
 
     const result = await service.listActivityForRecruiter(
       'company-1',
       'application-1',
-      'recruiter-1',
+      RECRUITER_USER_ID,
     );
 
     expect(companyAccessService.requireActiveMembership).toHaveBeenCalledWith(
-      'recruiter-1',
+      RECRUITER_USER_ID,
       'company-1',
       ['OWNER', 'ADMIN', 'RECRUITER', 'REVIEWER'],
     );
     expect(result.map((event) => event.id)).toEqual([
-      'interview:interview-event-1',
-      'stage:stage-event-1',
+      'interview:202',
+      'stage:201',
     ]);
     expect(result[0]).toMatchObject({
       eventType: 'INTERVIEW_SCHEDULED',
@@ -167,19 +191,19 @@ describe('InterviewsService', () => {
       .mocked(repository.listCandidateInterviewActivity)
       .mockResolvedValueOnce([
         {
-          id: 'interview-event-1',
+          id: 203n,
           eventType: 'CANCELLED',
           startsAt: null,
           endsAt: null,
           timezone: null,
           createdAt: new Date('2026-09-12T02:00:00.000Z'),
-          interview: { id: 'interview-1', status: 'CANCELLED' },
+          interview: { publicId: 'interview-1', status: 'CANCELLED' },
         },
       ] as never);
 
     const result = await service.listActivityForCandidate(
       'application-1',
-      'candidate-1',
+      CANDIDATE_USER_ID,
     );
 
     expect(result).toHaveLength(1);
@@ -193,14 +217,14 @@ describe('InterviewsService', () => {
 
   it('creates schedule and immutable event under one transaction', async () => {
     const { service, repository } = createMocks();
-    await service.create('company-1', 'application-1', 'recruiter-1', {
+    await service.create('company-1', 'application-1', RECRUITER_USER_ID, {
       startsAt: STARTS_AT.toISOString(),
       endsAt: ENDS_AT.toISOString(),
       timezone: 'Asia/Ho_Chi_Minh',
     });
     expect(repository.create).toHaveBeenCalledWith(
-      'application-1',
-      'recruiter-1',
+      APPLICATION_INTERNAL_ID,
+      RECRUITER_USER_ID,
       STARTS_AT,
       ENDS_AT,
       'Asia/Ho_Chi_Minh',
@@ -208,8 +232,8 @@ describe('InterviewsService', () => {
     );
     expect(repository.createEvent).toHaveBeenCalledWith(
       expect.objectContaining({
-        interviewId: 'interview-1',
-        actorUserId: 'recruiter-1',
+        interviewId: INTERVIEW_INTERNAL_ID,
+        actorUserId: RECRUITER_USER_ID,
         eventType: 'SCHEDULED',
       }),
       expect.anything(),
@@ -221,12 +245,13 @@ describe('InterviewsService', () => {
     jest
       .mocked(closed.repository.findApplicationForCompany)
       .mockResolvedValueOnce({
-        id: 'application-1',
+        id: APPLICATION_INTERNAL_ID,
+        publicId: 'application-1',
         withdrawnAt: new Date(),
         currentStage: { isTerminal: false },
       });
     await expect(
-      closed.service.create('company-1', 'application-1', 'recruiter-1', {
+      closed.service.create('company-1', 'application-1', RECRUITER_USER_ID, {
         startsAt: STARTS_AT.toISOString(),
         endsAt: ENDS_AT.toISOString(),
         timezone: 'UTC',
@@ -236,9 +261,9 @@ describe('InterviewsService', () => {
     const overlap = createMocks();
     jest
       .mocked(overlap.repository.findOverlap)
-      .mockResolvedValueOnce({ id: 'interview-other' });
+      .mockResolvedValueOnce({ id: 999n });
     await expect(
-      overlap.service.create('company-1', 'application-1', 'recruiter-1', {
+      overlap.service.create('company-1', 'application-1', RECRUITER_USER_ID, {
         startsAt: STARTS_AT.toISOString(),
         endsAt: ENDS_AT.toISOString(),
         timezone: 'UTC',
@@ -249,7 +274,7 @@ describe('InterviewsService', () => {
   it('rejects inverted schedules', async () => {
     const { service } = createMocks();
     await expect(
-      service.create('company-1', 'application-1', 'recruiter-1', {
+      service.create('company-1', 'application-1', RECRUITER_USER_ID, {
         startsAt: ENDS_AT.toISOString(),
         endsAt: STARTS_AT.toISOString(),
         timezone: 'UTC',
@@ -267,7 +292,7 @@ describe('InterviewsService', () => {
         'company-1',
         'application-1',
         'interview-1',
-        'recruiter-1',
+        RECRUITER_USER_ID,
         {
           startsAt: STARTS_AT.toISOString(),
           endsAt: ENDS_AT.toISOString(),
@@ -283,7 +308,7 @@ describe('InterviewsService', () => {
       'company-1',
       'application-1',
       'interview-1',
-      'recruiter-1',
+      RECRUITER_USER_ID,
       {
         reason: 'Scheduling conflict',
       },
@@ -291,7 +316,7 @@ describe('InterviewsService', () => {
     expect(repository.createEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         eventType: 'CANCELLED',
-        actorUserId: 'recruiter-1',
+        actorUserId: RECRUITER_USER_ID,
         note: 'Scheduling conflict',
       }),
       expect.anything(),

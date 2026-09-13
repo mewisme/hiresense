@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
+import { IsPublicId } from '../../../common/validation/is-public-id.validator';
 
 export const RECRUITER_APPLICATION_SORTS = [
   'APPLIED_AT',
@@ -14,11 +15,11 @@ export type RecruiterApplicationSortDirection =
 
 export class RecruiterApplicationsQueryDto {
   @IsOptional()
-  @IsUUID()
+  @IsPublicId()
   stageId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsPublicId()
   jobVersionId?: string;
 
   @IsOptional()

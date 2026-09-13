@@ -1,4 +1,5 @@
-import { Controller, Get, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Controller, Get, Param, Post } from '@nestjs/common';
+import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
@@ -16,9 +17,9 @@ export class JobIntelligenceController {
   @Post()
   async analyze(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('jobId', ParseUUIDPipe) jobId: string,
-    @Param('versionId', ParseUUIDPipe) versionId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('jobId', ParsePublicIdPipe) jobId: string,
+    @Param('versionId', ParsePublicIdPipe) versionId: string,
   ) {
     const result = await this.jobIntelligenceService.analyze(
       companyId,
@@ -36,9 +37,9 @@ export class JobIntelligenceController {
   @Post('rerun')
   async rerun(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('jobId', ParseUUIDPipe) jobId: string,
-    @Param('versionId', ParseUUIDPipe) versionId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('jobId', ParsePublicIdPipe) jobId: string,
+    @Param('versionId', ParsePublicIdPipe) versionId: string,
   ) {
     const result = await this.jobIntelligenceService.analyze(
       companyId,
@@ -57,9 +58,9 @@ export class JobIntelligenceController {
   @Get('latest')
   async latest(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('jobId', ParseUUIDPipe) jobId: string,
-    @Param('versionId', ParseUUIDPipe) versionId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('jobId', ParsePublicIdPipe) jobId: string,
+    @Param('versionId', ParsePublicIdPipe) versionId: string,
   ) {
     const result = await this.jobIntelligenceService.latest(
       companyId,
@@ -75,8 +76,10 @@ export class JobIntelligenceController {
   }
 
   private toResponse(run: {
-    id: string;
-    jobVersionId: string;
+    id: bigint;
+    publicId: string;
+    jobVersionId: bigint;
+    jobVersion: { publicId: string };
     status: string;
     sourceHash: string;
     dictionaryHash: string;
@@ -91,8 +94,8 @@ export class JobIntelligenceController {
     pipelineVersion: { code: string; semanticVersion: string };
   }) {
     return {
-      id: run.id,
-      jobVersionId: run.jobVersionId,
+      id: run.publicId,
+      jobVersionId: run.jobVersion.publicId,
       status: run.status,
       pipeline: {
         code: run.pipelineVersion.code,

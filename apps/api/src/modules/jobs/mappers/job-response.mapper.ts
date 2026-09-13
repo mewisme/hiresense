@@ -9,14 +9,15 @@ type JobVersionWithSkills = Prisma.JobVersionGetPayload<{
   };
 }>;
 
-export function toJobResponse(job: Job) {
+export function toJobResponse(
+  job: Job,
+  currentPublishedVersionPublicId: string | null = null,
+) {
   return {
-    id: job.id,
-    companyId: job.companyId,
-    createdByUserId: job.createdByUserId,
+    id: job.publicId,
     slug: job.slug,
     status: job.status,
-    currentPublishedVersionId: job.currentPublishedVersionId,
+    currentPublishedVersionId: currentPublishedVersionPublicId,
     firstPublishedAt: job.firstPublishedAt,
     closedAt: job.closedAt,
     createdAt: job.createdAt,
@@ -28,8 +29,7 @@ export function toJobVersionResponse(version: JobVersion | null) {
   if (!version) return null;
 
   return {
-    id: version.id,
-    jobId: version.jobId,
+    id: version.publicId,
     versionNo: version.versionNo,
     versionStatus: version.versionStatus,
     title: version.title,
@@ -47,7 +47,6 @@ export function toJobVersionResponse(version: JobVersion | null) {
     salaryMax: version.salaryMax?.toString() ?? null,
     salaryCurrency: version.salaryCurrency,
     applicationDeadline: version.applicationDeadline,
-    createdByUserId: version.createdByUserId,
     publishedAt: version.publishedAt,
     createdAt: version.createdAt,
   };
@@ -61,7 +60,7 @@ export function toJobVersionWithSkillsResponse(
   return {
     ...toJobVersionResponse(version),
     locations: version.locations.map((item) => ({
-      id: item.id,
+      id: item.id.toString(),
       displayName: item.displayName,
       city: item.city,
       region: item.region,
@@ -69,8 +68,8 @@ export function toJobVersionWithSkillsResponse(
       ordinal: item.ordinal,
     })),
     skills: version.skills.map((item) => ({
-      id: item.id,
-      skillId: item.skillId,
+      id: item.id.toString(),
+      skillId: item.skill.publicId,
       name: item.skill.name,
       importance: item.importance,
       isRequired: item.isRequired,

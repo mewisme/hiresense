@@ -10,10 +10,11 @@ import { ApplicationBaselineMatchingService } from './services/application-basel
 import { ApplicationHybridMatchingService } from './services/application-hybrid-matching.service';
 import { ApplicationSemanticSkillMatchingService } from './services/application-semantic-skill-matching.service';
 
-const companyId = '0198c8e8-0000-7000-8000-000000000001';
-const applicationId = '0198c8e8-0000-7000-8000-000000000002';
-const matchRunId = '0198c8e8-0000-7000-8000-000000000003';
-const userId = '0198c8e8-0000-7000-8000-000000000004';
+const companyId = 'Company00001';
+const applicationId = 'Applicat0001';
+const matchRunId = 'MatchRun0001';
+const internalApplicationId = 2n;
+const userId = 4n;
 
 function createService(
   options: {
@@ -22,11 +23,11 @@ function createService(
   } = {},
 ) {
   const getForRecruiter = jest.fn(async () => ({
-    application: { id: applicationId },
+    application: { id: internalApplicationId },
     history: [],
   }));
   const getMine = jest.fn(async () => ({
-    application: { id: applicationId },
+    application: { id: internalApplicationId },
     history: [],
   }));
   const findCurrentByApplicationId = jest.fn(async () =>
@@ -34,7 +35,7 @@ function createService(
       ? ({ id: matchRunId } as ApplicationMatchRunResult)
       : options.current,
   );
-  const findByIdForApplication = jest.fn(async () =>
+  const findByPublicIdForApplication = jest.fn(async () =>
     options.run === undefined
       ? ({ id: matchRunId } as ApplicationMatchRunResult)
       : options.run,
@@ -52,7 +53,7 @@ function createService(
     { getForRecruiter, getMine } as unknown as ApplicationsService,
     {
       findCurrentByApplicationId,
-      findByIdForApplication,
+      findByPublicIdForApplication,
     } as unknown as ApplicationMatchRunsRepository,
     { run } as unknown as ApplicationBaselineMatchingService,
     { run: runHybrid } as unknown as ApplicationHybridMatchingService,
@@ -63,7 +64,7 @@ function createService(
     getForRecruiter,
     getMine,
     findCurrentByApplicationId,
-    findByIdForApplication,
+    findByPublicIdForApplication,
     run,
     runHybrid,
     runSemantic,
@@ -81,7 +82,7 @@ describe('MatchingService', () => {
       applicationId,
       userId,
     );
-    expect(run).toHaveBeenCalledWith(applicationId);
+    expect(run).toHaveBeenCalledWith(internalApplicationId);
     expect(getForRecruiter.mock.invocationCallOrder[0]).toBeLessThan(
       run.mock.invocationCallOrder[0],
     );
@@ -97,7 +98,7 @@ describe('MatchingService', () => {
       applicationId,
       userId,
     );
-    expect(runSemantic).toHaveBeenCalledWith(applicationId);
+    expect(runSemantic).toHaveBeenCalledWith(internalApplicationId);
     expect(getForRecruiter.mock.invocationCallOrder[0]).toBeLessThan(
       runSemantic.mock.invocationCallOrder[0],
     );
@@ -113,7 +114,7 @@ describe('MatchingService', () => {
       applicationId,
       userId,
     );
-    expect(runHybrid).toHaveBeenCalledWith(applicationId);
+    expect(runHybrid).toHaveBeenCalledWith(internalApplicationId);
     expect(getForRecruiter.mock.invocationCallOrder[0]).toBeLessThan(
       runHybrid.mock.invocationCallOrder[0],
     );
@@ -130,17 +131,19 @@ describe('MatchingService', () => {
       applicationId,
       userId,
     );
-    expect(findCurrentByApplicationId).toHaveBeenCalledWith(applicationId);
+    expect(findCurrentByApplicationId).toHaveBeenCalledWith(
+      internalApplicationId,
+    );
   });
 
   it('returns a specific run only within the requested application', async () => {
-    const { service, findByIdForApplication } = createService();
+    const { service, findByPublicIdForApplication } = createService();
     await expect(
       service.getRunForRecruiter(companyId, applicationId, matchRunId, userId),
     ).resolves.toMatchObject({ id: matchRunId });
-    expect(findByIdForApplication).toHaveBeenCalledWith(
+    expect(findByPublicIdForApplication).toHaveBeenCalledWith(
       matchRunId,
-      applicationId,
+      internalApplicationId,
     );
   });
 
@@ -150,7 +153,9 @@ describe('MatchingService', () => {
       service.getCurrentForCandidate(applicationId, userId),
     ).resolves.toMatchObject({ id: matchRunId });
     expect(getMine).toHaveBeenCalledWith(applicationId, userId);
-    expect(findCurrentByApplicationId).toHaveBeenCalledWith(applicationId);
+    expect(findCurrentByApplicationId).toHaveBeenCalledWith(
+      internalApplicationId,
+    );
   });
 
   it('rejects missing current and scoped historical match runs', async () => {

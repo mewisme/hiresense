@@ -5,7 +5,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 export class CandidatesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findByUserId(userId: string) {
+  findByUserId(userId: bigint) {
     return this.prisma.candidateProfile.findUnique({ where: { userId } });
   }
 }

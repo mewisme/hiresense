@@ -1,12 +1,5 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Param,
-  ParseUUIDPipe,
-  Patch,
-  Query,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
+import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
@@ -40,10 +33,15 @@ export class AdminController {
   @Patch('users/:userId/status')
   changeUserStatus(
     @CurrentUser() actor: AuthenticatedUser,
-    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @Param('userId', ParsePublicIdPipe) userId: string,
     @Body() dto: AdminUserStatusDto,
   ) {
-    return this.adminService.changeUserStatus(actor.id, userId, dto);
+    return this.adminService.changeUserStatus(
+      actor.id,
+      actor.publicId,
+      userId,
+      dto,
+    );
   }
 
   @Get('companies')
@@ -52,14 +50,14 @@ export class AdminController {
   }
 
   @Get('companies/:companyId')
-  getCompany(@Param('companyId', new ParseUUIDPipe()) companyId: string) {
+  getCompany(@Param('companyId', ParsePublicIdPipe) companyId: string) {
     return this.adminService.getCompany(companyId);
   }
 
   @Patch('companies/:companyId/status')
   changeCompanyStatus(
     @CurrentUser() actor: AuthenticatedUser,
-    @Param('companyId', new ParseUUIDPipe()) companyId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
     @Body() dto: AdminCompanyStatusDto,
   ) {
     return this.adminService.changeCompanyStatus(actor.id, companyId, dto);

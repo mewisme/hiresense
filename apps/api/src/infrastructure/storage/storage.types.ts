@@ -1,7 +1,7 @@
 import type { Readable } from 'node:stream';
 
 export interface StoragePutInput {
-  fileObjectId: string;
+  fileObjectId: bigint;
   bucket: string;
   objectKey: string;
   content: Readable;
@@ -19,7 +19,7 @@ export interface StoredObject {
 }
 
 export interface StorageObjectReference {
-  fileObjectId: string;
+  fileObjectId: bigint;
   provider: string;
   bucket: string;
   objectKey: string;

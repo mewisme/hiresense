@@ -6,8 +6,8 @@ import type { JobStatus } from '../types/job-status.type';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateJobInput {
-  companyId: string;
-  createdByUserId: string;
+  companyId: bigint;
+  createdByUserId: bigint;
   slug: string;
   status?: JobStatus;
 }
@@ -16,24 +16,34 @@ export interface CreateJobInput {
 export class JobsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findById(id: bigint, db: DbClient = this.prisma) {
     return db.job.findUnique({ where: { id } });
   }
 
-  findActiveById(id: string, db: DbClient = this.prisma) {
+  findActiveById(id: bigint, db: DbClient = this.prisma) {
     return db.job.findFirst({ where: { id, deletedAt: null } });
   }
 
   findActiveOwnedById(
-    id: string,
-    companyId: string,
+    id: bigint,
+    companyId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.job.findFirst({ where: { id, companyId, deletedAt: null } });
   }
 
+  findActiveOwnedByPublicId(
+    publicId: string,
+    companyId: bigint,
+    db: DbClient = this.prisma,
+  ) {
+    return db.job.findFirst({
+      where: { publicId, companyId, deletedAt: null },
+    });
+  }
+
   findByCompanyAndSlug(
-    companyId: string,
+    companyId: bigint,
     slug: string,
     db: DbClient = this.prisma,
   ) {
@@ -42,31 +52,34 @@ export class JobsRepository {
     });
   }
 
-  findByCompanyId(companyId: string, db: DbClient = this.prisma) {
+  findByCompanyId(companyId: bigint, db: DbClient = this.prisma) {
     return db.job.findMany({
       where: { companyId, deletedAt: null },
       orderBy: { updatedAt: 'desc' },
     });
   }
 
-  findPublicPublished(companyId?: string, db: DbClient = this.prisma) {
+  findPublicPublished(companyPublicId?: string, db: DbClient = this.prisma) {
     return db.job.findMany({
       where: {
         status: 'PUBLISHED',
         deletedAt: null,
         currentPublishedVersionId: { not: null },
-        ...(companyId ? { companyId } : {}),
-        company: { status: 'ACTIVE', deletedAt: null },
+        company: {
+          ...(companyPublicId ? { publicId: companyPublicId } : {}),
+          status: 'ACTIVE',
+          deletedAt: null,
+        },
       },
       include: { company: true },
       orderBy: { firstPublishedAt: 'desc' },
     });
   }
 
-  findPublicPublishedById(id: string, db: DbClient = this.prisma) {
+  findPublicPublishedByPublicId(publicId: string, db: DbClient = this.prisma) {
     return db.job.findFirst({
       where: {
-        id,
+        publicId,
         status: 'PUBLISHED',
         deletedAt: null,
         currentPublishedVersionId: { not: null },
@@ -87,13 +100,13 @@ export class JobsRepository {
     });
   }
 
-  updateStatus(id: string, status: JobStatus, db: DbClient = this.prisma) {
+  updateStatus(id: bigint, status: JobStatus, db: DbClient = this.prisma) {
     return db.job.update({ where: { id }, data: { status } });
   }
 
   publish(
-    id: string,
-    versionId: string,
+    id: bigint,
+    versionId: bigint,
     publishedAt: Date,
     firstPublishedAt: Date,
     db: DbClient = this.prisma,
@@ -109,7 +122,7 @@ export class JobsRepository {
     });
   }
 
-  pausePublished(id: string, db: DbClient = this.prisma) {
+  pausePublished(id: bigint, db: DbClient = this.prisma) {
     return db.job.updateMany({
       where: { id, status: 'PUBLISHED', deletedAt: null },
       data: { status: 'PAUSED' },
@@ -117,7 +130,7 @@ export class JobsRepository {
   }
 
   closePublishedOrPaused(
-    id: string,
+    id: bigint,
     closedAt: Date,
     db: DbClient = this.prisma,
   ) {
@@ -127,7 +140,7 @@ export class JobsRepository {
     });
   }
 
-  reopenPausedOrClosed(id: string, db: DbClient = this.prisma) {
+  reopenPausedOrClosed(id: bigint, db: DbClient = this.prisma) {
     return db.job.updateMany({
       where: {
         id,
@@ -139,7 +152,7 @@ export class JobsRepository {
     });
   }
 
-  archiveDraftOrClosed(id: string, db: DbClient = this.prisma) {
+  archiveDraftOrClosed(id: bigint, db: DbClient = this.prisma) {
     return db.job.updateMany({
       where: { id, status: { in: ['DRAFT', 'CLOSED'] }, deletedAt: null },
       data: { status: 'ARCHIVED' },
@@ -147,7 +160,7 @@ export class JobsRepository {
   }
 
   softDeleteDraftClosedOrArchived(
-    id: string,
+    id: bigint,
     deletedAt: Date,
     db: DbClient = this.prisma,
   ) {
@@ -161,13 +174,13 @@ export class JobsRepository {
     });
   }
 
-  async lockActiveOwnedById(
-    id: string,
-    companyId: string,
+  async lockActiveOwnedByPublicId(
+    publicId: string,
+    companyId: bigint,
     db: Prisma.TransactionClient,
   ): Promise<boolean> {
-    const rows = await db.$queryRaw<Array<{ id: string }>>(
-      Prisma.sql`SELECT id FROM jobs WHERE id = CAST(${id} AS uuid) AND company_id = CAST(${companyId} AS uuid) AND deleted_at IS NULL FOR UPDATE`,
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
+      Prisma.sql`SELECT id FROM jobs WHERE public_id = ${publicId} AND company_id = ${companyId} AND deleted_at IS NULL FOR UPDATE`,
     );
 
     return rows.length > 0;

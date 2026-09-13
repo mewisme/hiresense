@@ -62,7 +62,7 @@ export class AdminService {
     const result = await this.adminRepository.listUsers(query);
     return {
       items: result.items.map((user) => ({
-        id: user.id,
+        id: user.publicId,
         email: user.email,
         status: user.status,
         roles: user.userRoles.map((item) => item.role.code),
@@ -79,7 +79,7 @@ export class AdminService {
     const result = await this.adminRepository.listCompanies(query);
     return {
       items: result.items.map((company) => ({
-        id: company.id,
+        id: company.publicId,
         name: company.name,
         slug: company.slug,
         status: company.status,
@@ -96,19 +96,61 @@ export class AdminService {
     const company =
       await this.adminRepository.findCompanyWithMembers(companyId);
     if (!company) throw new NotFoundException('Company not found');
-    return company;
+    return {
+      id: company.publicId,
+      name: company.name,
+      slug: company.slug,
+      status: company.status,
+      createdAt: company.createdAt,
+      updatedAt: company.updatedAt,
+      memberships: company.memberships.map((membership) => ({
+        id: membership.id.toString(),
+        role: membership.role,
+        status: membership.status,
+        joinedAt: membership.joinedAt,
+        createdAt: membership.createdAt,
+        user: {
+          id: membership.user.publicId,
+          email: membership.user.email,
+          status: membership.user.status,
+          lastLoginAt: membership.user.lastLoginAt,
+        },
+      })),
+    };
   }
 
   async listJobs(query: AdminJobsQueryDto) {
     const result = await this.adminRepository.listJobs(query);
     return {
       items: result.items.map((job) => ({
-        id: job.id,
+        id: job.publicId,
         slug: job.slug,
         status: job.status,
-        company: job.company,
+        company: {
+          id: job.company.publicId,
+          name: job.company.name,
+          slug: job.company.slug,
+        },
         currentPublishedVersion:
-          job.job_versions_jobs_current_published_version_id_idTojob_versions,
+          job.job_versions_jobs_current_published_version_id_idTojob_versions
+            ? {
+                id: job
+                  .job_versions_jobs_current_published_version_id_idTojob_versions
+                  .publicId,
+                versionNo:
+                  job
+                    .job_versions_jobs_current_published_version_id_idTojob_versions
+                    .versionNo,
+                title:
+                  job
+                    .job_versions_jobs_current_published_version_id_idTojob_versions
+                    .title,
+                publishedAt:
+                  job
+                    .job_versions_jobs_current_published_version_id_idTojob_versions
+                    .publishedAt,
+              }
+            : null,
         applicationCount: job._count.applications,
         firstPublishedAt: job.firstPublishedAt,
         closedAt: job.closedAt,
@@ -121,7 +163,36 @@ export class AdminService {
   async listApplications(query: AdminApplicationsQueryDto) {
     const result = await this.adminRepository.listApplications(query);
     return {
-      items: result.items,
+      items: result.items.map((application) => ({
+        id: application.publicId,
+        source: application.source,
+        appliedAt: application.appliedAt,
+        withdrawnAt: application.withdrawnAt,
+        createdAt: application.createdAt,
+        candidateProfile: {
+          id: application.candidateProfile.publicId,
+          fullName: application.candidateProfile.fullName,
+          user: application.candidateProfile.user,
+        },
+        currentStage: application.currentStage,
+        job: {
+          id: application.job.publicId,
+          slug: application.job.slug,
+          company: {
+            id: application.job.company.publicId,
+            name: application.job.company.name,
+          },
+        },
+        jobVersion: application.jobVersion,
+        currentMatchRun: application.currentMatchRun
+          ? {
+              id: application.currentMatchRun.publicId,
+              status: application.currentMatchRun.status,
+              errorCode: application.currentMatchRun.errorCode,
+              pipelineVersion: application.currentMatchRun.pipelineVersion,
+            }
+          : null,
+      })),
       pagination: pagination(query.page, query.limit, result.total),
     };
   }
@@ -143,11 +214,12 @@ export class AdminService {
   }
 
   async changeUserStatus(
-    actorUserId: string,
+    actorUserId: bigint,
+    actorPublicId: string,
     userId: string,
     dto: AdminUserStatusDto,
   ) {
-    if (actorUserId === userId)
+    if (actorPublicId === userId)
       throw new BadRequestException(
         'Admin cannot change their own account status',
       );
@@ -158,10 +230,13 @@ export class AdminService {
       );
 
     return this.prisma.$transaction(async (tx) => {
-      const exists = await this.adminRepository.lockUserById(userId, tx);
-      if (!exists) throw new NotFoundException('User not found');
-      const user = await this.adminRepository.findUserOperationalById(
+      const internalUserId = await this.adminRepository.lockUserByPublicId(
         userId,
+        tx,
+      );
+      if (!internalUserId) throw new NotFoundException('User not found');
+      const user = await this.adminRepository.findUserOperationalById(
+        internalUserId,
         tx,
       );
       if (!user) throw new NotFoundException('User not found');
@@ -180,11 +255,15 @@ export class AdminService {
           'Account cannot be disabled from its current status',
         );
 
-      await this.adminRepository.updateUserStatus(userId, dto.status, tx);
+      await this.adminRepository.updateUserStatus(
+        internalUserId,
+        dto.status,
+        tx,
+      );
       const sessionsRevoked =
         dto.status === 'DISABLED'
           ? await this.adminRepository.revokeActiveUserSessions(
-              userId,
+              internalUserId,
               new Date(),
               tx,
             )
@@ -209,7 +288,7 @@ export class AdminService {
       );
 
       return {
-        id: user.id,
+        id: user.publicId,
         email: user.email,
         status: dto.status,
         roles: user.userRoles.map((item) => item.role.code),
@@ -219,7 +298,7 @@ export class AdminService {
   }
 
   async changeCompanyStatus(
-    actorUserId: string,
+    actorUserId: bigint,
     companyId: string,
     dto: AdminCompanyStatusDto,
   ) {
@@ -231,10 +310,11 @@ export class AdminService {
       );
 
     return this.prisma.$transaction(async (tx) => {
-      const exists = await this.adminRepository.lockCompanyById(companyId, tx);
-      if (!exists) throw new NotFoundException('Company not found');
+      const internalCompanyId =
+        await this.adminRepository.lockCompanyByPublicId(companyId, tx);
+      if (!internalCompanyId) throw new NotFoundException('Company not found');
       const company = await this.adminRepository.findCompanyOperationalById(
-        companyId,
+        internalCompanyId,
         tx,
       );
       if (!company || company.deletedAt)
@@ -250,7 +330,11 @@ export class AdminService {
       if (dto.status === 'SUSPENDED' && company.status !== 'ACTIVE')
         throw new BadRequestException('Only active companies can be suspended');
 
-      await this.adminRepository.updateCompanyStatus(companyId, dto.status, tx);
+      await this.adminRepository.updateCompanyStatus(
+        internalCompanyId,
+        dto.status,
+        tx,
+      );
       await this.auditService.record(
         {
           actorUserId,
@@ -270,7 +354,7 @@ export class AdminService {
       );
 
       return {
-        id: company.id,
+        id: company.publicId,
         name: company.name,
         slug: company.slug,
         status: dto.status,

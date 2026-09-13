@@ -2,8 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { MatchingRepository } from '../repositories/matching.repository';
 
 export interface JobSkillRequirement {
-  jobVersionSkillId: string;
-  skillId: string;
+  jobVersionSkillId: bigint;
+  skillId: bigint;
   name: string;
   normalizedName: string;
   importance: number;
@@ -13,8 +13,8 @@ export interface JobSkillRequirement {
 }
 
 export interface JobSkillRequirementSnapshot {
-  jobVersionId: string;
-  jobId: string;
+  jobVersionId: bigint;
+  jobId: bigint;
   versionNo: number;
   versionStatus: string;
   experienceMinMonths: number | null;
@@ -28,7 +28,7 @@ export class JobSkillRequirementsService {
   constructor(private readonly matchingRepository: MatchingRepository) {}
 
   async getSnapshot(
-    jobVersionId: string,
+    jobVersionId: bigint,
   ): Promise<JobSkillRequirementSnapshot | null> {
     const version =
       await this.matchingRepository.findJobVersionRequirements(jobVersionId);

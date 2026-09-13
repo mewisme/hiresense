@@ -36,8 +36,8 @@ export class EmbeddingRepository {
       for (const item of items) {
         const ownerFilter =
           owner.sourceType === 'JOB_VERSION'
-            ? Prisma.sql`job_version_id = CAST(${owner.jobVersionId} AS uuid)`
-            : Prisma.sql`resume_parse_run_id = CAST(${owner.resumeParseRunId} AS uuid)`;
+            ? Prisma.sql`job_version_id = ${owner.jobVersionId}`
+            : Prisma.sql`resume_parse_run_id = ${owner.resumeParseRunId}`;
         await tx.$executeRaw(Prisma.sql`
           UPDATE embedding_records
           SET superseded_at = now()
@@ -57,8 +57,8 @@ export class EmbeddingRepository {
             task, provider, model, revision, device, dtype, dimension, max_length, normalized, config_hash, embedding
           ) VALUES (
             ${item.identityHash}, ${owner.sourceType},
-            ${owner.resumeParseRunId ? Prisma.sql`CAST(${owner.resumeParseRunId} AS uuid)` : Prisma.sql`NULL`},
-            ${owner.jobVersionId ? Prisma.sql`CAST(${owner.jobVersionId} AS uuid)` : Prisma.sql`NULL`},
+            ${owner.resumeParseRunId ?? Prisma.sql`NULL`},
+            ${owner.jobVersionId ?? Prisma.sql`NULL`},
             ${item.sourceKey}, ${item.granularity}, ${item.sourceHash}, ${task}, ${profile.provider}, ${profile.model},
             ${profile.revision}, ${profile.device}, ${profile.dtype}, ${profile.outputDimension}, ${profile.maxLength},
             ${profile.normalized}, ${profile.configHash}, CAST(${vector} AS vector)
@@ -75,8 +75,8 @@ export class EmbeddingRepository {
   }
 
   async findBestCosineMatches(
-    queryIds: readonly string[],
-    documentIds: readonly string[],
+    queryIds: readonly bigint[],
+    documentIds: readonly bigint[],
   ): Promise<EmbeddingSimilarityMatch[]> {
     if (queryIds.length === 0 || documentIds.length === 0) return [];
     return this.prisma.$queryRaw<EmbeddingSimilarityMatch[]>(Prisma.sql`
@@ -88,8 +88,8 @@ export class EmbeddingRepository {
           row_number() OVER (PARTITION BY q.id ORDER BY q.embedding <=> d.embedding, d.id) AS rank
         FROM embedding_records q
         CROSS JOIN embedding_records d
-        WHERE q.id IN (${Prisma.join(queryIds.map((id) => Prisma.sql`CAST(${id} AS uuid)`))})
-          AND d.id IN (${Prisma.join(documentIds.map((id) => Prisma.sql`CAST(${id} AS uuid)`))})
+        WHERE q.id IN (${Prisma.join(queryIds)})
+          AND d.id IN (${Prisma.join(documentIds)})
           AND q.superseded_at IS NULL
           AND d.superseded_at IS NULL
           AND q.task = 'retrieval_query'

@@ -49,7 +49,7 @@ export class ResumeParsingService {
   async parseForCandidate(
     resumeId: string,
     resumeVersionId: string,
-    candidateProfileId: string,
+    candidateProfileId: bigint,
     options: { force?: boolean } = {},
   ) {
     const prepared = await this.prepareCandidateRun(
@@ -61,7 +61,7 @@ export class ResumeParsingService {
 
     if (prepared.shouldProcess || prepared.parseRun.status === 'PENDING') {
       try {
-        await this.queue.enqueueResumeParse(prepared.parseRun.id);
+        await this.queue.enqueueResumeParse(prepared.parseRun.publicId);
       } catch {
         throw new ServiceUnavailableException({
           code: 'QUEUE_UNAVAILABLE',
@@ -83,7 +83,9 @@ export class ResumeParsingService {
     options: { finalAttempt?: boolean } = {},
   ): Promise<void> {
     const run =
-      await this.resumeParseRunsRepository.findByIdWithPipeline(parseRunId);
+      await this.resumeParseRunsRepository.findByPublicIdWithPipeline(
+        parseRunId,
+      );
     if (!run)
       throw new QueuedWorkloadError(
         'RESUME_PARSE_RUN_NOT_FOUND',
@@ -121,7 +123,7 @@ export class ResumeParsingService {
   async getLatestForCandidate(
     resumeId: string,
     resumeVersionId: string,
-    candidateProfileId: string,
+    candidateProfileId: bigint,
   ) {
     const source =
       await this.resumeParsingSourceRepository.findCandidateOwnedResumeVersion(
@@ -137,12 +139,12 @@ export class ResumeParsingService {
 
   async getParseRun(parseRunId: string) {
     const parseRun =
-      await this.resumeParseRunsRepository.findByIdWithResult(parseRunId);
+      await this.resumeParseRunsRepository.findByPublicIdWithResult(parseRunId);
     if (!parseRun) throw new NotFoundException('Resume parse run not found');
     return parseRun;
   }
 
-  getLatestSucceeded(resumeVersionId: string) {
+  getLatestSucceeded(resumeVersionId: bigint) {
     return this.resumeParseRunsRepository.findLatestSucceededByResumeVersionId(
       resumeVersionId,
     );
@@ -151,7 +153,7 @@ export class ResumeParsingService {
   private prepareCandidateRun(
     resumeId: string,
     resumeVersionId: string,
-    candidateProfileId: string,
+    candidateProfileId: bigint,
     force: boolean,
   ) {
     return this.prisma.$transaction(async (tx) => {
@@ -241,7 +243,7 @@ export class ResumeParsingService {
   }
 
   private async processRun(
-    parseRunId: string,
+    parseRunId: bigint,
     source: LockedResumeParsingSource,
     pipelineConfig: unknown,
     finalAttempt: boolean,

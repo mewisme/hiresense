@@ -56,8 +56,8 @@ describe('ApplicationMatchRunsRepository', () => {
       applicationUpdateMany,
     } = createRepository();
     await repository.persistSucceeded(
-      '0198c8e8-0000-7000-8000-000000000010',
-      '0198c8e8-0000-7000-8000-000000000001',
+      10n,
+      1n,
       85.29,
       [
         {
@@ -70,8 +70,8 @@ describe('ApplicationMatchRunsRepository', () => {
       ],
       [
         {
-          jobVersionSkillId: '0198c8e8-0000-7000-8000-000000000005',
-          resumeSkillId: '0198c8e8-0000-7000-8000-000000000008',
+          jobVersionSkillId: 5n,
+          resumeSkillId: 8n,
           status: 'MATCHED',
           similarityScore: 1,
           evidenceText: 'TypeScript',
@@ -83,7 +83,7 @@ describe('ApplicationMatchRunsRepository', () => {
     expect(componentCreateMany).toHaveBeenCalledWith({
       data: [
         expect.objectContaining({
-          matchRunId: '0198c8e8-0000-7000-8000-000000000010',
+          matchRunId: 10n,
           componentCode: 'SKILL',
         }),
       ],
@@ -91,7 +91,7 @@ describe('ApplicationMatchRunsRepository', () => {
     expect(skillCreateMany).toHaveBeenCalledWith({
       data: [
         expect.objectContaining({
-          matchRunId: '0198c8e8-0000-7000-8000-000000000010',
+          matchRunId: 10n,
           status: 'MATCHED',
           evidenceText: 'TypeScript',
         }),
@@ -100,16 +100,16 @@ describe('ApplicationMatchRunsRepository', () => {
     expect(runUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          id: '0198c8e8-0000-7000-8000-000000000010',
-          applicationId: '0198c8e8-0000-7000-8000-000000000001',
+          id: 10n,
+          applicationId: 1n,
           status: 'PROCESSING',
         },
         data: expect.objectContaining({ status: 'SUCCEEDED' }),
       }),
     );
     expect(applicationUpdateMany).toHaveBeenCalledWith({
-      where: { id: '0198c8e8-0000-7000-8000-000000000001' },
-      data: { currentMatchRunId: '0198c8e8-0000-7000-8000-000000000010' },
+      where: { id: 1n },
+      data: { currentMatchRunId: 10n },
     });
   });
 
@@ -118,13 +118,13 @@ describe('ApplicationMatchRunsRepository', () => {
       createRepository();
 
     await repository.persistSucceeded(
-      'run',
-      'application',
+      10n,
+      1n,
       null,
       [],
       [
         {
-          jobVersionSkillId: 'skill',
+          jobVersionSkillId: 5n,
           resumeSkillId: null,
           status: 'UNKNOWN',
           similarityScore: null,
@@ -148,8 +148,8 @@ describe('ApplicationMatchRunsRepository', () => {
   it('persists unavailable hybrid components as null instead of zero', async () => {
     const { repository, componentCreateMany } = createRepository();
     await repository.persistSucceeded(
-      'run',
-      'application',
+      10n,
+      1n,
       90,
       [
         {
@@ -178,7 +178,7 @@ describe('ApplicationMatchRunsRepository', () => {
       completeCount: 0,
     });
     await expect(
-      repository.persistSucceeded('run', 'application', 50, [], []),
+      repository.persistSucceeded(10n, 1n, 50, [], []),
     ).rejects.toThrow('Application match run could not be completed');
     expect(applicationUpdateMany).not.toHaveBeenCalled();
   });
@@ -186,28 +186,28 @@ describe('ApplicationMatchRunsRepository', () => {
   it('aborts the transaction when the application current pointer cannot be updated', async () => {
     const { repository } = createRepository({ applicationCount: 0 });
     await expect(
-      repository.persistSucceeded('run', 'application', 50, [], []),
+      repository.persistSucceeded(10n, 1n, 50, [], []),
     ).rejects.toThrow('Application current match run could not be updated');
   });
 
   it('scopes historical run lookup to its application', async () => {
     const { repository, runFindFirst } = createRepository();
-    await repository.findByIdForApplication('run', 'application');
+    await repository.findByPublicIdForApplication('MatchRun0001', 1n);
     expect(runFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'run', applicationId: 'application' },
+        where: { publicId: 'MatchRun0001', applicationId: 1n },
       }),
     );
   });
 
   it('loads the application current match run through the composite relation', async () => {
     const { repository, applicationFindUnique } = createRepository();
-    await expect(
-      repository.findCurrentByApplicationId('application'),
-    ).resolves.toEqual({ id: 'run' });
+    await expect(repository.findCurrentByApplicationId(1n)).resolves.toEqual({
+      id: 'run',
+    });
     expect(applicationFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'application' },
+        where: { id: 1n },
         select: expect.objectContaining({
           currentMatchRun: expect.any(Object),
         }),

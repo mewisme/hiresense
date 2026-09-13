@@ -16,27 +16,35 @@ import { ResumeParsingService } from './resume-parsing.service';
 import type { ResumeSkillExtractionService } from './resume-skill-extraction.service';
 
 const source = {
-  id: '0198c8e8-0000-7000-8000-000000000001',
-  resumeId: '0198c8e8-0000-7000-8000-000000000002',
+  id: 1n,
+  resumeId: 2n,
   versionNo: 1,
-  fileObjectId: '0198c8e8-0000-7000-8000-000000000003',
+  fileObjectId: 3n,
   originalFilename: 'cv.pdf',
   mimeType: 'application/pdf',
   sizeBytes: 3n,
 };
 const pipeline = {
-  id: '0198c8e8-0000-7000-8000-000000000004',
+  id: 4n,
+  publicId: 'Pipeline0001',
   config: {},
 };
+const resumeId = 'Resume000001';
+const resumeVersionId = 'Version000001';
+const candidateProfileId = 6n;
 
-function createService(latest: { id: string; status: string }) {
+function createService(latest: {
+  id: bigint;
+  publicId: string;
+  status: string;
+}) {
   const transaction = jest.fn(async (callback: (tx: object) => unknown) =>
     callback({}),
   );
   const findLatestByResumeVersionAndPipeline = jest.fn();
   const create = jest.fn();
   const findByIdWithResult = jest.fn();
-  const findByIdWithPipeline = jest.fn(async () => ({
+  const findByPublicIdWithPipeline = jest.fn(async () => ({
     ...latest,
     resumeVersionId: source.id,
     pipelineVersion: pipeline,
@@ -90,7 +98,7 @@ function createService(latest: { id: string; status: string }) {
       findLatestByResumeVersionAndPipeline,
       create,
       findByIdWithResult,
-      findByIdWithPipeline,
+      findByPublicIdWithPipeline,
       markProcessing,
       markSucceeded,
       markFailed,
@@ -111,7 +119,7 @@ function createService(latest: { id: string; status: string }) {
     findLatestByResumeVersionAndPipeline,
     create,
     findByIdWithResult,
-    findByIdWithPipeline,
+    findByPublicIdWithPipeline,
     markProcessing,
     markSucceeded,
     markFailed,
@@ -135,17 +143,14 @@ function createService(latest: { id: string; status: string }) {
 describe('ResumeParsingService reparse lifecycle', () => {
   it('reuses a successful run by default', async () => {
     const current = {
-      id: '0198c8e8-0000-7000-8000-000000000005',
+      id: 5n,
+      publicId: 'ParseRun00001',
       status: 'SUCCEEDED',
     };
     const { service, create, markProcessing } = createService(current);
 
     await expect(
-      service.parseForCandidate(
-        source.resumeId,
-        source.id,
-        '0198c8e8-0000-7000-8000-000000000006',
-      ),
+      service.parseForCandidate(resumeId, resumeVersionId, candidateProfileId),
     ).resolves.toEqual({ parseRun: current, reused: true });
     expect(create).not.toHaveBeenCalled();
     expect(markProcessing).not.toHaveBeenCalled();
@@ -153,11 +158,13 @@ describe('ResumeParsingService reparse lifecycle', () => {
 
   it('creates a new run when a successful version is explicitly reparsed', async () => {
     const previous = {
-      id: '0198c8e8-0000-7000-8000-000000000005',
+      id: 5n,
+      publicId: 'ParseRun00001',
       status: 'SUCCEEDED',
     };
     const next = {
-      id: '0198c8e8-0000-7000-8000-000000000007',
+      id: 7n,
+      publicId: 'ParseRun00002',
       status: 'PENDING',
     };
     const mocks = createService(previous);
@@ -169,9 +176,9 @@ describe('ResumeParsingService reparse lifecycle', () => {
 
     await expect(
       mocks.service.parseForCandidate(
-        source.resumeId,
-        source.id,
-        '0198c8e8-0000-7000-8000-000000000006',
+        resumeId,
+        resumeVersionId,
+        candidateProfileId,
         { force: true },
       ),
     ).resolves.toEqual({ parseRun: next, reused: false });
@@ -179,7 +186,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
       { resumeVersionId: source.id, pipelineVersionId: pipeline.id },
       expect.anything(),
     );
-    expect(mocks.enqueueResumeParse).toHaveBeenCalledWith(next.id);
+    expect(mocks.enqueueResumeParse).toHaveBeenCalledWith(next.publicId);
     expect(mocks.extractResumeText).not.toHaveBeenCalled();
     expect(mocks.markSucceeded).not.toHaveBeenCalled();
     expect(mocks.markFailed).not.toHaveBeenCalled();
@@ -187,18 +194,16 @@ describe('ResumeParsingService reparse lifecycle', () => {
 
   it('reuses an in-flight run even when force reparse is requested', async () => {
     const processing = {
-      id: '0198c8e8-0000-7000-8000-000000000005',
+      id: 5n,
+      publicId: 'ParseRun00001',
       status: 'PROCESSING',
     };
     const { service, create, markProcessing } = createService(processing);
 
     await expect(
-      service.parseForCandidate(
-        source.resumeId,
-        source.id,
-        '0198c8e8-0000-7000-8000-000000000006',
-        { force: true },
-      ),
+      service.parseForCandidate(resumeId, resumeVersionId, candidateProfileId, {
+        force: true,
+      }),
     ).resolves.toEqual({ parseRun: processing, reused: true });
     expect(create).not.toHaveBeenCalled();
     expect(markProcessing).not.toHaveBeenCalled();
@@ -206,11 +211,13 @@ describe('ResumeParsingService reparse lifecycle', () => {
 
   it('fails a stale in-flight run and replaces it with a new run', async () => {
     const stale = {
-      id: '0198c8e8-0000-7000-8000-000000000005',
+      id: 5n,
+      publicId: 'ParseRun00001',
       status: 'PROCESSING',
     };
     const next = {
-      id: '0198c8e8-0000-7000-8000-000000000007',
+      id: 7n,
+      publicId: 'ParseRun00002',
       status: 'PENDING',
     };
     const mocks = createService(stale);
@@ -223,9 +230,9 @@ describe('ResumeParsingService reparse lifecycle', () => {
 
     await expect(
       mocks.service.parseForCandidate(
-        source.resumeId,
-        source.id,
-        '0198c8e8-0000-7000-8000-000000000006',
+        resumeId,
+        resumeVersionId,
+        candidateProfileId,
       ),
     ).resolves.toEqual({ parseRun: next, reused: false });
     expect(mocks.markFailed).toHaveBeenCalledWith(
@@ -237,13 +244,14 @@ describe('ResumeParsingService reparse lifecycle', () => {
       expect.anything(),
     );
     expect(mocks.create).toHaveBeenCalledTimes(1);
-    expect(mocks.enqueueResumeParse).toHaveBeenCalledWith(next.id);
+    expect(mocks.enqueueResumeParse).toHaveBeenCalledWith(next.publicId);
     expect(mocks.markProcessing).not.toHaveBeenCalled();
   });
 
   it('processes a queued parse run and commits derived results atomically', async () => {
     const pending = {
-      id: '0198c8e8-0000-7000-8000-000000000008',
+      id: 8n,
+      publicId: 'ParseRun00003',
       status: 'PENDING',
     };
     const mocks = createService(pending);
@@ -277,7 +285,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
     mocks.createEducations.mockResolvedValue(undefined as never);
 
     await expect(
-      mocks.service.processQueuedRun(pending.id),
+      mocks.service.processQueuedRun(pending.publicId),
     ).resolves.toBeUndefined();
     expect(mocks.markProcessing).toHaveBeenCalledWith(
       pending.id,
@@ -293,7 +301,8 @@ describe('ResumeParsingService reparse lifecycle', () => {
 
   it('returns transient AI failures to PENDING for BullMQ retry', async () => {
     const pending = {
-      id: '0198c8e8-0000-7000-8000-000000000009',
+      id: 9n,
+      publicId: 'ParseRun00004',
       status: 'PENDING',
     };
     const mocks = createService(pending);
@@ -305,7 +314,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
     );
 
     await expect(
-      mocks.service.processQueuedRun(pending.id),
+      mocks.service.processQueuedRun(pending.publicId),
     ).rejects.toMatchObject({
       code: 'AI_UNAVAILABLE',
       retryable: true,
@@ -319,14 +328,15 @@ describe('ResumeParsingService reparse lifecycle', () => {
 
   it('marks malformed source input terminal without scheduling a retry', async () => {
     const pending = {
-      id: '0198c8e8-0000-7000-8000-00000000000a',
+      id: 10n,
+      publicId: 'ParseRun00005',
       status: 'PENDING',
     };
     const mocks = createService(pending);
     mocks.open.mockResolvedValue({ stream: Readable.from([]) } as never);
 
     await expect(
-      mocks.service.processQueuedRun(pending.id),
+      mocks.service.processQueuedRun(pending.publicId),
     ).rejects.toMatchObject({
       code: 'SOURCE_FILE_EMPTY',
       retryable: false,

@@ -12,12 +12,12 @@ type PublicJobVersion = Prisma.JobVersionGetPayload<{
 
 export function toPublicJobResponse(job: PublicJob, version: PublicJobVersion) {
   return {
-    id: job.id,
+    id: job.publicId,
     slug: job.slug,
     status: job.status,
     firstPublishedAt: job.firstPublishedAt,
     company: {
-      id: job.company.id,
+      id: job.company.publicId,
       name: job.company.name,
       slug: job.company.slug,
       description: job.company.description,
@@ -25,7 +25,7 @@ export function toPublicJobResponse(job: PublicJob, version: PublicJobVersion) {
       headquartersAddress: job.company.headquartersAddress,
     },
     version: {
-      id: version.id,
+      id: version.publicId,
       versionNo: version.versionNo,
       title: version.title,
       summary: version.summary,
@@ -50,7 +50,7 @@ export function toPublicJobResponse(job: PublicJob, version: PublicJobVersion) {
         countryCode: item.countryCode,
       })),
       skills: version.skills.map((item) => ({
-        skillId: item.skillId,
+        skillId: item.skill.publicId,
         name: item.skill.name,
         importance: item.importance,
         isRequired: item.isRequired,

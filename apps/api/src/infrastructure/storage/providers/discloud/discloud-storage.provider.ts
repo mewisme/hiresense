@@ -155,7 +155,7 @@ export class DisCloudStorageProvider implements StorageProvider {
     const chunks = new Map(
       parts.map((part) => [part.chunk.id, part.chunk] as const),
     );
-    const localReferenceCounts = new Map<string, number>();
+    const localReferenceCounts = new Map<bigint, number>();
 
     for (const part of parts) {
       localReferenceCounts.set(
@@ -183,7 +183,7 @@ export class DisCloudStorageProvider implements StorageProvider {
   }
 
   private async persistPart(
-    fileObjectId: string,
+    fileObjectId: bigint,
     sha256: string,
     content: Buffer,
     ordinal: number,
@@ -283,7 +283,7 @@ export class DisCloudStorageProvider implements StorageProvider {
   }
 
   private async uploadChunk(
-    chunkId: string,
+    chunkId: bigint,
     sha256: string,
     content: Buffer,
     ordinal: number,

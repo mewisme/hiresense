@@ -21,7 +21,7 @@ export class UsersRepository {
     });
   }
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findById(id: bigint, db: DbClient = this.prisma) {
     return db.user.findUnique({
       where: { id },
       include: {
@@ -31,6 +31,13 @@ export class UsersRepository {
           },
         },
       },
+    });
+  }
+
+  findByPublicId(publicId: string, db: DbClient = this.prisma) {
+    return db.user.findUnique({
+      where: { publicId },
+      include: { userRoles: { include: { role: true } } },
     });
   }
 
@@ -58,8 +65,8 @@ export class UsersRepository {
 
   assignRole(
     data: {
-      userId: string;
-      roleId: string;
+      userId: bigint;
+      roleId: bigint;
     },
     db: DbClient = this.prisma,
   ) {

@@ -1,11 +1,6 @@
 import { Transform } from 'class-transformer';
-import {
-  IsNotEmpty,
-  IsOptional,
-  IsString,
-  IsUUID,
-  MaxLength,
-} from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsPublicId } from '../../../common/validation/is-public-id.validator';
 
 export class CreateSkillDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
@@ -15,7 +10,7 @@ export class CreateSkillDto {
   name!: string;
 
   @IsOptional()
-  @IsUUID('all')
+  @IsPublicId()
   categoryId?: string;
 
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))

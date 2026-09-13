@@ -1,12 +1,5 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Param,
-  ParseUUIDPipe,
-  Patch,
-  Post,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
+import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
@@ -24,8 +17,8 @@ export class RecruiterInterviewsController {
   @Get()
   async list(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('applicationId', ParseUUIDPipe) applicationId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('applicationId', ParsePublicIdPipe) applicationId: string,
   ) {
     const interviews = await this.interviewsService.listForRecruiter(
       companyId,
@@ -38,8 +31,8 @@ export class RecruiterInterviewsController {
   @Post()
   async create(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('applicationId', ParseUUIDPipe) applicationId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('applicationId', ParsePublicIdPipe) applicationId: string,
     @Body() dto: CreateInterviewDto,
   ) {
     const interview = await this.interviewsService.create(
@@ -54,9 +47,9 @@ export class RecruiterInterviewsController {
   @Patch(':interviewId')
   async reschedule(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('applicationId', ParseUUIDPipe) applicationId: string,
-    @Param('interviewId', ParseUUIDPipe) interviewId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('applicationId', ParsePublicIdPipe) applicationId: string,
+    @Param('interviewId', ParsePublicIdPipe) interviewId: string,
     @Body() dto: RescheduleInterviewDto,
   ) {
     const interview = await this.interviewsService.reschedule(
@@ -72,9 +65,9 @@ export class RecruiterInterviewsController {
   @Post(':interviewId/cancel')
   async cancel(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('companyId', ParseUUIDPipe) companyId: string,
-    @Param('applicationId', ParseUUIDPipe) applicationId: string,
-    @Param('interviewId', ParseUUIDPipe) interviewId: string,
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Param('applicationId', ParsePublicIdPipe) applicationId: string,
+    @Param('interviewId', ParsePublicIdPipe) interviewId: string,
     @Body() dto: CancelInterviewDto,
   ) {
     const interview = await this.interviewsService.cancel(

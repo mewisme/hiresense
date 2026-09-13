@@ -1,4 +1,5 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
+import { Controller, Get, Param, Query } from '@nestjs/common';
+import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
 import { PublicJobsQueryDto } from './dto/public-jobs-query.dto';
 import { toPublicJobResponse } from './mappers/public-job-response.mapper';
 import { PublicJobsService } from './public-jobs.service';
@@ -20,7 +21,7 @@ export class PublicJobsController {
   }
 
   @Get(':jobId')
-  async detail(@Param('jobId', ParseUUIDPipe) jobId: string) {
+  async detail(@Param('jobId', ParsePublicIdPipe) jobId: string) {
     const result = await this.publicJobsService.getDetail(jobId);
     return toPublicJobResponse(result.job, result.version);
   }

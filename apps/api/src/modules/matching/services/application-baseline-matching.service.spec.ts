@@ -18,14 +18,18 @@ import {
 } from './job-skill-requirements.service';
 
 interface MockApplicationSource {
-  id: string;
-  jobVersionId: string;
-  resumeVersionId: string;
+  id: bigint;
+  publicId: string;
+  jobVersionId: bigint;
+  resumeVersionId: bigint;
+  jobVersion: { publicId: string };
+  resumeVersion: { publicId: string };
 }
 interface MockParseRun {
-  id: string;
+  id: bigint;
+  publicId: string;
   rawOutput?: unknown;
-  skills: Array<{ id: string; skillId: string; evidenceText: string | null }>;
+  skills: Array<{ id: bigint; skillId: bigint; evidenceText: string | null }>;
   experiences: Array<{ experienceMonths: number | null }>;
   educations: Array<{
     degree: string | null;
@@ -34,23 +38,27 @@ interface MockParseRun {
   }>;
 }
 interface MockPipeline {
-  id: string;
+  id: bigint;
+  publicId: string;
   code: string;
   config: Record<string, unknown>;
 }
 
 function application(): MockApplicationSource {
   return {
-    id: '0198c8e8-0000-7000-8000-000000000001',
-    jobVersionId: '0198c8e8-0000-7000-8000-000000000002',
-    resumeVersionId: '0198c8e8-0000-7000-8000-000000000003',
+    id: 1n,
+    publicId: 'Applicat0001',
+    jobVersionId: 2n,
+    resumeVersionId: 3n,
+    jobVersion: { publicId: 'JobVer000001' },
+    resumeVersion: { publicId: 'Version000001' },
   };
 }
 
 function requirements(): JobSkillRequirementSnapshot {
   return {
-    jobVersionId: '0198c8e8-0000-7000-8000-000000000002',
-    jobId: '0198c8e8-0000-7000-8000-000000000004',
+    jobVersionId: 2n,
+    jobId: 4n,
     versionNo: 1,
     versionStatus: 'PUBLISHED',
     experienceMinMonths: 24,
@@ -58,8 +66,8 @@ function requirements(): JobSkillRequirementSnapshot {
     educationMinDegree: null,
     skills: [
       {
-        jobVersionSkillId: '0198c8e8-0000-7000-8000-000000000005',
-        skillId: '0198c8e8-0000-7000-8000-000000000006',
+        jobVersionSkillId: 5n,
+        skillId: 6n,
         name: 'TypeScript',
         normalizedName: 'typescript',
         importance: 5,
@@ -78,11 +86,12 @@ function parseRun(
   ],
 ): MockParseRun {
   return {
-    id: '0198c8e8-0000-7000-8000-000000000007',
+    id: 7n,
+    publicId: 'ParseRun00001',
     skills: [
       {
-        id: '0198c8e8-0000-7000-8000-000000000008',
-        skillId: '0198c8e8-0000-7000-8000-000000000006',
+        id: 8n,
+        skillId: 6n,
         evidenceText: 'TypeScript',
       },
     ],
@@ -93,7 +102,8 @@ function parseRun(
 
 function pipeline(): MockPipeline {
   return {
-    id: '0198c8e8-0000-7000-8000-000000000009',
+    id: 9n,
+    publicId: 'Pipeline0001',
     code: 'matching-baseline-v1',
     config: {
       phase: 'internship',
@@ -112,21 +122,21 @@ function createService(
   } = {},
 ) {
   const findApplicationSource =
-    jest.fn<(applicationId: string) => Promise<MockApplicationSource | null>>();
+    jest.fn<(applicationId: bigint) => Promise<MockApplicationSource | null>>();
   const findActivePipelineByCodeAndType =
     jest.fn<(code: string, type: string) => Promise<MockPipeline | null>>();
   const findLatestSucceededByResumeVersionId =
-    jest.fn<(resumeVersionId: string) => Promise<MockParseRun | null>>();
+    jest.fn<(resumeVersionId: bigint) => Promise<MockParseRun | null>>();
   const getSnapshot =
     jest.fn<
-      (jobVersionId: string) => Promise<JobSkillRequirementSnapshot | null>
+      (jobVersionId: bigint) => Promise<JobSkillRequirementSnapshot | null>
     >();
-  const createPending = jest.fn<() => Promise<{ id: string }>>();
+  const createPending = jest.fn<() => Promise<{ id: bigint }>>();
   const markProcessing = jest.fn<() => Promise<boolean>>();
   const persistSucceeded = jest.fn<() => Promise<void>>();
   const markFailed = jest.fn<() => Promise<boolean>>();
   const findByIdWithResult =
-    jest.fn<() => Promise<{ id: string; status: string } | null>>();
+    jest.fn<() => Promise<{ id: bigint; status: string } | null>>();
   findApplicationSource.mockImplementation(async () =>
     options.application === undefined ? application() : options.application,
   );
@@ -140,7 +150,7 @@ function createService(
     options.requirements === undefined ? requirements() : options.requirements,
   );
   createPending.mockImplementation(async () => ({
-    id: '0198c8e8-0000-7000-8000-000000000010',
+    id: 10n,
   }));
   markProcessing.mockImplementation(async () => true);
   persistSucceeded.mockImplementation(async () => {
@@ -148,7 +158,7 @@ function createService(
   });
   markFailed.mockImplementation(async () => true);
   findByIdWithResult.mockImplementation(async () => ({
-    id: '0198c8e8-0000-7000-8000-000000000010',
+    id: 10n,
     status: 'SUCCEEDED',
   }));
 
@@ -195,14 +205,12 @@ describe('ApplicationBaselineMatchingService', () => {
       findLatestSucceededByResumeVersionId,
       getSnapshot,
     } = createService();
-    await expect(
-      service.preview('0198c8e8-0000-7000-8000-000000000001'),
-    ).resolves.toMatchObject({
-      applicationId: '0198c8e8-0000-7000-8000-000000000001',
-      jobVersionId: '0198c8e8-0000-7000-8000-000000000002',
-      resumeVersionId: '0198c8e8-0000-7000-8000-000000000003',
-      resumeParseRunId: '0198c8e8-0000-7000-8000-000000000007',
-      pipelineVersionId: '0198c8e8-0000-7000-8000-000000000009',
+    await expect(service.preview(1n)).resolves.toMatchObject({
+      applicationId: 1n,
+      jobVersionId: 2n,
+      resumeVersionId: 3n,
+      resumeParseRunId: 7n,
+      pipelineVersionId: 9n,
       pipelineCode: 'matching-baseline-v1',
       skillScore: { score: 100 },
       skillResults: {
@@ -210,7 +218,7 @@ describe('ApplicationBaselineMatchingService', () => {
           expect.objectContaining({
             name: 'TypeScript',
             status: 'MATCHED',
-            resumeSkillId: '0198c8e8-0000-7000-8000-000000000008',
+            resumeSkillId: 8n,
             similarityScore: 1,
             evidenceText: 'TypeScript',
           }),
@@ -218,8 +226,8 @@ describe('ApplicationBaselineMatchingService', () => {
         missing: [],
         persistence: [
           {
-            jobVersionSkillId: '0198c8e8-0000-7000-8000-000000000005',
-            resumeSkillId: '0198c8e8-0000-7000-8000-000000000008',
+            jobVersionSkillId: 5n,
+            resumeSkillId: 8n,
             status: 'MATCHED',
             similarityScore: 1,
             evidenceText: 'TypeScript',
@@ -243,12 +251,8 @@ describe('ApplicationBaselineMatchingService', () => {
         scoredWeightTotal: '1',
       },
     });
-    expect(getSnapshot).toHaveBeenCalledWith(
-      '0198c8e8-0000-7000-8000-000000000002',
-    );
-    expect(findLatestSucceededByResumeVersionId).toHaveBeenCalledWith(
-      '0198c8e8-0000-7000-8000-000000000003',
-    );
+    expect(getSnapshot).toHaveBeenCalledWith(2n);
+    expect(findLatestSucceededByResumeVersionId).toHaveBeenCalledWith(3n);
     expect(findActivePipelineByCodeAndType).toHaveBeenCalledWith(
       'matching-baseline-v1',
       'MATCHING',
@@ -285,9 +289,7 @@ describe('ApplicationBaselineMatchingService', () => {
 
   it('excludes unknown experience from the weighted score instead of treating it as zero', async () => {
     const { service } = createService({ parseRun: parseRun(null) });
-    const result = await service.preview(
-      '0198c8e8-0000-7000-8000-000000000001',
-    );
+    const result = await service.preview(1n);
     expect(result.experienceScore).toMatchObject({
       score: null,
       status: 'UNKNOWN',
@@ -307,9 +309,7 @@ describe('ApplicationBaselineMatchingService', () => {
       },
       parseRun: parseRun(12, [{ degree: 'Bachelor of Science' }]),
     });
-    const result = await service.preview(
-      '0198c8e8-0000-7000-8000-000000000001',
-    );
+    const result = await service.preview(1n);
     expect(result.educationScore).toMatchObject({
       score: 75,
       status: 'PARTIAL',
@@ -333,20 +333,18 @@ describe('ApplicationBaselineMatchingService', () => {
       findByIdWithResult,
     } = createService();
     await expect(service.run(application().id)).resolves.toEqual({
-      id: '0198c8e8-0000-7000-8000-000000000010',
+      id: 10n,
       status: 'SUCCEEDED',
     });
     expect(createPending).toHaveBeenCalledWith({
       applicationId: application().id,
-      resumeParseRunId: '0198c8e8-0000-7000-8000-000000000007',
+      resumeParseRunId: 7n,
       jobVersionId: application().jobVersionId,
-      pipelineVersionId: '0198c8e8-0000-7000-8000-000000000009',
+      pipelineVersionId: 9n,
     });
-    expect(markProcessing).toHaveBeenCalledWith(
-      '0198c8e8-0000-7000-8000-000000000010',
-    );
+    expect(markProcessing).toHaveBeenCalledWith(10n);
     expect(persistSucceeded).toHaveBeenCalledWith(
-      '0198c8e8-0000-7000-8000-000000000010',
+      10n,
       application().id,
       87.5,
       expect.arrayContaining([
@@ -376,8 +374,8 @@ describe('ApplicationBaselineMatchingService', () => {
       ]),
       [
         {
-          jobVersionSkillId: '0198c8e8-0000-7000-8000-000000000005',
-          resumeSkillId: '0198c8e8-0000-7000-8000-000000000008',
+          jobVersionSkillId: 5n,
+          resumeSkillId: 8n,
           status: 'MATCHED',
           similarityScore: 1,
           evidenceText: 'TypeScript',
@@ -385,9 +383,7 @@ describe('ApplicationBaselineMatchingService', () => {
       ],
     );
     expect(markFailed).not.toHaveBeenCalled();
-    expect(findByIdWithResult).toHaveBeenCalledWith(
-      '0198c8e8-0000-7000-8000-000000000010',
-    );
+    expect(findByIdWithResult).toHaveBeenCalledWith(10n);
   });
 
   it('marks a processing run failed when persistence fails', async () => {
@@ -399,7 +395,7 @@ describe('ApplicationBaselineMatchingService', () => {
       'database write failed',
     );
     expect(markFailed).toHaveBeenCalledWith(
-      '0198c8e8-0000-7000-8000-000000000010',
+      10n,
       'MATCHING_FAILED',
       'database write failed',
     );
@@ -408,7 +404,7 @@ describe('ApplicationBaselineMatchingService', () => {
 
   it('rejects missing immutable matching inputs', async () => {
     await expect(
-      createService({ application: null }).service.preview('missing'),
+      createService({ application: null }).service.preview(999n),
     ).rejects.toBeInstanceOf(NotFoundException);
     await expect(
       createService({ requirements: null }).service.preview(application().id),

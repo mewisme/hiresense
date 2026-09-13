@@ -5,10 +5,10 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface LockedResumeParsingSource {
-  id: string;
-  resumeId: string;
+  id: bigint;
+  resumeId: bigint;
   versionNo: number;
-  fileObjectId: string;
+  fileObjectId: bigint;
   originalFilename: string;
   mimeType: string;
   sizeBytes: bigint;
@@ -21,14 +21,14 @@ export class ResumeParsingSourceRepository {
   findCandidateOwnedResumeVersion(
     resumeId: string,
     resumeVersionId: string,
-    candidateProfileId: string,
+    candidateProfileId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.resumeVersion.findFirst({
       where: {
-        id: resumeVersionId,
+        publicId: resumeVersionId,
         resume: {
-          id: resumeId,
+          publicId: resumeId,
           candidateProfileId,
           deletedAt: null,
         },
@@ -44,7 +44,7 @@ export class ResumeParsingSourceRepository {
   }
 
   async findAvailableResumeVersionById(
-    resumeVersionId: string,
+    resumeVersionId: bigint,
     db: DbClient = this.prisma,
   ): Promise<LockedResumeParsingSource | null> {
     const source = await db.resumeVersion.findFirst({
@@ -78,7 +78,7 @@ export class ResumeParsingSourceRepository {
   async lockCandidateOwnedAvailableResumeVersion(
     resumeId: string,
     resumeVersionId: string,
-    candidateProfileId: string,
+    candidateProfileId: bigint,
     db: Prisma.TransactionClient,
   ): Promise<LockedResumeParsingSource | null> {
     const rows = await db.$queryRaw<LockedResumeParsingSource[]>(
@@ -94,9 +94,9 @@ export class ResumeParsingSourceRepository {
         FROM resume_versions rv
         JOIN resumes r ON r.id = rv.resume_id
         JOIN file_objects fo ON fo.id = rv.file_object_id
-        WHERE rv.id = CAST(${resumeVersionId} AS uuid)
-          AND rv.resume_id = CAST(${resumeId} AS uuid)
-          AND r.candidate_profile_id = CAST(${candidateProfileId} AS uuid)
+        WHERE rv.public_id = ${resumeVersionId}
+          AND r.public_id = ${resumeId}
+          AND r.candidate_profile_id = ${candidateProfileId}
           AND r.deleted_at IS NULL
           AND fo.status = 'ACTIVE'
           AND fo.deleted_at IS NULL

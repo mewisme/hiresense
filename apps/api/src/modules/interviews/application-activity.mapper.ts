@@ -19,42 +19,44 @@ export function toRecruiterApplicationActivity(
 ) {
   return sortActivity([
     ...stages.map((event) => ({
-      id: `stage:${event.id}`,
+      id: `stage:${event.id.toString()}`,
       kind: 'STAGE' as const,
       eventType: 'STAGE_CHANGED' as const,
       occurredAt: event.createdAt,
       stage: {
         from: event.fromStage
           ? {
-              id: event.fromStage.id,
+              id: event.fromStage.publicId,
               code: event.fromStage.code,
               name: event.fromStage.name,
             }
           : null,
         to: {
-          id: event.toStage.id,
+          id: event.toStage.publicId,
           code: event.toStage.code,
           name: event.toStage.name,
         },
       },
       interview: null,
-      actor: event.changedBy,
+      actor: event.changedBy
+        ? { id: event.changedBy.publicId, email: event.changedBy.email }
+        : null,
       note: event.note,
     })),
     ...interviews.map((event) => ({
-      id: `interview:${event.id}`,
+      id: `interview:${event.id.toString()}`,
       kind: 'INTERVIEW' as const,
       eventType: `INTERVIEW_${event.eventType}`,
       occurredAt: event.createdAt,
       stage: null,
       interview: {
-        id: event.interview.id,
+        id: event.interview.publicId,
         status: event.interview.status,
         startsAt: event.startsAt,
         endsAt: event.endsAt,
         timezone: event.timezone,
       },
-      actor: event.actor,
+      actor: { id: event.actor.publicId, email: event.actor.email },
       note: event.note,
     })),
   ]);
@@ -66,24 +68,34 @@ export function toCandidateApplicationActivity(
 ) {
   return sortActivity([
     ...stages.map((event) => ({
-      id: `stage:${event.id}`,
+      id: `stage:${event.id.toString()}`,
       kind: 'STAGE' as const,
       eventType: 'STAGE_CHANGED' as const,
       occurredAt: event.createdAt,
       stage: {
-        from: event.fromStage,
-        to: event.toStage,
+        from: event.fromStage
+          ? {
+              id: event.fromStage.publicId,
+              code: event.fromStage.code,
+              name: event.fromStage.name,
+            }
+          : null,
+        to: {
+          id: event.toStage.publicId,
+          code: event.toStage.code,
+          name: event.toStage.name,
+        },
       },
       interview: null,
     })),
     ...interviews.map((event) => ({
-      id: `interview:${event.id}`,
+      id: `interview:${event.id.toString()}`,
       kind: 'INTERVIEW' as const,
       eventType: `INTERVIEW_${event.eventType}`,
       occurredAt: event.createdAt,
       stage: null,
       interview: {
-        id: event.interview.id,
+        id: event.interview.publicId,
         status: event.interview.status,
         startsAt: event.startsAt,
         endsAt: event.endsAt,

@@ -4,7 +4,7 @@ import type { Prisma } from '../../generated/prisma/client';
 import { AuditRepository, type AuditDbClient } from './audit.repository';
 
 export interface RecordAuditEventInput {
-  actorUserId?: string | null;
+  actorUserId?: bigint | null;
   action: string;
   entityType?: string | null;
   entityId?: string | null;
@@ -30,6 +30,15 @@ export class AuditService {
       this.auditRepository.list({ skip: (page - 1) * limit, take: limit }),
       this.auditRepository.count(),
     ]);
-    return { items, total };
+    return {
+      items: items.map((item) => ({
+        ...item,
+        id: item.id.toString(),
+        actor: item.actor
+          ? { id: item.actor.publicId, email: item.actor.email }
+          : null,
+      })),
+      total,
+    };
   }
 }

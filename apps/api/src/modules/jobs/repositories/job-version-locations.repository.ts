@@ -5,7 +5,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateJobVersionLocationInput {
-  jobVersionId: string;
+  jobVersionId: bigint;
   displayName: string;
   city?: string | null;
   region?: string | null;
@@ -25,14 +25,14 @@ export class JobVersionLocationsRepository {
     return db.jobVersionLocation.createMany({ data: inputs });
   }
 
-  findByJobVersionId(jobVersionId: string, db: DbClient = this.prisma) {
+  findByJobVersionId(jobVersionId: bigint, db: DbClient = this.prisma) {
     return db.jobVersionLocation.findMany({
       where: { jobVersionId },
       orderBy: { ordinal: 'asc' },
     });
   }
 
-  deleteByJobVersionId(jobVersionId: string, db: DbClient = this.prisma) {
+  deleteByJobVersionId(jobVersionId: bigint, db: DbClient = this.prisma) {
     return db.jobVersionLocation.deleteMany({ where: { jobVersionId } });
   }
 }

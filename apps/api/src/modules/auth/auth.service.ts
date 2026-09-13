@@ -97,13 +97,15 @@ export class AuthService {
       dto.refreshToken,
     );
 
-    const session = await this.sessionsRepository.findByIdWithUser(payload.sid);
+    const session = await this.sessionsRepository.findByPublicIdWithUser(
+      payload.sid,
+    );
 
     const now = new Date();
 
     if (
       !session ||
-      session.userId !== payload.sub ||
+      session.user.publicId !== payload.sub ||
       session.revokedAt !== null ||
       session.expiresAt <= now
     ) {
@@ -124,8 +126,8 @@ export class AuthService {
     }
 
     const tokens = await this.tokenService.issueTokenPair(
-      session.userId,
-      session.id,
+      session.user.publicId,
+      session.publicId,
       session.expiresAt,
     );
 
@@ -151,7 +153,7 @@ export class AuthService {
       tokenType: 'Bearer',
 
       user: {
-        id: session.user.id,
+        id: session.user.publicId,
         email: session.user.email,
 
         roles: parseAppRoles(
@@ -163,7 +165,7 @@ export class AuthService {
 
   me(user: AuthenticatedUser) {
     return {
-      id: user.id,
+      id: user.publicId,
       email: user.email,
       roles: user.roles,
     };
@@ -192,8 +194,8 @@ export class AuthService {
     );
 
     const tokens = await this.tokenService.issueTokenPair(
-      user.id,
-      session.id,
+      user.publicId,
+      session.publicId,
       session.expiresAt,
     );
 

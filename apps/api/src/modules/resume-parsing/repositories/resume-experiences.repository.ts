@@ -21,7 +21,7 @@ export class ResumeExperiencesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   async createMany(
-    parseRunId: string,
+    parseRunId: bigint,
     items: CreateResumeExperienceInput[],
     db: DbClient = this.prisma,
   ) {
@@ -43,7 +43,7 @@ export class ResumeExperiencesRepository {
     });
   }
 
-  findByParseRunId(parseRunId: string, db: DbClient = this.prisma) {
+  findByParseRunId(parseRunId: bigint, db: DbClient = this.prisma) {
     return db.resumeExperience.findMany({
       where: { parseRunId },
       orderBy: { ordinal: 'asc' },

@@ -7,15 +7,19 @@ import {
 } from './job-response.mapper';
 
 const now = new Date('2026-08-16T00:00:00.000Z');
+const jobPublicId = 'Job000000001';
+const versionPublicId = 'Version000001';
+const skillPublicId = 'Skill0000001';
 
 function job() {
   return {
-    id: '0198c8e8-0000-7000-8000-000000000010',
-    companyId: '0198c8e8-0000-7000-8000-000000000001',
-    createdByUserId: '0198c8e8-0000-7000-8000-000000000002',
+    id: 10n,
+    publicId: jobPublicId,
+    companyId: 1n,
+    createdByUserId: 2n,
     slug: 'backend-developer-12345678',
     status: 'PUBLISHED',
-    currentPublishedVersionId: '0198c8e8-0000-7000-8000-000000000020',
+    currentPublishedVersionId: 20n,
     firstPublishedAt: now,
     closedAt: null,
     createdAt: now,
@@ -26,8 +30,9 @@ function job() {
 
 function version() {
   return {
-    id: '0198c8e8-0000-7000-8000-000000000020',
-    jobId: '0198c8e8-0000-7000-8000-000000000010',
+    id: 20n,
+    publicId: versionPublicId,
+    jobId: 10n,
     versionNo: 1,
     versionStatus: 'PUBLISHED',
     title: 'Backend Developer',
@@ -45,7 +50,7 @@ function version() {
     salaryMax: new Prisma.Decimal('30000000.0000'),
     salaryCurrency: 'VND',
     applicationDeadline: new Date('2026-09-16T00:00:00.000Z'),
-    createdByUserId: '0198c8e8-0000-7000-8000-000000000002',
+    createdByUserId: 2n,
     publishedAt: now,
     createdAt: now,
   };
@@ -56,8 +61,8 @@ function versionWithSkills() {
     ...version(),
     locations: [
       {
-        id: '0198c8e8-0000-7000-8000-000000000040',
-        jobVersionId: '0198c8e8-0000-7000-8000-000000000020',
+        id: 40n,
+        jobVersionId: 20n,
         displayName: 'Ho Chi Minh City',
         city: 'Ho Chi Minh City',
         region: null,
@@ -68,16 +73,17 @@ function versionWithSkills() {
     ],
     skills: [
       {
-        id: '0198c8e8-0000-7000-8000-000000000030',
-        jobVersionId: '0198c8e8-0000-7000-8000-000000000020',
-        skillId: '0198c8e8-0000-7000-8000-000000000031',
+        id: 30n,
+        jobVersionId: 20n,
+        skillId: 31n,
         importance: 5,
         isRequired: true,
         weight: new Prisma.Decimal('1.000000'),
         minExperienceMonths: 12,
         createdAt: now,
         skill: {
-          id: '0198c8e8-0000-7000-8000-000000000031',
+          id: 31n,
+          publicId: skillPublicId,
           categoryId: null,
           name: 'NestJS',
           normalizedName: 'nestjs',
@@ -98,12 +104,10 @@ describe('job-response.mapper', () => {
       const result = toJobResponse(source);
 
       expect(result).toEqual({
-        id: source.id,
-        companyId: source.companyId,
-        createdByUserId: source.createdByUserId,
+        id: jobPublicId,
         slug: source.slug,
         status: 'PUBLISHED',
-        currentPublishedVersionId: source.currentPublishedVersionId,
+        currentPublishedVersionId: null,
         firstPublishedAt: now,
         closedAt: null,
         createdAt: now,
@@ -128,8 +132,7 @@ describe('job-response.mapper', () => {
       const result = toJobVersionResponse(source);
 
       expect(result).toEqual({
-        id: source.id,
-        jobId: source.jobId,
+        id: versionPublicId,
         versionNo: 1,
         versionStatus: 'PUBLISHED',
         title: 'Backend Developer',
@@ -147,7 +150,6 @@ describe('job-response.mapper', () => {
         salaryMax: '30000000',
         salaryCurrency: 'VND',
         applicationDeadline: new Date('2026-09-16T00:00:00.000Z'),
-        createdByUserId: source.createdByUserId,
         publishedAt: now,
         createdAt: now,
       });
@@ -188,8 +190,8 @@ describe('job-response.mapper', () => {
 
       expect(result?.skills).toEqual([
         {
-          id: '0198c8e8-0000-7000-8000-000000000030',
-          skillId: '0198c8e8-0000-7000-8000-000000000031',
+          id: '30',
+          skillId: skillPublicId,
           name: 'NestJS',
           importance: 5,
           isRequired: true,

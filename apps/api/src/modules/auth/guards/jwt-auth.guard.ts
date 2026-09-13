@@ -32,13 +32,15 @@ export class JwtAuthGuard implements CanActivate {
 
     const payload = await this.tokenService.verifyAccessToken(token);
 
-    const session = await this.sessionsRepository.findByIdWithUser(payload.sid);
+    const session = await this.sessionsRepository.findByPublicIdWithUser(
+      payload.sid,
+    );
 
     const now = new Date();
 
     if (
       !session ||
-      session.userId !== payload.sub ||
+      session.user.publicId !== payload.sub ||
       session.revokedAt !== null ||
       session.expiresAt <= now
     ) {
@@ -61,7 +63,9 @@ export class JwtAuthGuard implements CanActivate {
 
     request.user = {
       id: session.user.id,
+      publicId: session.user.publicId,
       sessionId: session.id,
+      sessionPublicId: session.publicId,
       email: session.user.email,
       roles,
     };

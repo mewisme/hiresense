@@ -4,12 +4,12 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUUID,
   Max,
   MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
+import { IsPublicId } from '../../common/validation/is-public-id.validator';
 
 const USER_STATUSES = [
   'ACTIVE',
@@ -70,21 +70,21 @@ export class AdminJobsQueryDto extends AdminPaginationQueryDto {
   status?: (typeof JOB_STATUSES)[number];
 
   @IsOptional()
-  @IsUUID()
+  @IsPublicId()
   companyId?: string;
 }
 
 export class AdminApplicationsQueryDto extends AdminPaginationQueryDto {
   @IsOptional()
-  @IsUUID()
+  @IsPublicId()
   companyId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsPublicId()
   jobId?: string;
 
   @IsOptional()
-  @IsUUID()
+  @IsPublicId()
   stageId?: string;
 }
 

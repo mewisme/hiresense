@@ -9,7 +9,7 @@ type DbClient = PrismaService | Prisma.TransactionClient;
 export class RecruitmentStagesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findById(id: bigint, db: DbClient = this.prisma) {
     return db.recruitmentStage.findUnique({ where: { id } });
   }
 
@@ -29,21 +29,21 @@ export class RecruitmentStagesRepository {
     });
   }
 
-  findActiveForCompanyById(
-    id: string,
-    companyId: string,
+  findActiveForCompanyByPublicId(
+    publicId: string,
+    companyId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.recruitmentStage.findFirst({
       where: {
-        id,
+        publicId,
         isActive: true,
         OR: [{ companyId: null }, { companyId }],
       },
     });
   }
 
-  findActiveForCompany(companyId: string, db: DbClient = this.prisma) {
+  findActiveForCompany(companyId: bigint, db: DbClient = this.prisma) {
     return db.recruitmentStage.findMany({
       where: {
         isActive: true,
@@ -53,10 +53,10 @@ export class RecruitmentStagesRepository {
     });
   }
 
-  findActiveSystemById(id: string, db: DbClient = this.prisma) {
+  findActiveSystemByPublicId(publicId: string, db: DbClient = this.prisma) {
     return db.recruitmentStage.findFirst({
       where: {
-        id,
+        publicId,
         companyId: null,
         isActive: true,
       },

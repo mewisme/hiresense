@@ -11,7 +11,7 @@ export interface CreateFileObjectInput {
   originalFilename: string;
   mimeType: string;
   sizeBytes: bigint;
-  uploadedByUserId: string;
+  uploadedByUserId: bigint;
 }
 
 export interface CompleteFileObjectInput {
@@ -23,13 +23,13 @@ export interface CompleteFileObjectInput {
 export class FileObjectsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findById(id: bigint, db: DbClient = this.prisma) {
     return db.fileObject.findUnique({
       where: { id },
     });
   }
 
-  findActiveById(id: string, db: DbClient = this.prisma) {
+  findActiveById(id: bigint, db: DbClient = this.prisma) {
     return db.fileObject.findFirst({
       where: { id, status: 'ACTIVE', deletedAt: null },
     });
@@ -68,7 +68,7 @@ export class FileObjectsRepository {
   }
 
   markActive(
-    id: string,
+    id: bigint,
     input: CompleteFileObjectInput,
     db: DbClient = this.prisma,
   ) {
@@ -82,14 +82,14 @@ export class FileObjectsRepository {
     });
   }
 
-  markFailed(id: string, db: DbClient = this.prisma) {
+  markFailed(id: bigint, db: DbClient = this.prisma) {
     return db.fileObject.update({
       where: { id },
       data: { status: 'FAILED' },
     });
   }
 
-  markDeleted(id: string, db: DbClient = this.prisma) {
+  markDeleted(id: bigint, db: DbClient = this.prisma) {
     return db.fileObject.update({
       where: { id },
       data: {

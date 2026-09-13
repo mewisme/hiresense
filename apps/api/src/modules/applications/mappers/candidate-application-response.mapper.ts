@@ -4,12 +4,14 @@ type CandidateApplicationListItem = Prisma.ApplicationGetPayload<{
   include: {
     job: { include: { company: true } };
     jobVersion: true;
+    resumeVersion: { select: { publicId: true } };
     currentStage: true;
   };
 }>;
 
 type CandidateApplicationDetail = Prisma.ApplicationGetPayload<{
   include: {
+    candidateProfile: true;
     job: { include: { company: true } };
     jobVersion: {
       include: {
@@ -30,7 +32,7 @@ type CandidateStageHistory = Prisma.ApplicationStageHistoryGetPayload<{
 
 function toStageResponse(stage: CandidateApplicationListItem['currentStage']) {
   return {
-    id: stage.id,
+    id: stage.publicId,
     code: stage.code,
     name: stage.name,
     ordinal: stage.ordinal,
@@ -43,7 +45,7 @@ function toCompanyResponse(
   company: CandidateApplicationListItem['job']['company'],
 ) {
   return {
-    id: company.id,
+    id: company.publicId,
     name: company.name,
     slug: company.slug,
     description: company.description,
@@ -55,22 +57,22 @@ export function toCandidateApplicationListItemResponse(
   application: CandidateApplicationListItem,
 ) {
   return {
-    id: application.id,
-    jobId: application.jobId,
-    jobVersionId: application.jobVersionId,
-    resumeVersionId: application.resumeVersionId,
+    id: application.publicId,
+    jobId: application.job.publicId,
+    jobVersionId: application.jobVersion.publicId,
+    resumeVersionId: application.resumeVersion.publicId,
     source: application.source,
     appliedAt: application.appliedAt,
     withdrawnAt: application.withdrawnAt,
     currentStage: toStageResponse(application.currentStage),
     job: {
-      id: application.job.id,
+      id: application.job.publicId,
       slug: application.job.slug,
       status: application.job.status,
       company: toCompanyResponse(application.job.company),
     },
     jobVersion: {
-      id: application.jobVersion.id,
+      id: application.jobVersion.publicId,
       versionNo: application.jobVersion.versionNo,
       title: application.jobVersion.title,
       summary: application.jobVersion.summary,
@@ -85,24 +87,24 @@ export function toCandidateApplicationDetailResponse(
   history: CandidateStageHistory[],
 ) {
   return {
-    id: application.id,
-    jobId: application.jobId,
-    jobVersionId: application.jobVersionId,
-    candidateProfileId: application.candidateProfileId,
-    resumeVersionId: application.resumeVersionId,
+    id: application.publicId,
+    jobId: application.job.publicId,
+    jobVersionId: application.jobVersion.publicId,
+    candidateProfileId: application.candidateProfile.publicId,
+    resumeVersionId: application.resumeVersion.publicId,
     source: application.source,
     coverLetter: application.coverLetter,
     appliedAt: application.appliedAt,
     withdrawnAt: application.withdrawnAt,
     currentStage: toStageResponse(application.currentStage),
     job: {
-      id: application.job.id,
+      id: application.job.publicId,
       slug: application.job.slug,
       status: application.job.status,
       company: toCompanyResponse(application.job.company),
     },
     jobVersion: {
-      id: application.jobVersion.id,
+      id: application.jobVersion.publicId,
       versionNo: application.jobVersion.versionNo,
       versionStatus: application.jobVersion.versionStatus,
       title: application.jobVersion.title,
@@ -119,7 +121,7 @@ export function toCandidateApplicationDetailResponse(
       salaryCurrency: application.jobVersion.salaryCurrency,
       publishedAt: application.jobVersion.publishedAt,
       skills: application.jobVersion.skills.map((item) => ({
-        skillId: item.skillId,
+        skillId: item.skill.publicId,
         name: item.skill.name,
         importance: item.importance,
         isRequired: item.isRequired,
@@ -128,24 +130,24 @@ export function toCandidateApplicationDetailResponse(
       })),
     },
     resumeVersion: {
-      id: application.resumeVersion.id,
+      id: application.resumeVersion.publicId,
       versionNo: application.resumeVersion.versionNo,
       resume: {
-        id: application.resumeVersion.resume.id,
+        id: application.resumeVersion.resume.publicId,
         name: application.resumeVersion.resume.name,
       },
     },
     history: history.map((item) => ({
-      id: item.id,
+      id: item.id.toString(),
       fromStage: item.fromStage
         ? {
-            id: item.fromStage.id,
+            id: item.fromStage.publicId,
             code: item.fromStage.code,
             name: item.fromStage.name,
           }
         : null,
       toStage: {
-        id: item.toStage.id,
+        id: item.toStage.publicId,
         code: item.toStage.code,
         name: item.toStage.name,
       },

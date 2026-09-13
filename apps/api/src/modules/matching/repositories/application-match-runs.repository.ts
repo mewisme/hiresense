@@ -6,6 +6,7 @@ const applicationMatchRunResultInclude = {
   pipelineVersion: {
     select: {
       id: true,
+      publicId: true,
       code: true,
       pipelineType: true,
       semanticVersion: true,
@@ -15,7 +16,9 @@ const applicationMatchRunResultInclude = {
   resumeParseRun: {
     select: {
       id: true,
+      publicId: true,
       pipelineVersionId: true,
+      pipelineVersion: { select: { publicId: true } },
       status: true,
       detectedLanguage: true,
       rawOutput: true,
@@ -24,6 +27,8 @@ const applicationMatchRunResultInclude = {
       createdAt: true,
     },
   },
+  application: { select: { publicId: true } },
+  jobVersion: { select: { publicId: true } },
   components: { orderBy: { componentCode: 'asc' as const } },
   skillResults: {
     include: {
@@ -42,10 +47,10 @@ export type ApplicationMatchRunResult = Prisma.ApplicationMatchRunGetPayload<{
 }>;
 
 export interface CreateApplicationMatchRunInput {
-  applicationId: string;
-  resumeParseRunId: string;
-  jobVersionId: string;
-  pipelineVersionId: string;
+  applicationId: bigint;
+  resumeParseRunId: bigint;
+  jobVersionId: bigint;
+  pipelineVersionId: bigint;
 }
 
 export interface PersistMatchScoreComponentInput {
@@ -57,8 +62,8 @@ export interface PersistMatchScoreComponentInput {
 }
 
 export interface PersistMatchSkillResultInput {
-  jobVersionSkillId: string;
-  resumeSkillId: string | null;
+  jobVersionSkillId: bigint;
+  resumeSkillId: bigint | null;
   status: 'MATCHED' | 'PARTIAL' | 'UNKNOWN' | 'MISSING';
   similarityScore: number | null;
   evidenceText: string | null;
@@ -85,7 +90,7 @@ export class ApplicationMatchRunsRepository {
   }
 
   async markProcessing(
-    id: string,
+    id: bigint,
     startedAt: Date = new Date(),
   ): Promise<boolean> {
     const result = await this.prisma.applicationMatchRun.updateMany({
@@ -102,7 +107,7 @@ export class ApplicationMatchRunsRepository {
   }
 
   async markFailed(
-    id: string,
+    id: bigint,
     errorCode: string,
     errorMessage: string,
     completedAt: Date = new Date(),
@@ -115,8 +120,8 @@ export class ApplicationMatchRunsRepository {
   }
 
   async persistSucceeded(
-    id: string,
-    applicationId: string,
+    id: bigint,
+    applicationId: bigint,
     overallScore: number | null,
     components: PersistMatchScoreComponentInput[],
     skillResults: PersistMatchSkillResultInput[],
@@ -186,22 +191,22 @@ export class ApplicationMatchRunsRepository {
     });
   }
 
-  findByIdWithResult(id: string) {
+  findByIdWithResult(id: bigint) {
     return this.prisma.applicationMatchRun.findUnique({
       where: { id },
       include: applicationMatchRunResultInclude,
     });
   }
 
-  findByIdForApplication(id: string, applicationId: string) {
+  findByPublicIdForApplication(publicId: string, applicationId: bigint) {
     return this.prisma.applicationMatchRun.findFirst({
-      where: { id, applicationId },
+      where: { publicId, applicationId },
       include: applicationMatchRunResultInclude,
     });
   }
 
   async findCurrentByApplicationId(
-    applicationId: string,
+    applicationId: bigint,
   ): Promise<ApplicationMatchRunResult | null> {
     const application = await this.prisma.application.findUnique({
       where: { id: applicationId },

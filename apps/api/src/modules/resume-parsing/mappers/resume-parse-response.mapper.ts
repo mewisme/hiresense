@@ -7,8 +7,10 @@ interface DecimalLike {
 type ConfidenceSource = number | DecimalLike | null;
 
 interface ResumeParseStatusSource {
-  id: string;
-  resumeVersionId: string;
+  id: bigint;
+  publicId: string;
+  resumeVersionId: bigint;
+  resumeVersion: { publicId: string };
   status: string;
   rawText?: string | null;
   rawOutput?: unknown;
@@ -20,7 +22,8 @@ interface ResumeParseStatusSource {
   errorMessage: string | null;
   createdAt: Date;
   pipelineVersion: {
-    id: string;
+    id: bigint;
+    publicId: string;
     code: string;
     semanticVersion: string;
   };
@@ -28,7 +31,8 @@ interface ResumeParseStatusSource {
     confidence: ConfidenceSource;
     evidenceText: string | null;
     skill: {
-      id: string;
+      id: bigint;
+      publicId: string;
       name: string;
       normalizedName: string;
     };
@@ -61,11 +65,11 @@ export function toResumeParseStatusResponse(
   reused = false,
 ) {
   const response = {
-    id: run.id,
-    resumeVersionId: run.resumeVersionId,
+    id: run.publicId,
+    resumeVersionId: run.resumeVersion.publicId,
     status: run.status,
     pipeline: {
-      id: run.pipelineVersion.id,
+      id: run.pipelineVersion.publicId,
       code: run.pipelineVersion.code,
       semanticVersion: run.pipelineVersion.semanticVersion,
     },
@@ -89,7 +93,7 @@ export function toResumeParseStatusResponse(
       rawText: run.rawText,
       intelligence: readResumeIntelligenceProductView(run.rawOutput),
       skills: (run.skills ?? []).map((item) => ({
-        id: item.skill.id,
+        id: item.skill.publicId,
         name: item.skill.name,
         normalizedName: item.skill.normalizedName,
         confidence: toNumber(item.confidence),

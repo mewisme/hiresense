@@ -84,8 +84,8 @@ export class EmbeddingPersistenceService {
   }
 
   findBestCosineMatches(
-    queryIds: readonly string[],
-    documentIds: readonly string[],
+    queryIds: readonly bigint[],
+    documentIds: readonly bigint[],
   ) {
     return this.repository.findBestCosineMatches(queryIds, documentIds);
   }

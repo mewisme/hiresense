@@ -15,16 +15,16 @@ export interface ResumeFileInput {
 }
 
 export interface CreateResumeInput {
-  candidateProfileId: string;
-  createdByUserId: string;
+  candidateProfileId: bigint;
+  createdByUserId: bigint;
   name: string;
   file: ResumeFileInput;
 }
 
 export interface AddResumeVersionInput {
   resumeId: string;
-  candidateProfileId: string;
-  createdByUserId: string;
+  candidateProfileId: bigint;
+  createdByUserId: bigint;
   file: ResumeFileInput;
 }
 
@@ -92,20 +92,27 @@ export class ResumesService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const locked = await this.resumesRepository.lockActiveOwnedById(
+        const locked = await this.resumesRepository.lockActiveOwnedByPublicId(
           input.resumeId,
           input.candidateProfileId,
           tx,
         );
         if (!locked) throw new NotFoundException('Resume not found');
 
-        const versionNo = await this.resumeVersionsRepository.getNextVersionNo(
+        const resume = await this.resumesRepository.findActiveOwnedByPublicId(
           input.resumeId,
+          input.candidateProfileId,
+          tx,
+        );
+        if (!resume) throw new NotFoundException('Resume not found');
+
+        const versionNo = await this.resumeVersionsRepository.getNextVersionNo(
+          resume.id,
           tx,
         );
         const version = await this.resumeVersionsRepository.create(
           {
-            resumeId: input.resumeId,
+            resumeId: resume.id,
             versionNo,
             fileObjectId: fileObject.id,
             createdByUserId: input.createdByUserId,
@@ -113,12 +120,12 @@ export class ResumesService {
           tx,
         );
 
-        const resume = await this.resumesRepository.setCurrentVersion(
-          input.resumeId,
+        const updatedResume = await this.resumesRepository.setCurrentVersion(
+          resume.id,
           version.id,
           tx,
         );
-        return { resume, version, fileObject };
+        return { resume: updatedResume, version, fileObject };
       });
     } catch (error) {
       await this.cleanupFile(fileObject.id);
@@ -126,7 +133,7 @@ export class ResumesService {
     }
   }
 
-  async list(candidateProfileId: string) {
+  async list(candidateProfileId: bigint) {
     const resumes =
       await this.resumesRepository.findByCandidateProfileId(candidateProfileId);
     const currentVersionIds = resumes.flatMap((resume) =>
@@ -146,7 +153,7 @@ export class ResumesService {
     }));
   }
 
-  async getDetail(resumeId: string, candidateProfileId: string) {
+  async getDetail(resumeId: string, candidateProfileId: bigint) {
     const resume = await this.requireOwnedResume(resumeId, candidateProfileId);
     const versions = await this.resumeVersionsRepository.findByResumeId(
       resume.id,
@@ -154,7 +161,7 @@ export class ResumesService {
     return { resume, versions };
   }
 
-  async openCurrentVersion(resumeId: string, candidateProfileId: string) {
+  async openCurrentVersion(resumeId: string, candidateProfileId: bigint) {
     const resume = await this.requireOwnedResume(resumeId, candidateProfileId);
     if (!resume.currentVersionId)
       throw new NotFoundException('Resume has no current version');
@@ -172,10 +179,10 @@ export class ResumesService {
   async openVersion(
     resumeId: string,
     versionId: string,
-    candidateProfileId: string,
+    candidateProfileId: bigint,
   ) {
     const resume = await this.requireOwnedResume(resumeId, candidateProfileId);
-    const version = await this.resumeVersionsRepository.findOwnedById(
+    const version = await this.resumeVersionsRepository.findOwnedByPublicId(
       versionId,
       resume.id,
     );
@@ -185,7 +192,7 @@ export class ResumesService {
     return { resume, version, ...stored };
   }
 
-  async setDefault(resumeId: string, candidateProfileId: string) {
+  async setDefault(resumeId: string, candidateProfileId: bigint) {
     return this.prisma.$transaction(async (tx) => {
       const candidateExists = await this.resumesRepository.lockCandidateProfile(
         candidateProfileId,
@@ -194,7 +201,7 @@ export class ResumesService {
       if (!candidateExists)
         throw new NotFoundException('Candidate profile not found');
 
-      const resume = await this.resumesRepository.findActiveOwnedById(
+      const resume = await this.resumesRepository.findActiveOwnedByPublicId(
         resumeId,
         candidateProfileId,
         tx,
@@ -202,11 +209,18 @@ export class ResumesService {
       if (!resume) throw new NotFoundException('Resume not found');
 
       await this.resumesRepository.clearDefaults(candidateProfileId, tx);
-      return this.resumesRepository.setDefault(resume.id, tx);
+      const updated = await this.resumesRepository.setDefault(resume.id, tx);
+      const currentVersion = updated.currentVersionId
+        ? await this.resumeVersionsRepository.findById(
+            updated.currentVersionId,
+            tx,
+          )
+        : null;
+      return { resume: updated, currentVersion };
     });
   }
 
-  async delete(resumeId: string, candidateProfileId: string) {
+  async delete(resumeId: string, candidateProfileId: bigint) {
     return this.prisma.$transaction(async (tx) => {
       const candidateExists = await this.resumesRepository.lockCandidateProfile(
         candidateProfileId,
@@ -215,7 +229,7 @@ export class ResumesService {
       if (!candidateExists)
         throw new NotFoundException('Candidate profile not found');
 
-      const resume = await this.resumesRepository.findActiveOwnedById(
+      const resume = await this.resumesRepository.findActiveOwnedByPublicId(
         resumeId,
         candidateProfileId,
         tx,
@@ -239,9 +253,9 @@ export class ResumesService {
 
   private async requireOwnedResume(
     resumeId: string,
-    candidateProfileId: string,
+    candidateProfileId: bigint,
   ) {
-    const resume = await this.resumesRepository.findActiveOwnedById(
+    const resume = await this.resumesRepository.findActiveOwnedByPublicId(
       resumeId,
       candidateProfileId,
     );
@@ -249,11 +263,11 @@ export class ResumesService {
     return resume;
   }
 
-  private storeFile(file: ResumeFileInput, uploadedByUserId: string) {
+  private storeFile(file: ResumeFileInput, uploadedByUserId: bigint) {
     return this.fileStorageService.store({ ...file, uploadedByUserId });
   }
 
-  private async cleanupFile(fileObjectId: string): Promise<void> {
+  private async cleanupFile(fileObjectId: bigint): Promise<void> {
     try {
       await this.fileStorageService.delete(fileObjectId);
     } catch {

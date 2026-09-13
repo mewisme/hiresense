@@ -5,26 +5,28 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface PublishedApplicationJob {
-  id: string;
-  currentPublishedVersionId: string;
+  id: bigint;
+  currentPublishedVersionId: bigint;
 }
 
 @Injectable()
 export class ApplicationJobsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findCompanyJobById(
-    jobId: string,
-    companyId: string,
+  findCompanyJobByPublicId(
+    jobPublicId: string,
+    companyId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.job.findFirst({
-      where: { id: jobId, companyId },
+      where: { publicId: jobPublicId, companyId },
       select: {
         id: true,
+        publicId: true,
         versions: {
           select: {
             id: true,
+            publicId: true,
             versionNo: true,
             versionStatus: true,
             title: true,
@@ -36,8 +38,8 @@ export class ApplicationJobsRepository {
     });
   }
 
-  async lockPublishedById(
-    jobId: string,
+  async lockPublishedByPublicId(
+    jobPublicId: string,
     db: Prisma.TransactionClient,
   ): Promise<PublishedApplicationJob | null> {
     const rows = await db.$queryRaw<PublishedApplicationJob[]>(
@@ -46,7 +48,7 @@ export class ApplicationJobsRepository {
         FROM jobs j
         JOIN companies c ON c.id = j.company_id
         JOIN job_versions jv ON jv.id = j.current_published_version_id
-        WHERE j.id = CAST(${jobId} AS uuid)
+        WHERE j.public_id = ${jobPublicId}
           AND j.status = 'PUBLISHED'
           AND j.deleted_at IS NULL
           AND j.current_published_version_id IS NOT NULL

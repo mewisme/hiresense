@@ -8,7 +8,7 @@ type DbClient = PrismaService | Prisma.TransactionClient;
 export class CompanyIndustriesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findByCompanyId(companyId: string, db: DbClient = this.prisma) {
+  findByCompanyId(companyId: bigint, db: DbClient = this.prisma) {
     return db.companyIndustry.findMany({
       where: { companyId, industry: { isActive: true } },
       include: { industry: true },
@@ -17,8 +17,8 @@ export class CompanyIndustriesRepository {
   }
 
   async replace(
-    companyId: string,
-    industryIds: string[],
+    companyId: bigint,
+    industryIds: bigint[],
     db: DbClient = this.prisma,
   ) {
     await db.companyIndustry.deleteMany({ where: { companyId } });

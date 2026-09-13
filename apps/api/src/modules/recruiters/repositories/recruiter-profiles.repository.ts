@@ -6,7 +6,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateRecruiterProfileInput {
-  userId: string;
+  userId: bigint;
   fullName: string;
   phone?: string;
   jobTitle?: string;
@@ -22,7 +22,7 @@ export interface UpdateRecruiterProfileInput {
 export class RecruiterProfilesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findByUserId(userId: string, db: DbClient = this.prisma) {
+  findByUserId(userId: bigint, db: DbClient = this.prisma) {
     return db.recruiterProfile.findUnique({
       where: {
         userId,
@@ -30,7 +30,7 @@ export class RecruiterProfilesRepository {
     });
   }
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findById(id: bigint, db: DbClient = this.prisma) {
     return db.recruiterProfile.findUnique({
       where: {
         id,
@@ -53,7 +53,7 @@ export class RecruiterProfilesRepository {
   }
 
   updateByUserId(
-    userId: string,
+    userId: bigint,
     input: UpdateRecruiterProfileInput,
     db: DbClient = this.prisma,
   ) {

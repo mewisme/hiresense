@@ -54,6 +54,7 @@ export class AdminRepository {
         where,
         select: {
           id: true,
+          publicId: true,
           email: true,
           status: true,
           emailVerifiedAt: true,
@@ -71,18 +72,19 @@ export class AdminRepository {
     return { items, total };
   }
 
-  async lockUserById(userId: string, db: Prisma.TransactionClient) {
-    const rows = await db.$queryRaw<Array<{ id: string }>>(
-      Prisma.sql`SELECT id FROM users WHERE id = CAST(${userId} AS uuid) FOR UPDATE`,
+  async lockUserByPublicId(userId: string, db: Prisma.TransactionClient) {
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
+      Prisma.sql`SELECT id FROM users WHERE public_id = ${userId} FOR UPDATE`,
     );
-    return rows.length > 0;
+    return rows[0]?.id ?? null;
   }
 
-  findUserOperationalById(userId: string, db: DbClient = this.prisma) {
+  findUserOperationalById(userId: bigint, db: DbClient = this.prisma) {
     return db.user.findUnique({
       where: { id: userId },
       select: {
         id: true,
+        publicId: true,
         email: true,
         status: true,
         userRoles: { select: { role: { select: { code: true } } } },
@@ -91,7 +93,7 @@ export class AdminRepository {
   }
 
   updateUserStatus(
-    userId: string,
+    userId: bigint,
     status: 'ACTIVE' | 'DISABLED',
     db: DbClient = this.prisma,
   ) {
@@ -99,7 +101,7 @@ export class AdminRepository {
   }
 
   async revokeActiveUserSessions(
-    userId: string,
+    userId: bigint,
     revokedAt: Date,
     db: DbClient = this.prisma,
   ) {
@@ -117,6 +119,7 @@ export class AdminRepository {
         where,
         select: {
           id: true,
+          publicId: true,
           name: true,
           slug: true,
           status: true,
@@ -133,18 +136,19 @@ export class AdminRepository {
     return { items, total };
   }
 
-  async lockCompanyById(companyId: string, db: Prisma.TransactionClient) {
-    const rows = await db.$queryRaw<Array<{ id: string }>>(
-      Prisma.sql`SELECT id FROM companies WHERE id = CAST(${companyId} AS uuid) FOR UPDATE`,
+  async lockCompanyByPublicId(companyId: string, db: Prisma.TransactionClient) {
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
+      Prisma.sql`SELECT id FROM companies WHERE public_id = ${companyId} FOR UPDATE`,
     );
-    return rows.length > 0;
+    return rows[0]?.id ?? null;
   }
 
-  findCompanyOperationalById(companyId: string, db: DbClient = this.prisma) {
+  findCompanyOperationalById(companyId: bigint, db: DbClient = this.prisma) {
     return db.company.findUnique({
       where: { id: companyId },
       select: {
         id: true,
+        publicId: true,
         name: true,
         slug: true,
         status: true,
@@ -154,7 +158,7 @@ export class AdminRepository {
   }
 
   updateCompanyStatus(
-    companyId: string,
+    companyId: bigint,
     status: 'ACTIVE' | 'SUSPENDED',
     db: DbClient = this.prisma,
   ) {
@@ -166,9 +170,10 @@ export class AdminRepository {
 
   findCompanyWithMembers(companyId: string) {
     return this.prisma.company.findUnique({
-      where: { id: companyId },
+      where: { publicId: companyId },
       select: {
         id: true,
+        publicId: true,
         name: true,
         slug: true,
         status: true,
@@ -183,7 +188,7 @@ export class AdminRepository {
             createdAt: true,
             user: {
               select: {
-                id: true,
+                publicId: true,
                 email: true,
                 status: true,
                 lastLoginAt: true,
@@ -199,22 +204,24 @@ export class AdminRepository {
   async listJobs(query: AdminJobsQueryDto) {
     const where: Prisma.JobWhereInput = {
       ...(query.status ? { status: query.status } : {}),
-      ...(query.companyId ? { companyId: query.companyId } : {}),
+      ...(query.companyId ? { company: { publicId: query.companyId } } : {}),
     };
     const [items, total] = await Promise.all([
       this.prisma.job.findMany({
         where,
         select: {
           id: true,
+          publicId: true,
           slug: true,
           status: true,
           firstPublishedAt: true,
           closedAt: true,
           createdAt: true,
-          company: { select: { id: true, name: true, slug: true } },
+          company: { select: { publicId: true, name: true, slug: true } },
           job_versions_jobs_current_published_version_id_idTojob_versions: {
             select: {
               id: true,
+              publicId: true,
               versionNo: true,
               title: true,
               publishedAt: true,
@@ -233,15 +240,18 @@ export class AdminRepository {
 
   async listApplications(query: AdminApplicationsQueryDto) {
     const where: Prisma.ApplicationWhereInput = {
-      ...(query.jobId ? { jobId: query.jobId } : {}),
-      ...(query.stageId ? { currentStageId: query.stageId } : {}),
-      ...(query.companyId ? { job: { companyId: query.companyId } } : {}),
+      ...(query.jobId ? { job: { publicId: query.jobId } } : {}),
+      ...(query.stageId ? { currentStage: { publicId: query.stageId } } : {}),
+      ...(query.companyId
+        ? { job: { company: { publicId: query.companyId } } }
+        : {}),
     };
     const [items, total] = await Promise.all([
       this.prisma.application.findMany({
         where,
         select: {
           id: true,
+          publicId: true,
           source: true,
           appliedAt: true,
           withdrawnAt: true,
@@ -249,24 +259,34 @@ export class AdminRepository {
           candidateProfile: {
             select: {
               id: true,
+              publicId: true,
               fullName: true,
               user: { select: { email: true } },
             },
           },
           currentStage: {
-            select: { id: true, code: true, name: true, isTerminal: true },
+            select: {
+              publicId: true,
+              code: true,
+              name: true,
+              isTerminal: true,
+            },
           },
           job: {
             select: {
               id: true,
+              publicId: true,
               slug: true,
-              company: { select: { id: true, name: true } },
+              company: { select: { publicId: true, name: true } },
             },
           },
-          jobVersion: { select: { id: true, versionNo: true, title: true } },
+          jobVersion: {
+            select: { publicId: true, versionNo: true, title: true },
+          },
           currentMatchRun: {
             select: {
               id: true,
+              publicId: true,
               status: true,
               errorCode: true,
               pipelineVersion: {
@@ -297,7 +317,8 @@ export class AdminRepository {
               where: status,
               select: {
                 id: true,
-                resumeVersionId: true,
+                publicId: true,
+                resumeVersion: { select: { publicId: true } },
                 status: true,
                 detectedLanguage: true,
                 errorCode: true,
@@ -321,7 +342,8 @@ export class AdminRepository {
               where: status,
               select: {
                 id: true,
-                jobVersionId: true,
+                publicId: true,
+                jobVersion: { select: { publicId: true } },
                 status: true,
                 detectedLanguage: true,
                 errorCode: true,
@@ -345,7 +367,8 @@ export class AdminRepository {
               where: status,
               select: {
                 id: true,
-                applicationId: true,
+                publicId: true,
+                application: { select: { publicId: true } },
                 status: true,
                 errorCode: true,
                 errorMessage: true,
@@ -368,27 +391,54 @@ export class AdminRepository {
     const items = [
       ...resumeRuns.map((run) => ({
         type: 'RESUME_PARSE' as const,
-        targetId: run.resumeVersionId,
-        ...run,
+        id: run.publicId,
+        targetId: run.resumeVersion.publicId,
+        status: run.status,
+        detectedLanguage: run.detectedLanguage,
+        errorCode: run.errorCode,
+        errorMessage: run.errorMessage,
+        startedAt: run.startedAt,
+        completedAt: run.completedAt,
+        createdAt: run.createdAt,
+        pipelineVersion: run.pipelineVersion,
+        sortId: run.id,
       })),
       ...jobRuns.map((run) => ({
         type: 'JOB_INTELLIGENCE' as const,
-        targetId: run.jobVersionId,
-        ...run,
+        id: run.publicId,
+        targetId: run.jobVersion.publicId,
+        status: run.status,
+        detectedLanguage: run.detectedLanguage,
+        errorCode: run.errorCode,
+        errorMessage: run.errorMessage,
+        startedAt: run.startedAt,
+        completedAt: run.completedAt,
+        createdAt: run.createdAt,
+        pipelineVersion: run.pipelineVersion,
+        sortId: run.id,
       })),
       ...matchRuns.map((run) => ({
         type: 'APPLICATION_MATCH' as const,
-        targetId: run.applicationId,
+        id: run.publicId,
+        targetId: run.application.publicId,
         detectedLanguage: null,
-        ...run,
+        status: run.status,
+        errorCode: run.errorCode,
+        errorMessage: run.errorMessage,
+        startedAt: run.startedAt,
+        completedAt: run.completedAt,
+        createdAt: run.createdAt,
+        pipelineVersion: run.pipelineVersion,
+        sortId: run.id,
       })),
     ]
       .sort(
         (a, b) =>
           b.createdAt.getTime() - a.createdAt.getTime() ||
-          b.id.localeCompare(a.id),
+          (b.sortId > a.sortId ? 1 : b.sortId < a.sortId ? -1 : 0),
       )
-      .slice((query.page - 1) * query.limit, query.page * query.limit);
+      .slice((query.page - 1) * query.limit, query.page * query.limit)
+      .map(({ sortId: _sortId, ...item }) => item);
     return { items, total: resumeTotal + jobTotal + matchTotal };
   }
 }

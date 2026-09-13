@@ -24,7 +24,7 @@ export class ApplicationHybridMatchingService {
     private readonly overallMatchingService: BaselineOverallMatchingService,
   ) {}
 
-  async preview(applicationId: string) {
+  async preview(applicationId: bigint) {
     const [baseline, pipeline] = await Promise.all([
       this.applicationBaselineMatchingService.preview(applicationId),
       this.matchingRepository.findActivePipelineByCodeAndType(
@@ -46,7 +46,7 @@ export class ApplicationHybridMatchingService {
     );
   }
 
-  async run(applicationId: string) {
+  async run(applicationId: bigint) {
     const [baseline, pipeline] = await Promise.all([
       this.applicationBaselineMatchingService.preview(applicationId),
       this.matchingRepository.findActivePipelineByCodeAndType(
@@ -173,16 +173,16 @@ export class ApplicationHybridMatchingService {
       HYBRID_OVERALL_MATCH_FORMULA_VERSION,
     );
     const sourceIdentity = {
-      applicationId: baseline.applicationId,
-      jobVersionId: baseline.jobVersionId,
-      resumeVersionId: baseline.resumeVersionId,
-      resumeParseRunId: baseline.resumeParseRunId,
+      applicationId: baseline.publicIdentity.applicationId,
+      jobVersionId: baseline.publicIdentity.jobVersionId,
+      resumeVersionId: baseline.publicIdentity.resumeVersionId,
+      resumeParseRunId: baseline.publicIdentity.resumeParseRunId,
       baselinePipeline: {
-        id: baseline.pipelineVersionId,
+        id: baseline.publicIdentity.pipelineVersionId,
         code: baseline.pipelineCode,
       },
       semanticPipeline: {
-        id: semantic?.pipelineVersionId ?? null,
+        id: semantic?.publicIdentity.pipelineVersionId ?? null,
         code: semantic?.pipelineCode ?? null,
       },
       semanticProfile: semantic?.profile ? { ...semantic.profile } : null,
@@ -212,7 +212,7 @@ export class ApplicationHybridMatchingService {
                   (item) => item.status === 'UNKNOWN',
                 ).length,
                 attribution: semanticEvaluated.map((item) => ({
-                  jobVersionSkillId: item.jobVersionSkillId,
+                  jobVersionSkillId: item.jobVersionSkillId.toString(),
                   status: item.status,
                   requirementInputHash: item.requirementInputHash,
                   evidenceInputHash: item.evidenceInputHash,
@@ -255,7 +255,7 @@ export class ApplicationHybridMatchingService {
     return { overall, components, sourceIdentity };
   }
 
-  private async loadSemantic(applicationId: string) {
+  private async loadSemantic(applicationId: bigint) {
     try {
       return {
         result:

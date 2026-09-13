@@ -40,9 +40,9 @@ export class InterviewsService {
   async listForRecruiter(
     companyId: string,
     applicationId: string,
-    userId: string,
+    userId: bigint,
   ) {
-    await this.companyAccessService.requireActiveMembership(
+    const membership = await this.companyAccessService.requireActiveMembership(
       userId,
       companyId,
       INTERVIEW_VIEW_ROLES,
@@ -50,28 +50,28 @@ export class InterviewsService {
     const application =
       await this.interviewsRepository.findApplicationForCompany(
         applicationId,
-        companyId,
+        membership.company.id,
       );
     if (!application) throw new NotFoundException('Application not found');
-    return this.interviewsRepository.listByApplication(applicationId);
+    return this.interviewsRepository.listByApplication(application.id);
   }
 
-  async listForCandidate(applicationId: string, userId: string) {
+  async listForCandidate(applicationId: string, userId: bigint) {
     const application =
       await this.interviewsRepository.findCandidateApplication(
         applicationId,
         userId,
       );
     if (!application) throw new NotFoundException('Application not found');
-    return this.interviewsRepository.listByApplication(applicationId);
+    return this.interviewsRepository.listByApplication(application.id);
   }
 
   async listActivityForRecruiter(
     companyId: string,
     applicationId: string,
-    userId: string,
+    userId: bigint,
   ) {
-    await this.companyAccessService.requireActiveMembership(
+    const membership = await this.companyAccessService.requireActiveMembership(
       userId,
       companyId,
       INTERVIEW_VIEW_ROLES,
@@ -79,17 +79,17 @@ export class InterviewsService {
     const application =
       await this.interviewsRepository.findApplicationForCompany(
         applicationId,
-        companyId,
+        membership.company.id,
       );
     if (!application) throw new NotFoundException('Application not found');
     const [stages, interviews] = await Promise.all([
-      this.interviewsRepository.listRecruiterStageActivity(applicationId),
-      this.interviewsRepository.listRecruiterInterviewActivity(applicationId),
+      this.interviewsRepository.listRecruiterStageActivity(application.id),
+      this.interviewsRepository.listRecruiterInterviewActivity(application.id),
     ]);
     return toRecruiterApplicationActivity(stages, interviews);
   }
 
-  async listActivityForCandidate(applicationId: string, userId: string) {
+  async listActivityForCandidate(applicationId: string, userId: bigint) {
     const application =
       await this.interviewsRepository.findCandidateApplication(
         applicationId,
@@ -97,8 +97,8 @@ export class InterviewsService {
       );
     if (!application) throw new NotFoundException('Application not found');
     const [stages, interviews] = await Promise.all([
-      this.interviewsRepository.listCandidateStageActivity(applicationId),
-      this.interviewsRepository.listCandidateInterviewActivity(applicationId),
+      this.interviewsRepository.listCandidateStageActivity(application.id),
+      this.interviewsRepository.listCandidateInterviewActivity(application.id),
     ]);
     return toCandidateApplicationActivity(stages, interviews);
   }
@@ -106,21 +106,22 @@ export class InterviewsService {
   async create(
     companyId: string,
     applicationId: string,
-    userId: string,
+    userId: bigint,
     dto: CreateInterviewDto,
   ) {
     const schedule = this.parseSchedule(dto);
     return this.prisma.$transaction(async (tx) => {
-      await this.companyAccessService.requireActiveMembership(
-        userId,
-        companyId,
-        INTERVIEW_MANAGE_ROLES,
-        tx,
-      );
+      const membership =
+        await this.companyAccessService.requireActiveMembership(
+          userId,
+          companyId,
+          INTERVIEW_MANAGE_ROLES,
+          tx,
+        );
       const application =
         await this.interviewsRepository.findApplicationForCompany(
           applicationId,
-          companyId,
+          membership.company.id,
           tx,
         );
       if (!application) throw new NotFoundException('Application not found');
@@ -144,7 +145,7 @@ export class InterviewsService {
         );
 
       const interview = await this.interviewsRepository.create(
-        applicationId,
+        application.id,
         userId,
         schedule.startsAt,
         schedule.endsAt,
@@ -160,10 +161,10 @@ export class InterviewsService {
         },
         tx,
       );
-      const result = await this.interviewsRepository.findForCompany(
+      const result = await this.interviewsRepository.findByIdForCompany(
         interview.id,
-        applicationId,
-        companyId,
+        application.id,
+        membership.company.id,
         tx,
       );
       if (!result)
@@ -176,21 +177,29 @@ export class InterviewsService {
     companyId: string,
     applicationId: string,
     interviewId: string,
-    userId: string,
+    userId: bigint,
     dto: RescheduleInterviewDto,
   ) {
     const schedule = this.parseSchedule(dto);
     return this.prisma.$transaction(async (tx) => {
-      await this.companyAccessService.requireActiveMembership(
-        userId,
-        companyId,
-        INTERVIEW_MANAGE_ROLES,
-        tx,
-      );
+      const membership =
+        await this.companyAccessService.requireActiveMembership(
+          userId,
+          companyId,
+          INTERVIEW_MANAGE_ROLES,
+          tx,
+        );
+      const application =
+        await this.interviewsRepository.findApplicationForCompany(
+          applicationId,
+          membership.company.id,
+          tx,
+        );
+      if (!application) throw new NotFoundException('Application not found');
       const interview = await this.interviewsRepository.findForCompany(
         interviewId,
-        applicationId,
-        companyId,
+        application.id,
+        membership.company.id,
         tx,
       );
       if (!interview) throw new NotFoundException('Interview not found');
@@ -234,10 +243,10 @@ export class InterviewsService {
         },
         tx,
       );
-      const result = await this.interviewsRepository.findForCompany(
+      const result = await this.interviewsRepository.findByIdForCompany(
         interview.id,
-        applicationId,
-        companyId,
+        application.id,
+        membership.company.id,
         tx,
       );
       if (!result)
@@ -250,20 +259,28 @@ export class InterviewsService {
     companyId: string,
     applicationId: string,
     interviewId: string,
-    userId: string,
+    userId: bigint,
     dto: CancelInterviewDto,
   ) {
     return this.prisma.$transaction(async (tx) => {
-      await this.companyAccessService.requireActiveMembership(
-        userId,
-        companyId,
-        INTERVIEW_MANAGE_ROLES,
-        tx,
-      );
+      const membership =
+        await this.companyAccessService.requireActiveMembership(
+          userId,
+          companyId,
+          INTERVIEW_MANAGE_ROLES,
+          tx,
+        );
+      const application =
+        await this.interviewsRepository.findApplicationForCompany(
+          applicationId,
+          membership.company.id,
+          tx,
+        );
+      if (!application) throw new NotFoundException('Application not found');
       const interview = await this.interviewsRepository.findForCompany(
         interviewId,
-        applicationId,
-        companyId,
+        application.id,
+        membership.company.id,
         tx,
       );
       if (!interview) throw new NotFoundException('Interview not found');
@@ -281,10 +298,10 @@ export class InterviewsService {
         },
         tx,
       );
-      const result = await this.interviewsRepository.findForCompany(
+      const result = await this.interviewsRepository.findByIdForCompany(
         interview.id,
-        applicationId,
-        companyId,
+        application.id,
+        membership.company.id,
         tx,
       );
       if (!result)

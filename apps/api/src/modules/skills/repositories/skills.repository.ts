@@ -5,7 +5,7 @@ import { PrismaService } from '../../../infrastructure/database/prisma.service';
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateSkillInput {
-  categoryId?: string;
+  categoryId?: bigint;
   name: string;
   normalizedName: string;
   description?: string;
@@ -16,9 +16,9 @@ export interface CreateSkillInput {
 export class SkillsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findByPublicId(publicId: string, db: DbClient = this.prisma) {
     return db.skill.findUnique({
-      where: { id },
+      where: { publicId },
       include: { category: true },
     });
   }
@@ -38,9 +38,12 @@ export class SkillsRepository {
     });
   }
 
-  findActiveByCategoryId(categoryId: string, db: DbClient = this.prisma) {
+  findActiveByCategoryPublicId(
+    categoryPublicId: string,
+    db: DbClient = this.prisma,
+  ) {
     return db.skill.findMany({
-      where: { categoryId, isActive: true },
+      where: { category: { publicId: categoryPublicId }, isActive: true },
       include: { category: true },
       orderBy: { name: 'asc' },
     });
@@ -51,6 +54,7 @@ export class SkillsRepository {
       where: { isActive: true },
       select: {
         id: true,
+        publicId: true,
         name: true,
         normalizedName: true,
       },

@@ -1,8 +1,9 @@
 import { Transform } from 'class-transformer';
-import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsPublicId } from '../../../common/validation/is-public-id.validator';
 
 export class ApplyJobDto {
-  @IsUUID()
+  @IsPublicId()
   resumeVersionId!: string;
 
   @IsOptional()

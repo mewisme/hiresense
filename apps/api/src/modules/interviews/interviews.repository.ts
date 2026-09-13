@@ -4,9 +4,19 @@ import { PrismaService } from '../../infrastructure/database/prisma.service';
 
 type DbClient = PrismaService | Prisma.TransactionClient;
 
-const interviewInclude = {
-  events: { orderBy: { createdAt: 'asc' as const } },
+export const interviewInclude = {
+  application: { select: { publicId: true } },
+  scheduledBy: { select: { publicId: true } },
+  interviewer: { select: { publicId: true } },
+  events: {
+    include: { actor: { select: { publicId: true } } },
+    orderBy: { createdAt: 'asc' as const },
+  },
 } satisfies Prisma.InterviewInclude;
+
+export type InterviewWithEvents = Prisma.InterviewGetPayload<{
+  include: typeof interviewInclude;
+}>;
 
 @Injectable()
 export class InterviewsRepository {
@@ -14,13 +24,14 @@ export class InterviewsRepository {
 
   findApplicationForCompany(
     applicationId: string,
-    companyId: string,
+    companyId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.application.findFirst({
-      where: { id: applicationId, job: { companyId } },
+      where: { publicId: applicationId, job: { companyId } },
       select: {
         id: true,
+        publicId: true,
         withdrawnAt: true,
         currentStage: { select: { isTerminal: true } },
       },
@@ -29,16 +40,16 @@ export class InterviewsRepository {
 
   findCandidateApplication(
     applicationId: string,
-    userId: string,
+    userId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.application.findFirst({
-      where: { id: applicationId, candidateProfile: { userId } },
-      select: { id: true },
+      where: { publicId: applicationId, candidateProfile: { userId } },
+      select: { id: true, publicId: true },
     });
   }
 
-  listByApplication(applicationId: string, db: DbClient = this.prisma) {
+  listByApplication(applicationId: bigint, db: DbClient = this.prisma) {
     return db.interview.findMany({
       where: { applicationId },
       include: interviewInclude,
@@ -47,7 +58,7 @@ export class InterviewsRepository {
   }
 
   listRecruiterStageActivity(
-    applicationId: string,
+    applicationId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.applicationStageHistory.findMany({
@@ -55,14 +66,14 @@ export class InterviewsRepository {
       include: {
         fromStage: true,
         toStage: true,
-        changedBy: { select: { id: true, email: true } },
+        changedBy: { select: { publicId: true, email: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
   }
 
   listCandidateStageActivity(
-    applicationId: string,
+    applicationId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.applicationStageHistory.findMany({
@@ -70,15 +81,15 @@ export class InterviewsRepository {
       select: {
         id: true,
         createdAt: true,
-        fromStage: { select: { id: true, code: true, name: true } },
-        toStage: { select: { id: true, code: true, name: true } },
+        fromStage: { select: { publicId: true, code: true, name: true } },
+        toStage: { select: { publicId: true, code: true, name: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
   }
 
   listRecruiterInterviewActivity(
-    applicationId: string,
+    applicationId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.interviewEvent.findMany({
@@ -91,15 +102,15 @@ export class InterviewsRepository {
         timezone: true,
         note: true,
         createdAt: true,
-        interview: { select: { id: true, status: true } },
-        actor: { select: { id: true, email: true } },
+        interview: { select: { publicId: true, status: true } },
+        actor: { select: { publicId: true, email: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
   }
 
   listCandidateInterviewActivity(
-    applicationId: string,
+    applicationId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.interviewEvent.findMany({
@@ -111,7 +122,7 @@ export class InterviewsRepository {
         endsAt: true,
         timezone: true,
         createdAt: true,
-        interview: { select: { id: true, status: true } },
+        interview: { select: { publicId: true, status: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
@@ -119,13 +130,13 @@ export class InterviewsRepository {
 
   findForCompany(
     interviewId: string,
-    applicationId: string,
-    companyId: string,
+    applicationId: bigint,
+    companyId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.interview.findFirst({
       where: {
-        id: interviewId,
+        publicId: interviewId,
         applicationId,
         application: { job: { companyId } },
       },
@@ -134,10 +145,10 @@ export class InterviewsRepository {
   }
 
   findOverlap(
-    interviewerUserId: string,
+    interviewerUserId: bigint,
     startsAt: Date,
     endsAt: Date,
-    excludeInterviewId?: string,
+    excludeInterviewId?: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.interview.findFirst({
@@ -152,16 +163,16 @@ export class InterviewsRepository {
     });
   }
 
-  async lockInterviewer(userId: string, db: Prisma.TransactionClient) {
-    const rows = await db.$queryRaw<Array<{ id: string }>>(
-      Prisma.sql`SELECT id FROM users WHERE id = CAST(${userId} AS uuid) FOR UPDATE`,
+  async lockInterviewer(userId: bigint, db: Prisma.TransactionClient) {
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
+      Prisma.sql`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`,
     );
     return rows.length > 0;
   }
 
   create(
-    applicationId: string,
-    userId: string,
+    applicationId: bigint,
+    userId: bigint,
     startsAt: Date,
     endsAt: Date,
     timezone: string,
@@ -180,7 +191,7 @@ export class InterviewsRepository {
   }
 
   reschedule(
-    interviewId: string,
+    interviewId: bigint,
     startsAt: Date,
     endsAt: Date,
     timezone: string,
@@ -192,7 +203,7 @@ export class InterviewsRepository {
     });
   }
 
-  cancel(interviewId: string, cancelledAt: Date, db: DbClient = this.prisma) {
+  cancel(interviewId: bigint, cancelledAt: Date, db: DbClient = this.prisma) {
     return db.interview.update({
       where: { id: interviewId },
       data: { status: 'CANCELLED', cancelledAt, updatedAt: cancelledAt },
@@ -201,8 +212,8 @@ export class InterviewsRepository {
 
   createEvent(
     input: {
-      interviewId: string;
-      actorUserId: string;
+      interviewId: bigint;
+      actorUserId: bigint;
       eventType: 'SCHEDULED' | 'RESCHEDULED' | 'CANCELLED';
       startsAt?: Date;
       endsAt?: Date;
@@ -212,5 +223,21 @@ export class InterviewsRepository {
     db: DbClient = this.prisma,
   ) {
     return db.interviewEvent.create({ data: input });
+  }
+
+  findByIdForCompany(
+    interviewId: bigint,
+    applicationId: bigint,
+    companyId: bigint,
+    db: DbClient = this.prisma,
+  ) {
+    return db.interview.findFirst({
+      where: {
+        id: interviewId,
+        applicationId,
+        application: { job: { companyId } },
+      },
+      include: interviewInclude,
+    });
   }
 }

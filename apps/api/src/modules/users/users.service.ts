@@ -22,13 +22,19 @@ export class UsersService {
     return this.usersRepository.findByEmail(email);
   }
 
-  async findById(id: string): Promise<UserWithRoles> {
+  async findById(id: bigint): Promise<UserWithRoles> {
     const user = await this.usersRepository.findById(id);
 
     if (!user) {
       throw new NotFoundException('User not found');
     }
 
+    return user;
+  }
+
+  async findByPublicId(publicId: string): Promise<UserWithRoles> {
+    const user = await this.usersRepository.findByPublicId(publicId);
+    if (!user) throw new NotFoundException('User not found');
     return user;
   }
 
@@ -88,7 +94,7 @@ export class UsersService {
 
   toPublicIdentity(user: UserWithRoles) {
     return {
-      id: user.id,
+      id: user.publicId,
       email: user.email,
       roles: user.userRoles.map(({ role }) => role.code),
     };

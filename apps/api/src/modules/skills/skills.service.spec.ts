@@ -14,14 +14,14 @@ describe('SkillsService', () => {
 
     const skillCategoriesRepository = {
       findAll: jest.fn(async () => []),
-      findById: jest.fn(async () => category),
+      findByPublicId: jest.fn(async () => category),
     } as unknown as SkillCategoriesRepository;
 
     const skillsRepository = {
-      findById: jest.fn(async () => skill),
+      findByPublicId: jest.fn(async () => skill),
       findByNormalizedName: jest.fn(async () => skill),
       findAllActive: jest.fn(async () => []),
-      findActiveByCategoryId: jest.fn(async () => []),
+      findActiveByCategoryPublicId: jest.fn(async () => []),
       create: jest.fn(async (data) => ({
         id: 'skill-id',
         ...(data as Record<string, unknown>),
@@ -89,21 +89,22 @@ describe('SkillsService', () => {
   it('should create a canonical skill', async () => {
     const { service, skillsRepository } = createService({
       category: {
-        id: 'category-id',
+        id: 10n,
+        publicId: 'Category0001',
         code: 'DATABASE',
       },
     });
 
     await service.createCanonicalSkill({
       name: '  PostgreSQL  ',
-      categoryId: 'category-id',
+      categoryId: 'Category0001',
       description: 'Relational database',
     });
 
     expect(skillsRepository.create).toHaveBeenCalledWith({
       name: 'PostgreSQL',
       normalizedName: 'postgresql',
-      categoryId: 'category-id',
+      categoryId: 10n,
       description: 'Relational database',
       isActive: true,
     });

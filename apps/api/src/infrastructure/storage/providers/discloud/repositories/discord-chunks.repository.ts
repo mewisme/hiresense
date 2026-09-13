@@ -20,7 +20,7 @@ export interface ActivateChunkInput {
 export class DiscordChunksRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findById(id: bigint, db: DbClient = this.prisma) {
     return db.discordStorageChunk.findUnique({ where: { id } });
   }
 
@@ -55,7 +55,7 @@ export class DiscordChunksRepository {
   }
 
   markActive(
-    id: string,
+    id: bigint,
     input: ActivateChunkInput,
     db: DbClient = this.prisma,
   ) {
@@ -71,28 +71,28 @@ export class DiscordChunksRepository {
     });
   }
 
-  markFailed(id: string, db: DbClient = this.prisma) {
+  markFailed(id: bigint, db: DbClient = this.prisma) {
     return db.discordStorageChunk.update({
       where: { id },
       data: { status: 'FAILED' },
     });
   }
 
-  markMissing(id: string, db: DbClient = this.prisma) {
+  markMissing(id: bigint, db: DbClient = this.prisma) {
     return db.discordStorageChunk.update({
       where: { id },
       data: { status: 'MISSING' },
     });
   }
 
-  markDeleted(id: string, db: DbClient = this.prisma) {
+  markDeleted(id: bigint, db: DbClient = this.prisma) {
     return db.discordStorageChunk.update({
       where: { id },
       data: { status: 'DELETED', deletedAt: new Date() },
     });
   }
 
-  reclaim(id: string, sizeBytes: bigint, db: DbClient = this.prisma) {
+  reclaim(id: bigint, sizeBytes: bigint, db: DbClient = this.prisma) {
     return db.discordStorageChunk.update({
       where: { id },
       data: {

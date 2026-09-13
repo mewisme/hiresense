@@ -7,13 +7,14 @@ import { ApplicationHybridMatchingService } from './application-hybrid-matching.
 import { ApplicationSemanticSkillMatchingService } from './application-semantic-skill-matching.service';
 import { BaselineOverallMatchingService } from './baseline-overall-matching.service';
 
-const applicationId = '0198c8e8-0000-7000-8000-000000000001';
-const jobVersionId = '0198c8e8-0000-7000-8000-000000000002';
-const resumeVersionId = '0198c8e8-0000-7000-8000-000000000003';
-const resumeParseRunId = '0198c8e8-0000-7000-8000-000000000004';
+const applicationId = 1n;
+const jobVersionId = 2n;
+const resumeVersionId = 3n;
+const resumeParseRunId = 4n;
 
 const pipeline = {
-  id: '0198c8e8-0000-7000-8000-000000000005',
+  id: 5n,
+  publicId: 'Pipeline0003',
   code: 'matching-hybrid-v2',
   config: {
     formulaVersion: 'hybrid-weighted-components-v2',
@@ -31,8 +32,15 @@ const baseline = {
   jobVersionId,
   resumeVersionId,
   resumeParseRunId,
-  pipelineVersionId: '0198c8e8-0000-7000-8000-000000000006',
+  pipelineVersionId: 6n,
   pipelineCode: 'matching-baseline-v1',
+  publicIdentity: {
+    applicationId: 'Applicat0001',
+    jobVersionId: 'JobVer000001',
+    resumeVersionId: 'Version000001',
+    resumeParseRunId: 'ParseRun00001',
+    pipelineVersionId: 'Pipeline0001',
+  },
   skillScore: {
     formulaVersion: 'skill-weighted-exact-v1',
     score: 50,
@@ -67,14 +75,14 @@ const baseline = {
   skillResults: {
     persistence: [
       {
-        jobVersionSkillId: '0198c8e8-0000-7000-8000-000000000010',
-        resumeSkillId: '0198c8e8-0000-7000-8000-000000000012',
+        jobVersionSkillId: 10n,
+        resumeSkillId: 12n,
         status: 'MATCHED' as const,
         similarityScore: null,
         evidenceText: 'TypeScript',
       },
       {
-        jobVersionSkillId: '0198c8e8-0000-7000-8000-000000000013',
+        jobVersionSkillId: 13n,
         resumeSkillId: null,
         status: 'MISSING' as const,
         similarityScore: null,
@@ -89,8 +97,15 @@ const semantic = {
   jobVersionId,
   resumeVersionId,
   resumeParseRunId,
-  pipelineVersionId: '0198c8e8-0000-7000-8000-000000000007',
+  pipelineVersionId: 7n,
   pipelineCode: 'matching-semantic-v1.1',
+  publicIdentity: {
+    applicationId: 'Applicat0001',
+    jobVersionId: 'JobVer000001',
+    resumeVersionId: 'Version000001',
+    resumeParseRunId: 'ParseRun00001',
+    pipelineVersionId: 'Pipeline0002',
+  },
   thresholds: { matchedThreshold: 0.7, partialThreshold: 0.6 },
   profile: {
     provider: 'sentence-transformers',
@@ -106,10 +121,10 @@ const semantic = {
   semanticScore: 72,
   results: [
     {
-      jobVersionSkillId: '0198c8e8-0000-7000-8000-000000000010',
-      skillId: '0198c8e8-0000-7000-8000-000000000011',
+      jobVersionSkillId: 10n,
+      skillId: 11n,
       name: 'TypeScript',
-      resumeSkillId: '0198c8e8-0000-7000-8000-000000000012',
+      resumeSkillId: 12n,
       status: 'MATCHED' as const,
       signal: 'EXACT' as const,
       similarityScore: null,
@@ -119,8 +134,8 @@ const semantic = {
       evidenceInputHash: null,
     },
     {
-      jobVersionSkillId: '0198c8e8-0000-7000-8000-000000000013',
-      skillId: '0198c8e8-0000-7000-8000-000000000014',
+      jobVersionSkillId: 13n,
+      skillId: 14n,
       name: 'Financial analysis',
       resumeSkillId: null,
       status: 'MATCHED' as const,
@@ -147,12 +162,12 @@ function createService(
     return options.semantic ?? semantic;
   });
   const findActivePipelineByCodeAndType = jest.fn(async () => pipeline);
-  const createPending = jest.fn(async () => ({ id: 'hybrid-run' }));
+  const createPending = jest.fn(async () => ({ id: 8n }));
   const markProcessing = jest.fn(async () => true);
   const persistSucceeded = jest.fn(async () => undefined);
   const markFailed = jest.fn(async () => true);
   const findByIdWithResult = jest.fn(async () => ({
-    id: 'hybrid-run',
+    id: 8n,
     status: 'SUCCEEDED',
   }));
   const service = new ApplicationHybridMatchingService(
@@ -207,7 +222,8 @@ describe('ApplicationHybridMatchingService', () => {
           details: expect.objectContaining({
             attribution: [
               expect.objectContaining({
-                jobVersionSkillId: semantic.results[1]!.jobVersionSkillId,
+                jobVersionSkillId:
+                  semantic.results[1]!.jobVersionSkillId.toString(),
                 requirementInputHash: 'b'.repeat(64),
                 evidenceInputHash: 'c'.repeat(64),
               }),
@@ -280,11 +296,11 @@ describe('ApplicationHybridMatchingService', () => {
     });
 
     await expect(service.run(applicationId)).resolves.toMatchObject({
-      id: 'hybrid-run',
+      id: 8n,
       status: 'SUCCEEDED',
     });
     expect(persistSucceeded).toHaveBeenCalledWith(
-      'hybrid-run',
+      8n,
       applicationId,
       70,
       expect.arrayContaining([
@@ -314,7 +330,7 @@ describe('ApplicationHybridMatchingService', () => {
   it('fails the run instead of mixing different resume parse snapshots', async () => {
     const changedSemantic = {
       ...semantic,
-      resumeParseRunId: '0198c8e8-0000-7000-8000-000000000099',
+      resumeParseRunId: 99n,
     };
     const { service, persistSucceeded, markFailed } = createService({
       semantic: changedSemantic,
@@ -325,7 +341,7 @@ describe('ApplicationHybridMatchingService', () => {
     );
     expect(persistSucceeded).not.toHaveBeenCalled();
     expect(markFailed).toHaveBeenCalledWith(
-      'hybrid-run',
+      8n,
       'HYBRID_MATCHING_FAILED',
       'Hybrid matching inputs changed while the run was being calculated',
     );
@@ -334,11 +350,11 @@ describe('ApplicationHybridMatchingService', () => {
   it('persists all components and makes the coherent hybrid run current', async () => {
     const { service, persistSucceeded, markFailed } = createService();
     await expect(service.run(applicationId)).resolves.toMatchObject({
-      id: 'hybrid-run',
+      id: 8n,
       status: 'SUCCEEDED',
     });
     expect(persistSucceeded).toHaveBeenCalledWith(
-      'hybrid-run',
+      8n,
       applicationId,
       70.3,
       expect.arrayContaining([

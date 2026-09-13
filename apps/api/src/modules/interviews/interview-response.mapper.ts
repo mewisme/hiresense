@@ -1,24 +1,22 @@
-import type { Interview, InterviewEvent } from '../../generated/prisma/client';
-
-type InterviewWithEvents = Interview & { events: InterviewEvent[] };
+import type { InterviewWithEvents } from './interviews.repository';
 
 export function toRecruiterInterviewResponse(interview: InterviewWithEvents) {
   return {
-    id: interview.id,
-    applicationId: interview.applicationId,
+    id: interview.publicId,
+    applicationId: interview.application.publicId,
     startsAt: interview.startsAt,
     endsAt: interview.endsAt,
     timezone: interview.timezone,
     status: interview.status,
-    scheduledByUserId: interview.scheduledByUserId,
-    interviewerUserId: interview.interviewerUserId,
+    scheduledByUserId: interview.scheduledBy.publicId,
+    interviewerUserId: interview.interviewer.publicId,
     cancelledAt: interview.cancelledAt,
     createdAt: interview.createdAt,
     updatedAt: interview.updatedAt,
     history: interview.events.map((event) => ({
-      id: event.id,
+      id: event.id.toString(),
       eventType: event.eventType,
-      actorUserId: event.actorUserId,
+      actorUserId: event.actor.publicId,
       startsAt: event.startsAt,
       endsAt: event.endsAt,
       timezone: event.timezone,
@@ -30,7 +28,7 @@ export function toRecruiterInterviewResponse(interview: InterviewWithEvents) {
 
 export function toCandidateInterviewResponse(interview: InterviewWithEvents) {
   return {
-    id: interview.id,
+    id: interview.publicId,
     startsAt: interview.startsAt,
     endsAt: interview.endsAt,
     timezone: interview.timezone,

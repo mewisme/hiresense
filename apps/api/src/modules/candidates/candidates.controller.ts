@@ -14,32 +14,49 @@ export class CandidatesController {
   constructor(private readonly candidatesService: CandidatesService) {}
 
   @Get('me')
-  getMyProfile(
+  async getMyProfile(
     @CurrentUser()
     user: AuthenticatedUser,
   ) {
-    return this.candidatesService.getMyProfile(user.id);
+    return this.toResponse(
+      await this.candidatesService.getMyProfile(user.id),
+      user.publicId,
+    );
   }
 
   @Post('me')
-  createMyProfile(
+  async createMyProfile(
     @CurrentUser()
     user: AuthenticatedUser,
 
     @Body()
     dto: CreateCandidateProfileDto,
   ) {
-    return this.candidatesService.createMyProfile(user.id, dto);
+    return this.toResponse(
+      await this.candidatesService.createMyProfile(user.id, dto),
+      user.publicId,
+    );
   }
 
   @Patch('me')
-  updateMyProfile(
+  async updateMyProfile(
     @CurrentUser()
     user: AuthenticatedUser,
 
     @Body()
     dto: UpdateCandidateProfileDto,
   ) {
-    return this.candidatesService.updateMyProfile(user.id, dto);
+    return this.toResponse(
+      await this.candidatesService.updateMyProfile(user.id, dto),
+      user.publicId,
+    );
+  }
+
+  private toResponse(
+    profile: Awaited<ReturnType<CandidatesService['getMyProfile']>>,
+    userPublicId: string,
+  ) {
+    const { id: _id, publicId, userId: _userId, ...rest } = profile;
+    return { id: publicId, userId: userPublicId, ...rest };
   }
 }

@@ -48,7 +48,7 @@ export class ApplicationsService {
     private readonly applicationJobsRepository: ApplicationJobsRepository,
   ) {}
 
-  async apply(jobId: string, userId: string, dto: ApplyJobDto) {
+  async apply(jobId: string, userId: bigint, dto: ApplyJobDto) {
     // Applying does not auto-run matching. Recruiter explicitly triggers the
     // current evidence-backed analysis workflow.
     try {
@@ -61,20 +61,21 @@ export class ApplicationsService {
         if (!candidateProfile)
           throw new NotFoundException('Candidate profile not found');
 
-        const job = await this.applicationJobsRepository.lockPublishedById(
-          jobId,
-          tx,
-        );
+        const job =
+          await this.applicationJobsRepository.lockPublishedByPublicId(
+            jobId,
+            tx,
+          );
         if (!job)
           throw new NotFoundException('Job is not available for applications');
 
-        const resumeOwned =
+        const resumeVersionId =
           await this.applicationCandidatesRepository.lockOwnedResumeVersion(
             candidateProfile.id,
             dto.resumeVersionId,
             tx,
           );
-        if (!resumeOwned)
+        if (!resumeVersionId)
           throw new NotFoundException('Resume version not found');
 
         const existing =
@@ -101,7 +102,7 @@ export class ApplicationsService {
             jobId: job.id,
             jobVersionId: job.currentPublishedVersionId,
             candidateProfileId: candidateProfile.id,
-            resumeVersionId: dto.resumeVersionId,
+            resumeVersionId,
             currentStageId: appliedStage.id,
             source: 'DIRECT',
             coverLetter: dto.coverLetter ?? null,
@@ -131,7 +132,7 @@ export class ApplicationsService {
     }
   }
 
-  async listMine(userId: string) {
+  async listMine(userId: bigint) {
     const candidateProfile =
       await this.applicationCandidatesRepository.findProfileByUserId(userId);
     if (!candidateProfile)
@@ -142,14 +143,14 @@ export class ApplicationsService {
     );
   }
 
-  async getMine(applicationId: string, userId: string) {
+  async getMine(applicationId: string, userId: bigint) {
     const candidateProfile =
       await this.applicationCandidatesRepository.findProfileByUserId(userId);
     if (!candidateProfile)
       throw new NotFoundException('Candidate profile not found');
 
     const application =
-      await this.applicationsRepository.findCandidateOwnedByIdWithDetail(
+      await this.applicationsRepository.findCandidateOwnedByPublicIdWithDetail(
         applicationId,
         candidateProfile.id,
       );
@@ -163,7 +164,7 @@ export class ApplicationsService {
     return { application, history };
   }
 
-  async withdraw(applicationId: string, userId: string) {
+  async withdraw(applicationId: string, userId: bigint) {
     return this.prisma.$transaction(async (tx) => {
       const candidateProfile =
         await this.applicationCandidatesRepository.findProfileByUserId(
@@ -173,15 +174,16 @@ export class ApplicationsService {
       if (!candidateProfile)
         throw new NotFoundException('Candidate profile not found');
 
-      const locked = await this.applicationsRepository.lockCandidateOwnedById(
-        applicationId,
-        candidateProfile.id,
-        tx,
-      );
+      const locked =
+        await this.applicationsRepository.lockCandidateOwnedByPublicId(
+          applicationId,
+          candidateProfile.id,
+          tx,
+        );
       if (!locked) throw new NotFoundException('Application not found');
 
       const application =
-        await this.applicationsRepository.findCandidateOwnedByIdWithStage(
+        await this.applicationsRepository.findCandidateOwnedByPublicIdWithStage(
           applicationId,
           candidateProfile.id,
           tx,
@@ -235,14 +237,17 @@ export class ApplicationsService {
   async listForRecruiter(
     companyId: string,
     jobId: string,
-    userId: string,
+    userId: bigint,
     query: RecruiterApplicationsQueryDto,
   ) {
-    await this.requireCompanyViewMembership(companyId, userId);
-
-    const job = await this.applicationJobsRepository.findCompanyJobById(
-      jobId,
+    const membership = await this.requireCompanyViewMembership(
       companyId,
+      userId,
+    );
+
+    const job = await this.applicationJobsRepository.findCompanyJobByPublicId(
+      jobId,
+      membership.company.id,
     );
     if (!job) throw new NotFoundException('Job not found');
     const sortBy = query.sortBy ?? 'APPLIED_AT';
@@ -250,7 +255,7 @@ export class ApplicationsService {
 
     if (
       query.jobVersionId &&
-      !job.versions.some((version) => version.id === query.jobVersionId)
+      !job.versions.some((version) => version.publicId === query.jobVersionId)
     )
       throw new BadRequestException('Job version does not belong to this job');
     if (sortBy === 'MATCH_SCORE' && !query.jobVersionId)
@@ -258,21 +263,29 @@ export class ApplicationsService {
         'jobVersionId is required when ranking by match score',
       );
 
+    const stage = query.stageId
+      ? await this.recruitmentStagesRepository.findActiveSystemByPublicId(
+          query.stageId,
+        )
+      : null;
     if (query.stageId) {
-      const stage = await this.recruitmentStagesRepository.findActiveSystemById(
-        query.stageId,
-      );
       if (!stage)
         throw new BadRequestException(
           'Recruitment stage is invalid or inactive',
         );
     }
 
+    const selectedVersion = query.jobVersionId
+      ? (job.versions.find(
+          (version) => version.publicId === query.jobVersionId,
+        ) ?? null)
+      : null;
+
     const page = query.page;
     const limit = query.limit;
     const repositoryQuery = {
-      stageId: query.stageId,
-      jobVersionId: query.jobVersionId,
+      stageId: stage?.id,
+      jobVersionId: selectedVersion?.id,
       sortBy,
       sortDirection,
       rankingPipelineCode: MATCHING_HYBRID_PIPELINE_CODE,
@@ -282,13 +295,13 @@ export class ApplicationsService {
 
     const [items, total] = await Promise.all([
       this.applicationsRepository.findRecruiterApplications(
-        jobId,
-        companyId,
+        job.id,
+        membership.company.id,
         repositoryQuery,
       ),
       this.applicationsRepository.countRecruiterApplications(
-        jobId,
-        companyId,
+        job.id,
+        membership.company.id,
         repositoryQuery,
       ),
     ]);
@@ -314,23 +327,28 @@ export class ApplicationsService {
   async changeStage(
     companyId: string,
     applicationId: string,
-    userId: string,
+    userId: bigint,
     dto: ChangeApplicationStageDto,
   ) {
     return this.prisma.$transaction(async (tx) => {
-      await this.requireCompanyManageMembership(companyId, userId, tx);
-
-      const locked = await this.applicationsRepository.lockRecruiterOwnedById(
-        applicationId,
+      const membership = await this.requireCompanyManageMembership(
         companyId,
+        userId,
         tx,
       );
+
+      const locked =
+        await this.applicationsRepository.lockRecruiterOwnedByPublicId(
+          applicationId,
+          membership.company.id,
+          tx,
+        );
       if (!locked) throw new NotFoundException('Application not found');
 
       const application =
-        await this.applicationsRepository.findRecruiterOwnedByIdWithStage(
+        await this.applicationsRepository.findRecruiterOwnedByPublicIdWithStage(
           applicationId,
-          companyId,
+          membership.company.id,
           tx,
         );
       if (!application) throw new NotFoundException('Application not found');
@@ -349,7 +367,7 @@ export class ApplicationsService {
       }
 
       const targetStage =
-        await this.recruitmentStagesRepository.findActiveSystemById(
+        await this.recruitmentStagesRepository.findActiveSystemByPublicId(
           dto.stageId,
           tx,
         );
@@ -406,31 +424,34 @@ export class ApplicationsService {
     });
   }
 
-  async listStagesForRecruiter(companyId: string, userId: string) {
+  async listStagesForRecruiter(companyId: string, userId: bigint) {
     await this.requireCompanyViewMembership(companyId, userId);
     const stages = await this.recruitmentStagesRepository.findActiveSystem();
     return stages.map((stage) => ({
-      id: stage.id,
+      id: stage.publicId,
       code: stage.code,
       name: stage.name,
       ordinal: stage.ordinal,
       isTerminal: stage.isTerminal,
       terminalOutcome: stage.terminalOutcome,
-      companyId: stage.companyId,
+      companyId: null,
     }));
   }
 
   async getForRecruiter(
     companyId: string,
     applicationId: string,
-    userId: string,
+    userId: bigint,
   ) {
-    await this.requireCompanyViewMembership(companyId, userId);
+    const membership = await this.requireCompanyViewMembership(
+      companyId,
+      userId,
+    );
 
     const application =
-      await this.applicationsRepository.findRecruiterOwnedByIdWithDetail(
+      await this.applicationsRepository.findRecruiterOwnedByPublicIdWithDetail(
         applicationId,
-        companyId,
+        membership.company.id,
       );
     if (!application) throw new NotFoundException('Application not found');
 
@@ -445,13 +466,16 @@ export class ApplicationsService {
   async openRecruiterResume(
     companyId: string,
     applicationId: string,
-    userId: string,
+    userId: bigint,
   ) {
-    await this.requireCompanyViewMembership(companyId, userId);
+    const membership = await this.requireCompanyViewMembership(
+      companyId,
+      userId,
+    );
 
     const target = await this.applicationsRepository.findRecruiterResumeTarget(
       applicationId,
-      companyId,
+      membership.company.id,
     );
     if (!target) throw new NotFoundException('Application not found');
 
@@ -460,7 +484,7 @@ export class ApplicationsService {
     );
 
     return {
-      applicationId: target.id,
+      applicationId: target.publicId,
       resumeVersion: target.resumeVersion,
       ...stored,
     };
@@ -468,10 +492,10 @@ export class ApplicationsService {
 
   private async requireCompanyViewMembership(
     companyId: string,
-    userId: string,
+    userId: bigint,
   ) {
     const membership =
-      await this.applicationCompanyMembershipsRepository.findByCompanyAndUser(
+      await this.applicationCompanyMembershipsRepository.findByCompanyPublicIdAndUser(
         companyId,
         userId,
       );
@@ -491,11 +515,11 @@ export class ApplicationsService {
 
   private async requireCompanyManageMembership(
     companyId: string,
-    userId: string,
+    userId: bigint,
     tx?: Prisma.TransactionClient,
   ) {
     const membership =
-      await this.applicationCompanyMembershipsRepository.findByCompanyAndUser(
+      await this.applicationCompanyMembershipsRepository.findByCompanyPublicIdAndUser(
         companyId,
         userId,
         tx,

@@ -8,23 +8,23 @@ type DbClient = PrismaService | Prisma.TransactionClient;
 export class ApplicationCandidatesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findProfileByUserId(userId: string, db: DbClient = this.prisma) {
+  findProfileByUserId(userId: bigint, db: DbClient = this.prisma) {
     return db.candidateProfile.findUnique({ where: { userId } });
   }
 
   async lockOwnedResumeVersion(
-    candidateProfileId: string,
-    resumeVersionId: string,
+    candidateProfileId: bigint,
+    resumeVersionPublicId: string,
     db: Prisma.TransactionClient,
-  ): Promise<boolean> {
-    const rows = await db.$queryRaw<Array<{ id: string }>>(
+  ): Promise<bigint | null> {
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
       Prisma.sql`
         SELECT rv.id
         FROM resume_versions rv
         JOIN resumes r ON r.id = rv.resume_id
         JOIN file_objects fo ON fo.id = rv.file_object_id
-        WHERE rv.id = CAST(${resumeVersionId} AS uuid)
-          AND r.candidate_profile_id = CAST(${candidateProfileId} AS uuid)
+        WHERE rv.public_id = ${resumeVersionPublicId}
+          AND r.candidate_profile_id = ${candidateProfileId}
           AND r.deleted_at IS NULL
           AND fo.status = 'ACTIVE'
           AND fo.deleted_at IS NULL
@@ -32,6 +32,6 @@ export class ApplicationCandidatesRepository {
       `,
     );
 
-    return rows.length > 0;
+    return rows[0]?.id ?? null;
   }
 }

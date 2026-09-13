@@ -44,7 +44,7 @@ interface SemanticPipelineConfig {
 }
 
 interface SemanticSkillResult extends PersistMatchSkillResultInput {
-  skillId: string;
+  skillId: bigint;
   name: string;
   signal: 'EXACT' | 'SEMANTIC';
   normalizedScore: number | null;
@@ -53,7 +53,7 @@ interface SemanticSkillResult extends PersistMatchSkillResultInput {
 }
 
 interface PersistedSemanticMatchResult {
-  requirementId: string;
+  requirementId: bigint;
   requirementInputHash: string;
   status: 'MATCHED' | 'PARTIAL' | 'UNKNOWN' | 'MISSING';
   similarity: number | null;
@@ -77,11 +77,11 @@ export class ApplicationSemanticSkillMatchingService {
     private readonly embeddingPersistence: EmbeddingPersistenceService,
   ) {}
 
-  async preview(applicationId: string) {
+  async preview(applicationId: bigint) {
     return this.calculate(await this.loadInputs(applicationId));
   }
 
-  async run(applicationId: string) {
+  async run(applicationId: bigint) {
     const inputs = await this.loadInputs(applicationId);
     const run = await this.applicationMatchRunsRepository.createPending({
       applicationId: inputs.application.id,
@@ -123,7 +123,7 @@ export class ApplicationSemanticSkillMatchingService {
                     (item) => item.status === 'UNKNOWN',
                   ).length,
                   attribution: result.results.map((item) => ({
-                    jobVersionSkillId: item.jobVersionSkillId,
+                    jobVersionSkillId: item.jobVersionSkillId.toString(),
                     signal: item.signal,
                     status: item.status,
                     requirementInputHash: item.requirementInputHash,
@@ -174,7 +174,7 @@ export class ApplicationSemanticSkillMatchingService {
     return persisted;
   }
 
-  private async loadInputs(applicationId: string) {
+  private async loadInputs(applicationId: bigint) {
     const application =
       await this.matchingRepository.findApplicationSource(applicationId);
     if (!application) throw new NotFoundException('Application not found');
@@ -247,7 +247,7 @@ export class ApplicationSemanticSkillMatchingService {
               id: item.jobVersionSkillId,
               text:
                 requirementById.get(item.jobVersionSkillId)?.name ??
-                item.skillId,
+                item.skillId.toString(),
             })),
             evidence,
             pipelineConfig,
@@ -298,6 +298,13 @@ export class ApplicationSemanticSkillMatchingService {
       resumeParseRunId: parseRun.id,
       pipelineVersionId: pipeline.id,
       pipelineCode: pipeline.code,
+      publicIdentity: {
+        applicationId: application.publicId,
+        jobVersionId: application.jobVersion.publicId,
+        resumeVersionId: application.resumeVersion.publicId,
+        resumeParseRunId: parseRun.publicId,
+        pipelineVersionId: pipeline.publicId,
+      },
       thresholds: {
         matchedThreshold: pipelineConfig.matchedThreshold,
         partialThreshold: pipelineConfig.partialThreshold,
@@ -345,9 +352,9 @@ export class ApplicationSemanticSkillMatchingService {
   }
 
   private async matchWithPersistedEmbeddings(
-    jobVersionId: string,
-    resumeParseRunId: string,
-    requirements: readonly { id: string; text: string }[],
+    jobVersionId: bigint,
+    resumeParseRunId: bigint,
+    requirements: readonly { id: bigint; text: string }[],
     evidence: readonly SemanticEvidence[],
     config: SemanticPipelineConfig,
   ): Promise<{
@@ -439,7 +446,7 @@ export class ApplicationSemanticSkillMatchingService {
   private mapSemanticResult(
     requirement: JobSkillRequirement,
     result: PersistedSemanticMatchResult,
-    resumeSkillId: string | null,
+    resumeSkillId: bigint | null,
   ): SemanticSkillResult {
     return {
       jobVersionSkillId: requirement.jobVersionSkillId,

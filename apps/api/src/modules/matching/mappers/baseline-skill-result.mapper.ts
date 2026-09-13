@@ -2,23 +2,23 @@ import type { JobSkillRequirement } from '../services/job-skill-requirements.ser
 import type { BaselineSkillMatchScore } from '../services/baseline-skill-matching.service';
 
 export interface BaselineSkillResultItem {
-  jobVersionSkillId: string;
-  skillId: string;
+  jobVersionSkillId: bigint;
+  skillId: bigint;
   name: string;
   normalizedName: string;
   isRequired: boolean;
   importance: number;
   weight: string;
   minExperienceMonths: number | null;
-  resumeSkillId: string | null;
+  resumeSkillId: bigint | null;
   status: 'MATCHED' | 'MISSING';
   similarityScore: number;
   evidenceText: string | null;
 }
 
 export interface BaselineSkillResultPersistenceInput {
-  jobVersionSkillId: string;
-  resumeSkillId: string | null;
+  jobVersionSkillId: bigint;
+  resumeSkillId: bigint | null;
   status: 'MATCHED' | 'MISSING';
   similarityScore: number;
   evidenceText: string | null;

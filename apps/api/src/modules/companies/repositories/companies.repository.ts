@@ -16,7 +16,7 @@ export interface CreateCompanyInput {
   companySizeMin?: number | null;
   companySizeMax?: number | null;
 
-  createdByUserId: string;
+  createdByUserId: bigint;
 }
 
 export interface UpdateCompanyInput {
@@ -32,7 +32,7 @@ export interface UpdateCompanyInput {
 export class CompaniesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  findById(id: string, db: DbClient = this.prisma) {
+  findById(id: bigint, db: DbClient = this.prisma) {
     return db.company.findUnique({
       where: {
         id,
@@ -48,7 +48,7 @@ export class CompaniesRepository {
     });
   }
 
-  findByIdWithIndustries(id: string, db: DbClient = this.prisma) {
+  findByIdWithIndustries(id: bigint, db: DbClient = this.prisma) {
     return db.company.findUnique({
       where: { id },
       include: {
@@ -84,7 +84,7 @@ export class CompaniesRepository {
     });
   }
 
-  update(id: string, input: UpdateCompanyInput, db: DbClient = this.prisma) {
+  update(id: bigint, input: UpdateCompanyInput, db: DbClient = this.prisma) {
     return db.company.update({
       where: { id },
       data: { ...input, updatedAt: new Date() },

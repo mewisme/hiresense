@@ -39,7 +39,7 @@ describe('Admin DTOs', () => {
   });
 
   it('accepts scoped job and application inspection filters', async () => {
-    const id = '0198f4e1-7c2a-7bcd-8123-123456789abc';
+    const id = 'Public000001';
     const jobs = plainToInstance(AdminJobsQueryDto, {
       companyId: id,
       status: 'PUBLISHED',

@@ -11,8 +11,8 @@ import type {
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface CreateCompanyMembershipInput {
-  companyId: string;
-  userId: string;
+  companyId: bigint;
+  userId: bigint;
 
   role: CompanyMembershipRole;
   status: CompanyMembershipStatus;
@@ -25,8 +25,8 @@ export class CompanyMembershipsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   findByCompanyAndUser(
-    companyId: string,
-    userId: string,
+    companyId: bigint,
+    userId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.companyMembership.findUnique({
@@ -40,8 +40,8 @@ export class CompanyMembershipsRepository {
   }
 
   findActiveByCompanyAndUser(
-    companyId: string,
-    userId: string,
+    companyId: bigint,
+    userId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.companyMembership.findFirst({
@@ -54,17 +54,17 @@ export class CompanyMembershipsRepository {
   }
 
   findActiveWithCompany(
-    companyId: string,
-    userId: string,
+    companyPublicId: string,
+    userId: bigint,
     db: DbClient = this.prisma,
   ) {
     return db.companyMembership.findFirst({
       where: {
-        companyId,
         userId,
         status: 'ACTIVE',
 
         company: {
+          publicId: companyPublicId,
           status: 'ACTIVE',
           deletedAt: null,
         },
@@ -83,7 +83,7 @@ export class CompanyMembershipsRepository {
     });
   }
 
-  findActiveByUserId(userId: string, db: DbClient = this.prisma) {
+  findActiveByUserId(userId: bigint, db: DbClient = this.prisma) {
     return db.companyMembership.findMany({
       where: {
         userId,

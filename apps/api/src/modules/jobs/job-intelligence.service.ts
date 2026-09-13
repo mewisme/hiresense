@@ -54,7 +54,7 @@ export class JobIntelligenceService {
     companyId: string,
     jobId: string,
     jobVersionId: string,
-    userId: string,
+    userId: bigint,
     options: { force?: boolean } = {},
   ) {
     const prepared = await this.prepareRun(
@@ -67,7 +67,7 @@ export class JobIntelligenceService {
 
     if (prepared.shouldProcess || prepared.run.status === 'PENDING') {
       try {
-        await this.queue.enqueueJobIntelligence(prepared.run.id);
+        await this.queue.enqueueJobIntelligence(prepared.run.publicId);
       } catch {
         throw new ServiceUnavailableException({
           code: 'QUEUE_UNAVAILABLE',
@@ -91,7 +91,9 @@ export class JobIntelligenceService {
     options: { finalAttempt?: boolean } = {},
   ): Promise<void> {
     const run =
-      await this.jobIntelligenceRunsRepository.findByIdWithPipeline(runId);
+      await this.jobIntelligenceRunsRepository.findByPublicIdWithPipeline(
+        runId,
+      );
     if (!run)
       throw new QueuedWorkloadError(
         'JOB_INTELLIGENCE_RUN_NOT_FOUND',
@@ -146,11 +148,11 @@ export class JobIntelligenceService {
     companyId: string,
     jobId: string,
     jobVersionId: string,
-    userId: string,
+    userId: bigint,
   ) {
-    await this.requireManageMembership(companyId, userId);
+    const membership = await this.requireManageMembership(companyId, userId);
     const sourceVersion = await this.requireOwnedVersion(
-      companyId,
+      membership.company.id,
       jobId,
       jobVersionId,
     );
@@ -174,23 +176,35 @@ export class JobIntelligenceService {
     companyId: string,
     jobId: string,
     jobVersionId: string,
-    userId: string,
+    userId: bigint,
     force: boolean,
   ) {
     return this.prisma.$transaction(async (tx) => {
-      await this.requireManageMembership(companyId, userId, tx);
-      const locked = await this.jobsRepository.lockActiveOwnedById(
-        jobId,
+      const membership = await this.requireManageMembership(
         companyId,
+        userId,
+        tx,
+      );
+      const locked = await this.jobsRepository.lockActiveOwnedByPublicId(
+        jobId,
+        membership.company.id,
         tx,
       );
       if (!locked) throw new NotFoundException('Job not found');
 
-      const sourceVersion = await this.jobVersionsRepository.findByJobAndId(
+      const job = await this.jobsRepository.findActiveOwnedByPublicId(
         jobId,
-        jobVersionId,
+        membership.company.id,
         tx,
       );
+      if (!job) throw new NotFoundException('Job not found');
+
+      const sourceVersion =
+        await this.jobVersionsRepository.findByJobAndPublicId(
+          job.id,
+          jobVersionId,
+          tx,
+        );
       if (!sourceVersion) throw new NotFoundException('Job version not found');
 
       const identity = await this.prepareIdentity(sourceVersion, tx);
@@ -294,7 +308,7 @@ export class JobIntelligenceService {
   }
 
   private async processRun(
-    runId: string,
+    runId: bigint,
     source: JobIntelligenceSourceSnapshot,
     dictionary: Awaited<ReturnType<SkillDictionaryService['prepare']>>,
     finalAttempt: boolean,
@@ -358,14 +372,17 @@ export class JobIntelligenceService {
   }
 
   private async requireOwnedVersion(
-    companyId: string,
+    companyId: bigint,
     jobId: string,
     jobVersionId: string,
   ) {
-    const job = await this.jobsRepository.findActiveOwnedById(jobId, companyId);
-    if (!job) throw new NotFoundException('Job not found');
-    const version = await this.jobVersionsRepository.findByJobAndId(
+    const job = await this.jobsRepository.findActiveOwnedByPublicId(
       jobId,
+      companyId,
+    );
+    if (!job) throw new NotFoundException('Job not found');
+    const version = await this.jobVersionsRepository.findByJobAndPublicId(
+      job.id,
       jobVersionId,
     );
     if (!version) throw new NotFoundException('Job version not found');
@@ -374,14 +391,15 @@ export class JobIntelligenceService {
 
   private async requireManageMembership(
     companyId: string,
-    userId: string,
+    userId: bigint,
     db?: Prisma.TransactionClient,
-  ): Promise<void> {
-    const membership = await this.membershipsRepository.findByCompanyAndUser(
-      companyId,
-      userId,
-      db,
-    );
+  ) {
+    const membership =
+      await this.membershipsRepository.findByCompanyPublicIdAndUser(
+        companyId,
+        userId,
+        db,
+      );
     if (
       !membership ||
       membership.status !== 'ACTIVE' ||
@@ -390,6 +408,7 @@ export class JobIntelligenceService {
       throw new ForbiddenException(
         'You do not have permission to analyze jobs for this company',
       );
+    return membership;
   }
 
   private resolveFailure(error: unknown): {
@@ -413,7 +432,7 @@ export class JobIntelligenceService {
   }
 
   private async failQueuedRun(
-    runId: string,
+    runId: bigint,
     code: string,
     message: string,
   ): Promise<never> {

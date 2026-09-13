@@ -19,10 +19,12 @@ interface MockMembership {
   userId: string;
   role: string;
   status: string;
+  company: { id: bigint };
 }
 
 interface MockJob {
   id: string;
+  publicId: string;
   companyId: string;
   createdByUserId: string;
   slug: string;
@@ -91,6 +93,7 @@ function membership(overrides: Partial<MockMembership> = {}): MockMembership {
     userId: '0198c8e8-0000-7000-8000-000000000002',
     role: 'RECRUITER',
     status: 'ACTIVE',
+    company: { id: 1n },
     ...overrides,
   };
 }
@@ -98,6 +101,7 @@ function membership(overrides: Partial<MockMembership> = {}): MockMembership {
 function job(overrides: Partial<MockJob> = {}): MockJob {
   return {
     id: '0198c8e8-0000-7000-8000-000000000010',
+    publicId: jobId,
     companyId: '0198c8e8-0000-7000-8000-000000000001',
     createdByUserId: '0198c8e8-0000-7000-8000-000000000002',
     slug: 'backend-developer-12345678',
@@ -189,9 +193,9 @@ function createMocks() {
     >();
   const createJob =
     jest.fn<(input: unknown, db?: unknown) => Promise<MockJob>>();
-  const lockActiveOwnedById =
+  const lockActiveOwnedByPublicId =
     jest.fn<(id: string, companyId: string, db: unknown) => Promise<boolean>>();
-  const findActiveOwnedById =
+  const findActiveOwnedByPublicId =
     jest.fn<
       (id: string, companyId: string, db?: unknown) => Promise<MockJob | null>
     >();
@@ -247,9 +251,18 @@ function createMocks() {
         db?: unknown,
       ) => Promise<(MockJobVersion & { skills: MockSkill[] }) | null>
     >();
+  const findById = jest.fn(async () => ({
+    ...version(),
+    publicId: 'version-public-1',
+  }));
 
-  const findActiveSkillIds =
-    jest.fn<(skillIds: string[], db?: unknown) => Promise<string[]>>();
+  const findActiveByPublicIds =
+    jest.fn<
+      (
+        skillIds: string[],
+        db?: unknown,
+      ) => Promise<Array<{ id: bigint; publicId: string }>>
+    >();
   const createManySkills =
     jest.fn<(inputs: unknown[], db?: unknown) => Promise<{ count: number }>>();
   const findSkillsByVersionId =
@@ -284,10 +297,12 @@ function createMocks() {
 
   findMembership.mockImplementation(async () => membership());
   createJob.mockImplementation(async () => job());
-  lockActiveOwnedById.mockImplementation(async () => true);
-  findActiveOwnedById.mockImplementation(async () => job());
+  lockActiveOwnedByPublicId.mockImplementation(async () => true);
+  findActiveOwnedByPublicId.mockImplementation(async () => job());
   createVersion.mockImplementation(async () => version());
-  findActiveSkillIds.mockImplementation(async (ids) => ids);
+  findActiveByPublicIds.mockImplementation(async (ids) =>
+    ids.map((publicId, index) => ({ id: BigInt(index + 31), publicId })),
+  );
   createManySkills.mockImplementation(async (inputs) => ({
     count: inputs.length,
   }));
@@ -312,8 +327,10 @@ function createMocks() {
 
   const jobsRepository = {
     create: createJob,
-    lockActiveOwnedById,
-    findActiveOwnedById,
+    lockActiveOwnedByPublicId,
+    findActiveOwnedByPublicId,
+    findActiveOwnedById: (...args: [string, bigint, unknown?]) =>
+      findActiveOwnedByPublicId(args[0], String(args[1]), args[2]),
     publish: publishJob,
     pausePublished,
     closePublishedOrPaused,
@@ -329,11 +346,12 @@ function createMocks() {
     getNextVersionNo,
     updateDraft,
     publishDraft,
+    findById,
     findByIdWithSkills,
   } as unknown as JobVersionsRepository;
 
   const jobVersionSkillsRepository = {
-    findActiveSkillIds,
+    findActiveByPublicIds,
     createMany: createManySkills,
     findByJobVersionId: findSkillsByVersionId,
     deleteByJobVersionId: deleteSkillsByVersionId,
@@ -346,7 +364,7 @@ function createMocks() {
   } as unknown as JobVersionLocationsRepository;
 
   const membershipsRepository = {
-    findByCompanyAndUser: findMembership,
+    findByCompanyPublicIdAndUser: findMembership,
   } as unknown as JobCompanyMembershipsRepository;
 
   const service = new JobsService(
@@ -365,8 +383,8 @@ function createMocks() {
       transaction,
       findMembership,
       createJob,
-      lockActiveOwnedById,
-      findActiveOwnedById,
+      lockActiveOwnedByPublicId,
+      findActiveOwnedByPublicId,
       publishJob,
       pausePublished,
       closePublishedOrPaused,
@@ -379,8 +397,9 @@ function createMocks() {
       getNextVersionNo,
       updateDraft,
       publishDraft,
+      findById,
       findByIdWithSkills,
-      findActiveSkillIds,
+      findActiveByPublicIds,
       createManySkills,
       findSkillsByVersionId,
       deleteSkillsByVersionId,
@@ -433,11 +452,11 @@ describe('JobsService', () => {
 
       expect(mocks.transaction).toHaveBeenCalledTimes(1);
       expect(mocks.findMembership).toHaveBeenCalledWith(companyId, userId, tx);
-      expect(mocks.findActiveSkillIds).toHaveBeenCalledWith([skillId], tx);
+      expect(mocks.findActiveByPublicIds).toHaveBeenCalledWith([skillId], tx);
 
       expect(mocks.createJob).toHaveBeenCalledWith(
         expect.objectContaining({
-          companyId,
+          companyId: 1n,
           createdByUserId: userId,
           status: 'DRAFT',
         }),
@@ -461,7 +480,7 @@ describe('JobsService', () => {
         [
           expect.objectContaining({
             jobVersionId: version().id,
-            skillId,
+            skillId: 31n,
             importance: 5,
             isRequired: true,
             minExperienceMonths: 12,
@@ -557,7 +576,7 @@ describe('JobsService', () => {
     it('rejects inactive or missing skills', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveSkillIds.mockImplementation(async () => []);
+      mocks.findActiveByPublicIds.mockImplementation(async () => []);
 
       await expect(
         service.create(companyId, userId, {
@@ -623,7 +642,7 @@ describe('JobsService', () => {
       const { tx, service, mocks } = createMocks();
       const draft = version();
 
-      mocks.findActiveOwnedById.mockImplementation(async () => job());
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () => job());
       mocks.findLatestByJobId.mockImplementation(async () => draft);
       mocks.findByIdWithSkills.mockImplementation(async () => ({
         ...draft,
@@ -635,9 +654,9 @@ describe('JobsService', () => {
         title: 'Senior Backend Developer',
       });
 
-      expect(mocks.lockActiveOwnedById).toHaveBeenCalledWith(
+      expect(mocks.lockActiveOwnedByPublicId).toHaveBeenCalledWith(
         jobId,
-        companyId,
+        1n,
         tx,
       );
       expect(mocks.updateDraft).toHaveBeenCalledWith(
@@ -665,7 +684,7 @@ describe('JobsService', () => {
         title: 'Senior Backend Developer',
       });
 
-      mocks.findActiveOwnedById.mockImplementation(async () =>
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
         job({
           status: 'PUBLISHED',
           currentPublishedVersionId: published.id,
@@ -726,7 +745,7 @@ describe('JobsService', () => {
       const { tx, service, mocks } = createMocks();
       const draft = version();
 
-      mocks.findActiveOwnedById.mockImplementation(async () => job());
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () => job());
       mocks.findLatestByJobId.mockImplementation(async () => draft);
       mocks.findByIdWithSkills.mockImplementation(async () => ({
         ...draft,
@@ -744,13 +763,13 @@ describe('JobsService', () => {
         ],
       });
 
-      expect(mocks.findActiveSkillIds).toHaveBeenCalledWith([skillId], tx);
+      expect(mocks.findActiveByPublicIds).toHaveBeenCalledWith([skillId], tx);
       expect(mocks.deleteSkillsByVersionId).toHaveBeenCalledWith(draft.id, tx);
       expect(mocks.createManySkills).toHaveBeenCalledWith(
         [
           expect.objectContaining({
             jobVersionId: draft.id,
-            skillId,
+            skillId: 31n,
             importance: 4,
             isRequired: false,
           }),
@@ -763,7 +782,7 @@ describe('JobsService', () => {
       const { tx, service, mocks } = createMocks();
       const draft = version();
 
-      mocks.findActiveOwnedById.mockImplementation(async () => job());
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () => job());
       mocks.findLatestByJobId.mockImplementation(async () => draft);
       mocks.findByIdWithSkills.mockImplementation(async () => ({
         ...draft,
@@ -813,7 +832,7 @@ describe('JobsService', () => {
     it('rejects editing an archived job', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById.mockImplementation(async () =>
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
         job({ status: 'ARCHIVED' }),
       );
 
@@ -829,7 +848,7 @@ describe('JobsService', () => {
     it('returns NotFound when job ownership does not match the company', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.lockActiveOwnedById.mockImplementation(async () => false);
+      mocks.lockActiveOwnedByPublicId.mockImplementation(async () => false);
 
       await expect(
         service.update(companyId, jobId, userId, {
@@ -846,7 +865,7 @@ describe('JobsService', () => {
       const { tx, service, mocks } = createMocks();
       const draft = version();
 
-      mocks.findActiveOwnedById.mockImplementation(async () => job());
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () => job());
       mocks.findLatestDraftByJobId.mockImplementation(async () => draft);
       mocks.findLatestByJobId.mockImplementation(async () => draft);
       mocks.publishJob.mockImplementation(
@@ -892,7 +911,7 @@ describe('JobsService', () => {
         versionNo: 2,
       });
 
-      mocks.findActiveOwnedById.mockImplementation(async () =>
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
         job({
           status: 'PUBLISHED',
           currentPublishedVersionId: version().id,
@@ -930,7 +949,7 @@ describe('JobsService', () => {
     it('rejects publishing when there is no draft', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById.mockImplementation(async () =>
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
         job({ status: 'PUBLISHED' }),
       );
       mocks.findLatestDraftByJobId.mockImplementation(async () => null);
@@ -949,7 +968,7 @@ describe('JobsService', () => {
         applicationDeadline: new Date('2020-01-01T00:00:00.000Z'),
       });
 
-      mocks.findActiveOwnedById.mockImplementation(async () => job());
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () => job());
       mocks.findLatestDraftByJobId.mockImplementation(async () => draft);
       mocks.findLatestByJobId.mockImplementation(async () => draft);
 
@@ -964,7 +983,7 @@ describe('JobsService', () => {
     it('rejects publishing a CLOSED job before reopen', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById.mockImplementation(async () =>
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
         job({ status: 'CLOSED' }),
       );
 
@@ -978,7 +997,7 @@ describe('JobsService', () => {
     it('rejects publishing an ARCHIVED job', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById.mockImplementation(async () =>
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
         job({ status: 'ARCHIVED' }),
       );
 
@@ -994,7 +1013,7 @@ describe('JobsService', () => {
     it('pauses a PUBLISHED job', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById
+      mocks.findActiveOwnedByPublicId
         .mockImplementationOnce(async () =>
           job({ status: 'PUBLISHED', currentPublishedVersionId: version().id }),
         )
@@ -1014,7 +1033,7 @@ describe('JobsService', () => {
     it('rejects pausing a DRAFT job', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById.mockImplementation(async () =>
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
         job({ status: 'DRAFT' }),
       );
 
@@ -1028,7 +1047,7 @@ describe('JobsService', () => {
     it('closes a PUBLISHED job', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById
+      mocks.findActiveOwnedByPublicId
         .mockImplementationOnce(async () => job({ status: 'PUBLISHED' }))
         .mockImplementationOnce(async () =>
           job({
@@ -1050,7 +1069,7 @@ describe('JobsService', () => {
     it('closes a PAUSED job', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById
+      mocks.findActiveOwnedByPublicId
         .mockImplementationOnce(async () => job({ status: 'PAUSED' }))
         .mockImplementationOnce(async () =>
           job({ status: 'CLOSED', closedAt: new Date() }),
@@ -1064,7 +1083,7 @@ describe('JobsService', () => {
     it('reopens a CLOSED job with an existing published version', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById
+      mocks.findActiveOwnedByPublicId
         .mockImplementationOnce(async () =>
           job({
             status: 'CLOSED',
@@ -1093,7 +1112,7 @@ describe('JobsService', () => {
     it('rejects reopening when no published version exists', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById.mockImplementation(async () =>
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
         job({
           status: 'CLOSED',
           currentPublishedVersionId: null,
@@ -1110,7 +1129,7 @@ describe('JobsService', () => {
     it('archives a DRAFT job', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById
+      mocks.findActiveOwnedByPublicId
         .mockImplementationOnce(async () => job({ status: 'DRAFT' }))
         .mockImplementationOnce(async () => job({ status: 'ARCHIVED' }));
 
@@ -1126,7 +1145,7 @@ describe('JobsService', () => {
     it('archives a CLOSED job', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById
+      mocks.findActiveOwnedByPublicId
         .mockImplementationOnce(async () => job({ status: 'CLOSED' }))
         .mockImplementationOnce(async () => job({ status: 'ARCHIVED' }));
 
@@ -1138,7 +1157,7 @@ describe('JobsService', () => {
     it('rejects archiving a PUBLISHED job', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById.mockImplementation(async () =>
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
         job({ status: 'PUBLISHED' }),
       );
 
@@ -1152,7 +1171,7 @@ describe('JobsService', () => {
     it('soft deletes a DRAFT job without deleting versions', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById.mockImplementation(async () =>
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
         job({ status: 'DRAFT' }),
       );
 
@@ -1172,7 +1191,7 @@ describe('JobsService', () => {
     it('rejects deleting a PUBLISHED job before close', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById.mockImplementation(async () =>
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
         job({ status: 'PUBLISHED' }),
       );
 
@@ -1186,7 +1205,7 @@ describe('JobsService', () => {
     it('rejects deleting a PAUSED job before close', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findActiveOwnedById.mockImplementation(async () =>
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
         job({ status: 'PAUSED' }),
       );
 
