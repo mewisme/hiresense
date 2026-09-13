@@ -1,6 +1,6 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useState, useSyncExternalStore } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Button } from '@hiresense/ui/components/button';
@@ -18,6 +18,7 @@ import { hasRole, login } from '@/lib/api-client';
 
 export function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const mounted = useSyncExternalStore(
     () => () => {},
     () => true,
@@ -34,6 +35,11 @@ export function LoginForm() {
     setError(null);
     try {
       const session = await login(email, password);
+      const returnTo = searchParams.get('returnTo');
+      if (returnTo?.startsWith('/') && !returnTo.startsWith('//')) {
+        router.push(returnTo);
+        return;
+      }
       if (hasRole(session, 'ADMIN')) router.push('/admin');
       else if (hasRole(session, 'CANDIDATE')) router.push('/candidate');
       else if (hasRole(session, 'RECRUITER')) router.push('/recruiter');

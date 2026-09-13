@@ -62,7 +62,7 @@ type NavigationItem = { href: string; label: string; icon: LucideIcon };
 
 const candidateNavigation: NavigationItem[] = [
   { href: '/candidate', label: 'Overview', icon: Home },
-  { href: '/candidate/jobs', label: 'Jobs', icon: BriefcaseBusiness },
+  { href: '/jobs', label: 'Jobs', icon: BriefcaseBusiness },
   { href: '/candidate/applications', label: 'Applications', icon: FileCheck2 },
   { href: '/candidate/resumes', label: 'Resumes', icon: Files },
   { href: '/candidate/profile', label: 'Profile', icon: UserRound },

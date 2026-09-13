@@ -1,5 +1,5 @@
-import { JobsListView } from '@/features/candidate/jobs-list-view';
+import { redirect } from 'next/navigation';
 
 export default function CandidateJobsPage() {
-  return <JobsListView />;
+  redirect('/jobs');
 }

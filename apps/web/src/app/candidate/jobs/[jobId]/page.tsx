@@ -1,4 +1,4 @@
-import { JobDetailView } from '@/features/candidate/job-detail-view';
+import { redirect } from 'next/navigation';
 
 export default async function CandidateJobDetailPage({
   params,
@@ -6,5 +6,5 @@ export default async function CandidateJobDetailPage({
   params: Promise<{ jobId: string }>;
 }) {
   const { jobId } = await params;
-  return <JobDetailView jobId={jobId} />;
+  redirect(`/jobs/${jobId}`);
 }

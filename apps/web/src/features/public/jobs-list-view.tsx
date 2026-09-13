@@ -1,12 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { BriefcaseBusiness, Search, Sparkles } from 'lucide-react';
+import { BriefcaseBusiness, Search } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
-import { Button } from '@hiresense/ui/components/button';
 import {
   Empty,
   EmptyDescription,
@@ -24,23 +22,16 @@ import {
   ItemTitle,
 } from '@hiresense/ui/components/item';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
-import { PageHeader } from '@/components/page/page-header';
 import type { PublicJobListItem } from '@/features/candidate/types';
-import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
+import { apiRequest } from '@/lib/api-client';
 
 export function JobsListView() {
-  const router = useRouter();
   const [items, setItems] = useState<PublicJobListItem[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'CANDIDATE')) {
-      router.replace('/login');
-      return;
-    }
     let cancelled = false;
     async function load() {
       setLoading(true);
@@ -63,33 +54,33 @@ export function JobsListView() {
     return () => {
       cancelled = true;
     };
-  }, [query, router]);
+  }, [query]);
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Jobs"
-        description="Browse published openings and apply with one of your current resume versions."
-        action={
-          <div className="flex items-center gap-2">
-            <Button variant="outline" render={<Link href="/candidate/recommendations" />}>
-              <Sparkles />
-              Recommendations
-            </Button>
-            <InputGroup className="w-80">
-              <InputGroupAddon>
-                <Search />
-              </InputGroupAddon>
-              <InputGroupInput
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search jobs"
-                aria-label="Search jobs"
-              />
-            </InputGroup>
-          </div>
-        }
-      />
+    <div className="mx-auto w-full max-w-[1200px] space-y-6 px-4 py-8 sm:px-6 md:py-10">
+      <div className="flex flex-col gap-4 border-b pb-6 md:flex-row md:items-end md:justify-between">
+        <div>
+          <p className="text-sm font-medium text-muted-foreground">Job discovery</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight md:text-3xl">
+            Find your next opportunity
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+            Browse published HireSense jobs without signing in. Authentication is only required for
+            personal actions such as applying.
+          </p>
+        </div>
+        <InputGroup className="w-full md:w-96">
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+          <InputGroupInput
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Job title, company, or keyword"
+            aria-label="Search jobs"
+          />
+        </InputGroup>
+      </div>
       {error ? (
         <Alert variant="destructive">
           <AlertTitle>Unable to load jobs</AlertTitle>
@@ -98,13 +89,13 @@ export function JobsListView() {
       ) : null}
       {loading ? (
         <div className="space-y-3">
-          <Skeleton className="h-24" />
-          <Skeleton className="h-24" />
-          <Skeleton className="h-24" />
+          <Skeleton className="h-28" />
+          <Skeleton className="h-28" />
+          <Skeleton className="h-28" />
         </div>
       ) : null}
       {!loading && !error && items.length === 0 ? (
-        <Empty className="min-h-64 border">
+        <Empty className="min-h-64 border bg-card">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <BriefcaseBusiness />
@@ -124,11 +115,11 @@ export function JobsListView() {
             <Item
               key={job.id}
               variant="outline"
-              render={<Link href={`/candidate/jobs/${job.id}`} />}
-              className="p-4"
+              render={<Link href={`/jobs/${job.id}`} />}
+              className="bg-card p-4 shadow-none transition-colors hover:bg-muted/40"
             >
               <ItemContent>
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <span>{job.company.name}</span>
                   {job.version.employmentType ? (
                     <Badge variant="outline">{job.version.employmentType}</Badge>
