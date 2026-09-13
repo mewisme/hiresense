@@ -186,11 +186,7 @@ export async function resendEmailVerification(email: string) {
   if (!response.ok) throw await parseError(response);
 }
 
-export async function apiRequest<T>(
-  path: string,
-  init: RequestInit = {},
-  retry = true,
-): Promise<T> {
+async function authenticatedFetch(path: string, init: RequestInit = {}, retry = true) {
   const session = getAuthSession();
   const headers = new Headers(init.headers);
   if (session) headers.set('Authorization', `${session.tokenType} ${session.accessToken}`);
@@ -201,8 +197,13 @@ export async function apiRequest<T>(
   const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, cache: 'no-store' });
   if (response.status === 401 && retry && session) {
     const next = await refreshSession(session);
-    if (next) return apiRequest<T>(path, init, false);
+    if (next) return authenticatedFetch(path, init, false);
   }
+  return response;
+}
+
+export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await authenticatedFetch(path, init);
   if (!response.ok) throw await parseError(response);
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -210,6 +211,12 @@ export async function apiRequest<T>(
 
 export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
   return apiRequest<T>(path, { method: 'POST', body: formData });
+}
+
+export async function apiBlob(path: string) {
+  const response = await authenticatedFetch(path);
+  if (!response.ok) throw await parseError(response);
+  return response.blob();
 }
 
 export function hasRole(session: AuthSession | null, role: string) {

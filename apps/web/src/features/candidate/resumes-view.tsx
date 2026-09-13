@@ -39,6 +39,7 @@ import { PageHeader } from '@/components/page/page-header';
 import { StatusBadge } from '@/components/page/status-badge';
 import type { ResumeListItem, ResumeParseRunItem } from '@/features/candidate/types';
 import { apiRequest, apiUpload, getAuthSession, hasRole } from '@/lib/api-client';
+import { ResumeManagerDialog } from './resume-manager-dialog';
 
 export function ResumesView() {
   const router = useRouter();
@@ -285,6 +286,7 @@ export function ResumesView() {
                           {parseRun ? 'Reparse' : 'Parse'}
                         </Button>
                       ) : null}
+                      <ResumeManagerDialog resume={resume} onChanged={reload} />
                     </CardAction>
                   </CardHeader>
                   {resume.currentVersion ? (

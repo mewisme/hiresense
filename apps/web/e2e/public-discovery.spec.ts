@@ -491,3 +491,129 @@ test('candidate can withdraw an active application with confirmation', async ({ 
   expect(withdrawn).toBe(true);
   expect(activityReads).toBeGreaterThanOrEqual(2);
 });
+
+test('candidate can manage resume lifecycle actions', async ({ page }) => {
+  await page.goto('/login');
+  await loginCandidate(page);
+  await expect(page).toHaveURL(/\/candidate$/);
+
+  const resumeId = 'resume-lifecycle-qa';
+  let isDefault = false;
+  let deleted = false;
+  let currentVersion = 1;
+  let downloadCalled = false;
+  const listItem = () => ({
+    id: resumeId,
+    name: 'Primary CV',
+    isDefault,
+    currentVersionId: `resume-version-${currentVersion}`,
+    currentVersion: {
+      id: `resume-version-${currentVersion}`,
+      versionNo: currentVersion,
+      createdAt: '2026-09-01T00:00:00.000Z',
+      file: { originalFilename: `resume-v${currentVersion}.pdf`, sizeBytes: '1024' },
+    },
+    createdAt: '2026-09-01T00:00:00.000Z',
+    updatedAt: '2026-09-01T00:00:00.000Z',
+  });
+  const detail = () => ({
+    id: resumeId,
+    name: 'Primary CV',
+    isDefault,
+    currentVersionId: `resume-version-${currentVersion}`,
+    versions: Array.from({ length: currentVersion }, (_, index) => {
+      const versionNo = index + 1;
+      return {
+        id: `resume-version-${versionNo}`,
+        versionNo,
+        fileObjectId: `file-${versionNo}`,
+        createdAt: `2026-09-0${versionNo}T00:00:00.000Z`,
+        file: {
+          id: `file-${versionNo}`,
+          originalFilename: `resume-v${versionNo}.pdf`,
+          mimeType: 'application/pdf',
+          sizeBytes: '1024',
+          sha256: 'a'.repeat(64),
+          status: 'ACTIVE',
+        },
+      };
+    }),
+    createdAt: '2026-09-01T00:00:00.000Z',
+    updatedAt: '2026-09-01T00:00:00.000Z',
+  });
+
+  await page.route('**/api/resumes', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify(deleted ? [] : [listItem()]),
+    });
+  });
+  await page.route(`**/api/resumes/${resumeId}`, async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify(detail()) });
+      return;
+    }
+    if (route.request().method() === 'DELETE') {
+      deleted = true;
+      await route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ id: resumeId, deleted: true }),
+      });
+      return;
+    }
+    await route.fallback();
+  });
+  await page.route(`**/api/resumes/${resumeId}/default`, async (route) => {
+    expect(route.request().method()).toBe('PATCH');
+    isDefault = true;
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify(listItem()) });
+  });
+  await page.route(`**/api/resumes/${resumeId}/versions`, async (route) => {
+    expect(route.request().method()).toBe('POST');
+    currentVersion = 2;
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ id: resumeId, version: { id: 'resume-version-2', versionNo: 2 } }),
+    });
+  });
+  await page.route(
+    `**/api/resumes/${resumeId}/versions/resume-version-2/parse-runs`,
+    async (route) => {
+      expect(route.request().method()).toBe('POST');
+      await route.fulfill({ contentType: 'application/json', body: '{}' });
+    },
+  );
+  await page.route(`**/api/resumes/${resumeId}/download`, async (route) => {
+    downloadCalled = true;
+    await route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF' });
+  });
+  await page.route('**/api/resumes/**/parse-runs/latest', (route) =>
+    route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }),
+  );
+
+  await page.goto('/candidate/resumes');
+  await expect(page.getByText('Primary CV', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Manage' }).click();
+  const dialog = page.locator('[data-slot="dialog-content"]');
+  await expect(dialog.getByRole('heading', { name: 'Primary CV' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Set default' }).click();
+  await expect(dialog.getByText('Default resume')).toBeVisible();
+
+  await dialog.getByLabel('PDF file').setInputFiles({
+    name: 'resume-v2.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.4\n%%EOF'),
+  });
+  await dialog.getByRole('button', { name: 'Upload version' }).click();
+  await expect(dialog.getByText(/v2 · resume-v2\.pdf/)).toBeVisible();
+
+  await dialog.getByRole('button', { name: 'Download current' }).click();
+  await expect.poll(() => downloadCalled).toBe(true);
+
+  await dialog.getByRole('button', { name: 'Delete resume' }).click();
+  await expect(page.getByRole('heading', { name: 'Delete Primary CV?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete resume' }).last().click();
+  await expect(page.getByText('No resumes yet')).toBeVisible();
+  expect(deleted).toBe(true);
+});

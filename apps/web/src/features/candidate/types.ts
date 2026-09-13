@@ -49,6 +49,31 @@ export interface ResumeListItem {
   updatedAt: string;
 }
 
+export interface ResumeVersionItem {
+  id: string;
+  versionNo: number;
+  fileObjectId: string;
+  createdAt: string;
+  file: {
+    id: string;
+    originalFilename: string;
+    mimeType: string;
+    sizeBytes: string;
+    sha256: string;
+    status: string;
+  };
+}
+
+export interface ResumeDetail {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  currentVersionId: string | null;
+  versions: ResumeVersionItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ResumeParseRunItem {
   id: string;
   status: string;
