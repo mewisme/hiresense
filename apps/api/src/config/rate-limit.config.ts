@@ -5,11 +5,11 @@ export const rateLimitConfig = () => ({
       ttlMs: Number(process.env.EXPENSIVE_OPERATION_RATE_LIMIT_TTL_MS ?? 60000),
     },
     emailVerification: {
-      cooldownMs: 60000,
-      emailHourlyLimit: 5,
-      emailDailyLimit: 10,
-      ipHourlyLimit: 10,
-      globalDailyLimit: 80,
+      cooldownMs: 5 * 60 * 1000,
+      emailHourlyLimit: 2,
+      emailDailyLimit: 3,
+      ipHourlyLimit: 5,
+      globalDailyLimit: 50,
     },
   },
 });

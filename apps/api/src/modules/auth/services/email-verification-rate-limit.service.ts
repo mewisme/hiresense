@@ -26,7 +26,8 @@ return 1
 @Injectable()
 export class EmailVerificationRateLimitService implements OnModuleDestroy {
   private readonly logger = new Logger(EmailVerificationRateLimitService.name);
-  private readonly redis: Redis;
+  private readonly redis: Redis | null;
+  private readonly enabled: boolean;
   private readonly prefix: string;
   private readonly cooldownMs: number;
   private readonly emailHourlyLimit: number;
@@ -35,15 +36,19 @@ export class EmailVerificationRateLimitService implements OnModuleDestroy {
   private readonly globalDailyLimit: number;
 
   constructor(config: ConfigService) {
-    this.redis = new Redis({
-      host: config.getOrThrow<string>('queue.host'),
-      port: config.getOrThrow<number>('queue.port'),
-      username: config.get<string>('queue.username'),
-      password: config.get<string>('queue.password'),
-      db: config.getOrThrow<number>('queue.database'),
-      lazyConnect: true,
-      maxRetriesPerRequest: 1,
-    });
+    this.enabled =
+      config.getOrThrow<string>('app.environment') === 'production';
+    this.redis = this.enabled
+      ? new Redis({
+          host: config.getOrThrow<string>('queue.host'),
+          port: config.getOrThrow<number>('queue.port'),
+          username: config.get<string>('queue.username'),
+          password: config.get<string>('queue.password'),
+          db: config.getOrThrow<number>('queue.database'),
+          lazyConnect: true,
+          maxRetriesPerRequest: 1,
+        })
+      : null;
     this.prefix = `${config.getOrThrow<string>('queue.prefix')}:auth:email-verification`;
     this.cooldownMs = config.getOrThrow<number>(
       'rateLimit.emailVerification.cooldownMs',
@@ -63,6 +68,7 @@ export class EmailVerificationRateLimitService implements OnModuleDestroy {
   }
 
   async allow(email: string, ipAddress?: string): Promise<boolean> {
+    if (!this.enabled || !this.redis) return true;
     const emailKey = this.hash(email.trim().toLowerCase());
     const ipKey = this.hash(ipAddress?.trim() || 'unknown');
     try {
@@ -92,6 +98,7 @@ export class EmailVerificationRateLimitService implements OnModuleDestroy {
   }
 
   async onModuleDestroy() {
+    if (!this.redis) return;
     try {
       await this.redis.quit();
     } catch {

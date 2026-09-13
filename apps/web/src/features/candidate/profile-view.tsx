@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
+import { Avatar, AvatarFallback, AvatarImage } from '@hiresense/ui/components/avatar';
 import { Button } from '@hiresense/ui/components/button';
 import {
   Card,
@@ -12,7 +13,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@hiresense/ui/components/card';
-import { Field, FieldGroup, FieldLabel } from '@hiresense/ui/components/field';
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@hiresense/ui/components/field';
 import { Input } from '@hiresense/ui/components/input';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
@@ -20,7 +21,15 @@ import { Textarea } from '@hiresense/ui/components/textarea';
 import { toast } from '@hiresense/ui/components/toast';
 import { PageHeader } from '@/components/page/page-header';
 import type { CandidateProfile } from '@/features/candidate/types';
-import { ApiError, apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
+import {
+  ApiError,
+  apiRequest,
+  apiUpload,
+  getAuthSession,
+  hasRole,
+  useAuthSession,
+  updateAuthUser,
+} from '@/lib/api-client';
 
 type ProfileForm = {
   fullName: string;
@@ -43,6 +52,8 @@ const emptyForm: ProfileForm = {
   countryCode: '',
   experienceMonthsDeclared: '',
 };
+const MAX_AVATAR_BYTES = 10 * 1024 * 1024;
+const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 function toForm(profile: CandidateProfile): ProfileForm {
   return {
@@ -60,9 +71,11 @@ function toForm(profile: CandidateProfile): ProfileForm {
 
 export function ProfileView() {
   const router = useRouter();
+  const authSession = useAuthSession();
   const [exists, setExists] = useState(false);
   const [form, setForm] = useState<ProfileForm>(emptyForm);
   const [loading, setLoading] = useState(true);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -92,6 +105,32 @@ export function ProfileView() {
       cancelled = true;
     };
   }, [router]);
+
+  async function uploadAvatar(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!AVATAR_TYPES.includes(file.type)) {
+      setError('Avatar must be JPEG, PNG, or WebP.');
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      setError('Avatar must not exceed 10 MB.');
+      return;
+    }
+    setUploadingAvatar(true);
+    setError(null);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const result = await apiUpload<{ avatarUrl: string }>('/api/account/avatar', formData);
+      updateAuthUser({ avatarUrl: result.avatarUrl });
+    } catch (uploadError) {
+      setError(uploadError instanceof Error ? uploadError.message : 'Unable to upload avatar.');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  }
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -151,6 +190,39 @@ export function ProfileView() {
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
+      <Card>
+        <CardHeader>
+          <CardTitle>Avatar</CardTitle>
+          <CardDescription>Your account image shown across HireSense.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-5 sm:grid-cols-[auto_1fr] sm:items-center">
+          <Avatar size="lg" className="size-20">
+            {authSession?.user.avatarUrl ? (
+              <AvatarImage src={authSession.user.avatarUrl} alt="Account avatar" />
+            ) : null}
+            <AvatarFallback className="text-lg">
+              {(form.fullName || authSession?.user.email || 'U').slice(0, 2).toUpperCase()}
+            </AvatarFallback>
+          </Avatar>
+          <Field>
+            <FieldLabel htmlFor="avatar">Avatar</FieldLabel>
+            <Input
+              id="avatar"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              disabled={uploadingAvatar}
+              onChange={uploadAvatar}
+            />
+            <FieldDescription>JPEG, PNG, or WebP. Maximum 10 MB.</FieldDescription>
+            {uploadingAvatar ? (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Spinner />
+                Uploading avatar
+              </div>
+            ) : null}
+          </Field>
+        </CardContent>
+      </Card>
       <form onSubmit={(event) => void save(event)}>
         <Card>
           <CardHeader>

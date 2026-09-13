@@ -25,11 +25,11 @@ describe('rateLimitConfig', () => {
 
   it('caps email verification delivery below the Resend free daily quota', () => {
     expect(rateLimitConfig().rateLimit.emailVerification).toEqual({
-      cooldownMs: 60000,
-      emailHourlyLimit: 5,
-      emailDailyLimit: 10,
-      ipHourlyLimit: 10,
-      globalDailyLimit: 80,
+      cooldownMs: 300000,
+      emailHourlyLimit: 2,
+      emailDailyLimit: 3,
+      ipHourlyLimit: 5,
+      globalDailyLimit: 50,
     });
   });
 

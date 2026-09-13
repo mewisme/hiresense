@@ -340,11 +340,17 @@ test('candidate login returns to the canonical public job with private apply con
   await expect(page.getByLabel('Resume version')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit application' })).toBeVisible();
 
+  await page.goto('/candidate/profile');
+  await expect(page.getByRole('heading', { name: 'Profile' })).toBeVisible();
+  await expect(page.getByLabel('Avatar')).toBeVisible();
+
   await page.goto('/candidate/settings');
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await expect(page.locator('main').getByText(CANDIDATE_EMAIL, { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Avatar')).toBeVisible();
+  await expect(page.getByLabel('Avatar')).toHaveCount(0);
   await expect(page.getByText('Recruiter access', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Company name')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Request recruiter access' }).click();
   await expect(page.getByLabel('Company name')).toBeVisible();
   await expect(page.getByLabel('Description')).toHaveAttribute('required', '');
   await expect(page.getByLabel('Website')).toHaveAttribute('required', '');
@@ -382,7 +388,7 @@ test('candidate login returns to the canonical public job with private apply con
   await page.getByLabel('Company size maximum').fill(String(recruiterCompany.companySizeMax));
   await page.getByLabel('Industries').fill(recruiterCompany.industries[0]!);
   await page.getByRole('button', { name: 'Add' }).click();
-  await page.getByRole('button', { name: 'Request recruiter access' }).click();
+  await page.getByRole('button', { name: 'Submit recruiter request' }).click();
   await expect(page.getByText('Recruiter access request is pending.')).toBeVisible();
   await expect(page.getByText(recruiterCompany.name)).toBeVisible();
   expect(issues).toEqual([]);

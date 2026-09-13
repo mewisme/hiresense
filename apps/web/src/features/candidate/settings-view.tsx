@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
-import { Avatar, AvatarFallback, AvatarImage } from '@hiresense/ui/components/avatar';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
@@ -12,8 +11,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@hiresense/ui/components/card';
-import { Field, FieldDescription, FieldLabel } from '@hiresense/ui/components/field';
-import { Input } from '@hiresense/ui/components/input';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
 import {
@@ -22,13 +19,12 @@ import {
   toCompanyProfilePayload,
 } from '@/features/recruiter/company-profile-fields';
 import type { CompanyProfileValue } from '@/features/recruiter/types';
-import { apiRequest, apiUpload, updateAuthUser } from '@/lib/api-client';
+import { apiRequest } from '@/lib/api-client';
 
 interface AccountSettings {
   id: string;
   email: string;
   emailVerified: boolean;
-  avatarUrl: string | null;
   roles: string[];
   recruiterRequest: {
     id: string;
@@ -46,14 +42,11 @@ interface AccountSettings {
   } | null;
 }
 
-const MAX_AVATAR_BYTES = 10 * 1024 * 1024;
-const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-
 export function SettingsView() {
   const [account, setAccount] = useState<AccountSettings | null>(null);
   const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
   const [requesting, setRequesting] = useState(false);
+  const [showRecruiterForm, setShowRecruiterForm] = useState(false);
   const [companyProfile, setCompanyProfile] =
     useState<CompanyProfileValue>(createEmptyCompanyProfile);
   const [error, setError] = useState<string | null>(null);
@@ -77,33 +70,6 @@ export function SettingsView() {
       active = false;
     };
   }, []);
-
-  async function uploadAvatar(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    if (!AVATAR_TYPES.includes(file.type)) {
-      setError('Avatar must be JPEG, PNG, or WebP.');
-      return;
-    }
-    if (file.size > MAX_AVATAR_BYTES) {
-      setError('Avatar must not exceed 10 MB.');
-      return;
-    }
-    setUploading(true);
-    setError(null);
-    try {
-      const formData = new FormData();
-      formData.append('file', file);
-      const result = await apiUpload<{ avatarUrl: string }>('/api/account/avatar', formData);
-      setAccount((current) => (current ? { ...current, avatarUrl: result.avatarUrl } : current));
-      updateAuthUser({ avatarUrl: result.avatarUrl });
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to upload avatar.');
-    } finally {
-      setUploading(false);
-    }
-  }
 
   async function requestRecruiter(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -141,7 +107,6 @@ export function SettingsView() {
       </Alert>
     );
 
-  const initials = account.email.slice(0, 2).toUpperCase();
   const recruiter = account.roles.includes('RECRUITER');
   const pendingRecruiter = account.recruiterRequest?.status === 'PENDING';
 
@@ -160,44 +125,13 @@ export function SettingsView() {
       <Card>
         <CardHeader>
           <CardTitle>Account</CardTitle>
-          <CardDescription>
-            Your avatar is stored as one Discord attachment and served directly from its CDN URL.
-          </CardDescription>
+          <CardDescription>Account identity and email verification status.</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-5 sm:grid-cols-[auto_1fr] sm:items-center">
-          <Avatar size="lg" className="size-20">
-            {account.avatarUrl ? (
-              <AvatarImage src={account.avatarUrl} alt="Account avatar" />
-            ) : null}
-            <AvatarFallback className="text-lg">{initials}</AvatarFallback>
-          </Avatar>
-          <div className="grid gap-4">
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="font-medium">{account.email}</span>
-              <Badge variant={account.emailVerified ? 'secondary' : 'outline'}>
-                {account.emailVerified ? 'Email verified' : 'Email unverified'}
-              </Badge>
-            </div>
-            <Field>
-              <FieldLabel htmlFor="avatar">Avatar</FieldLabel>
-              <Input
-                id="avatar"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                disabled={uploading}
-                onChange={uploadAvatar}
-              />
-              <FieldDescription>
-                JPEG, PNG, or WebP. Maximum 10 MB. Upload is not chunked.
-              </FieldDescription>
-            </Field>
-            {uploading ? (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Spinner />
-                Uploading avatar
-              </div>
-            ) : null}
-          </div>
+        <CardContent className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-medium">{account.email}</span>
+          <Badge variant={account.emailVerified ? 'secondary' : 'outline'}>
+            {account.emailVerified ? 'Email verified' : 'Email unverified'}
+          </Badge>
         </CardContent>
       </Card>
       <Card>
@@ -242,10 +176,13 @@ export function SettingsView() {
                 </div>
               ) : null}
             </div>
-          ) : (
+          ) : showRecruiterForm ? (
             <form className="grid gap-5" onSubmit={requestRecruiter}>
               <CompanyProfileFields value={companyProfile} onChange={setCompanyProfile} required />
-              <div className="flex justify-end border-t pt-4">
+              <div className="flex justify-end gap-2 border-t pt-4">
+                <Button type="button" variant="outline" onClick={() => setShowRecruiterForm(false)}>
+                  Cancel
+                </Button>
                 <Button type="submit" disabled={requesting}>
                   {requesting ? (
                     <>
@@ -253,11 +190,15 @@ export function SettingsView() {
                       Requesting
                     </>
                   ) : (
-                    'Request recruiter access'
+                    'Submit recruiter request'
                   )}
                 </Button>
               </div>
             </form>
+          ) : (
+            <Button type="button" onClick={() => setShowRecruiterForm(true)}>
+              Request recruiter access
+            </Button>
           )}
         </CardContent>
       </Card>
