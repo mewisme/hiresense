@@ -115,6 +115,9 @@ test('public discovery works anonymously on desktop without Base UI warnings', a
   await page.getByRole('button', { name: 'Open HireSense' }).click();
   await expect(page).toHaveURL(/\/login\?returnTo=%2F$/);
   await expect(page.getByRole('tab', { name: 'Sign in' })).toBeVisible();
+  await page
+    .getByLabel('Email')
+    .evaluate((element) => element.dispatchEvent(new Event('keydown', { bubbles: true })));
   await page.getByRole('tab', { name: 'Create account' }).click();
   await expect(page).toHaveURL(/\/login\?returnTo=%2F&mode=register$/);
   await expect(page.getByLabel('Account type')).toHaveCount(0);
