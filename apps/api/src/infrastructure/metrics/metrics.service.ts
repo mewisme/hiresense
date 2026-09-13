@@ -11,6 +11,7 @@ const EXTERNAL_PROVIDER_FAILURE_LABELS = [
 const QUEUE_JOB_LABELS = ['queue', 'job_type', 'result'] as const;
 const QUEUE_RETRY_LABELS = ['queue', 'job_type'] as const;
 const QUEUE_STATE_LABELS = ['queue', 'state'] as const;
+const DATABASE_QUERY_LABELS = ['operation'] as const;
 const HTTP_DURATION_BUCKETS_SECONDS = [
   0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
 ];
@@ -87,6 +88,15 @@ export class MetricsService {
     labelNames: ['queue'],
     registers: [this.registry],
   });
+  private readonly databaseQueryDuration = new Histogram({
+    name: 'hiresense_api_database_query_duration_seconds',
+    help: 'Latency of explicitly instrumented heavy PostgreSQL query paths.',
+    labelNames: DATABASE_QUERY_LABELS,
+    buckets: [
+      0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5,
+    ],
+    registers: [this.registry],
+  });
 
   observeHttpRequest(metric: HttpRequestMetric) {
     const labels = {
@@ -123,6 +133,10 @@ export class MetricsService {
 
   observeWorkerRetry(queue: string, jobType: string) {
     this.workerRetries.inc({ queue, job_type: jobType });
+  }
+
+  observeDatabaseQuery(operation: string, durationSeconds: number) {
+    this.databaseQueryDuration.observe({ operation }, durationSeconds);
   }
 
   setQueueSnapshot(

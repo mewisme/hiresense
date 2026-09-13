@@ -2,6 +2,7 @@ import type { EmbeddingProfileIdentity, EmbeddingTask } from '@hiresense/types';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../database/prisma.service';
+import { MetricsService } from '../metrics/metrics.service';
 import type {
   EmbeddingOwner,
   EmbeddingRecordRef,
@@ -11,7 +12,10 @@ import type {
 
 @Injectable()
 export class EmbeddingRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly metrics: MetricsService,
+  ) {}
 
   async findCurrentByIdentityHashes(
     identityHashes: readonly string[],
@@ -79,7 +83,9 @@ export class EmbeddingRepository {
     documentIds: readonly bigint[],
   ): Promise<EmbeddingSimilarityMatch[]> {
     if (queryIds.length === 0 || documentIds.length === 0) return [];
-    return this.prisma.$queryRaw<EmbeddingSimilarityMatch[]>(Prisma.sql`
+    const startedAt = performance.now();
+    try {
+      return await this.prisma.$queryRaw<EmbeddingSimilarityMatch[]>(Prisma.sql`
       WITH ranked AS (
         SELECT
           q.source_key AS query_source_key,
@@ -106,5 +112,11 @@ export class EmbeddingRepository {
       WHERE rank = 1
       ORDER BY query_source_key
     `);
+    } finally {
+      this.metrics.observeDatabaseQuery(
+        'embedding_cosine_match',
+        (performance.now() - startedAt) / 1000,
+      );
+    }
   }
 }

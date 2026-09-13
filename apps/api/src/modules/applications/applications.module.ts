@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { MetricsModule } from '../../infrastructure/metrics/metrics.module';
 import { AuthModule } from '../auth/auth.module';
 import { FilesModule } from '../files/files.module';
 import { ApplicationsController } from './applications.controller';
@@ -13,7 +14,7 @@ import { ApplicationsRepository } from './repositories/applications.repository';
 import { RecruitmentStagesRepository } from './repositories/recruitment-stages.repository';
 
 @Module({
-  imports: [AuthModule, FilesModule],
+  imports: [AuthModule, FilesModule, MetricsModule],
   controllers: [
     ApplicationsController,
     CandidateApplicationsController,

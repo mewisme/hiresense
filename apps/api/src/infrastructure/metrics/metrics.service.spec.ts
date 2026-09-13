@@ -63,4 +63,15 @@ describe('MetricsService', () => {
     );
     expect(output).not.toContain('runId');
   });
+
+  it('exports low-cardinality heavy database query latency', async () => {
+    const service = new MetricsService();
+    service.observeDatabaseQuery('embedding_cosine_match', 0.042);
+    const output = await service.render();
+    expect(output).toContain(
+      'hiresense_api_database_query_duration_seconds_bucket',
+    );
+    expect(output).toContain('operation="embedding_cosine_match"');
+    expect(output).not.toContain('applicationId');
+  });
 });

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { MetricsService } from '../../../infrastructure/metrics/metrics.service';
 import type { ApplicationSource } from '../types/application-source.type';
 
 type DbClient = PrismaService | Prisma.TransactionClient;
@@ -62,7 +63,10 @@ export type RecruiterApplicationListRecord = Prisma.ApplicationGetPayload<{
 
 @Injectable()
 export class ApplicationsRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly metrics: MetricsService,
+  ) {}
 
   findById(id: bigint, db: DbClient = this.prisma) {
     return db.application.findUnique({ where: { id } });
@@ -228,8 +232,10 @@ export class ApplicationsRepository {
       : Prisma.sql``;
     const scoreDirection =
       query.sortDirection === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
-    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
-      Prisma.sql`
+    const startedAt = performance.now();
+    try {
+      const rows = await db.$queryRaw<Array<{ id: bigint }>>(
+        Prisma.sql`
         WITH ranked AS (
           SELECT
             a.id,
@@ -270,8 +276,14 @@ export class ApplicationsRepository {
         LIMIT ${query.take}
         OFFSET ${query.skip}
       `,
-    );
-    return rows.map((row) => row.id);
+      );
+      return rows.map((row) => row.id);
+    } finally {
+      this.metrics.observeDatabaseQuery(
+        'recruiter_application_ranking',
+        (performance.now() - startedAt) / 1000,
+      );
+    }
   }
 
   findRecruiterOwnedByPublicIdWithDetail(
