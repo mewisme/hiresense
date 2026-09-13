@@ -23,6 +23,16 @@ describe('rateLimitConfig', () => {
     });
   });
 
+  it('caps email verification delivery below the Resend free daily quota', () => {
+    expect(rateLimitConfig().rateLimit.emailVerification).toEqual({
+      cooldownMs: 60000,
+      emailHourlyLimit: 5,
+      emailDailyLimit: 10,
+      ipHourlyLimit: 10,
+      globalDailyLimit: 80,
+    });
+  });
+
   it('supports deployment overrides', () => {
     process.env.EXPENSIVE_OPERATION_RATE_LIMIT_MAX = '7';
     process.env.EXPENSIVE_OPERATION_RATE_LIMIT_TTL_MS = '30000';

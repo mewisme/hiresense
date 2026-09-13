@@ -27,12 +27,15 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('register')
-  register(@Body() dto: RegisterDto): Promise<{
+  register(
+    @Body() dto: RegisterDto,
+    @Ip() ipAddress: string,
+  ): Promise<{
     email: string;
     verificationRequired: true;
     emailSent: boolean;
   }> {
-    return this.authService.register(dto);
+    return this.authService.register(dto, { ipAddress });
   }
 
   @Post('verify-email')
@@ -43,8 +46,11 @@ export class AuthController {
 
   @Post('resend-verification')
   @HttpCode(HttpStatus.OK)
-  resendVerification(@Body() dto: ResendVerificationDto) {
-    return this.authService.resendVerification(dto.email);
+  resendVerification(
+    @Body() dto: ResendVerificationDto,
+    @Ip() ipAddress: string,
+  ) {
+    return this.authService.resendVerification(dto.email, ipAddress);
   }
 
   @Post('login')

@@ -24,7 +24,7 @@ describe('AuthService registration', () => {
       ),
     };
     const usersService = {
-      findByEmail: jest.fn(async () => null),
+      findByEmail: jest.fn(async () => null as typeof user | null),
       createIdentity: jest.fn(async () => user),
     };
     const sessionsRepository = {};
@@ -35,6 +35,7 @@ describe('AuthService registration', () => {
     const passwordService = { hash: jest.fn(async () => 'hash') };
     const tokenService = {};
     const emailService = { send: jest.fn(async () => undefined) };
+    const limiter = { allow: jest.fn(async () => true) };
     const configService = {
       getOrThrow: jest.fn((key: string) => {
         if (key === 'email.verificationTtlHours') return 24;
@@ -50,6 +51,7 @@ describe('AuthService registration', () => {
       passwordService as never,
       tokenService as never,
       emailService as never,
+      limiter as never,
       configService as never,
     );
 
@@ -67,6 +69,7 @@ describe('AuthService registration', () => {
       },
       tx,
     );
+    expect(limiter.allow).toHaveBeenCalledWith(user.email, undefined);
     expect(result).toEqual({
       email: user.email,
       verificationRequired: true,
@@ -86,5 +89,17 @@ describe('AuthService registration', () => {
       }),
       tx,
     );
+
+    prisma.$transaction.mockClear();
+    authTokensRepository.invalidate.mockClear();
+    emailService.send.mockClear();
+    usersService.findByEmail.mockResolvedValue(user);
+    limiter.allow.mockResolvedValue(false);
+    await expect(
+      service.resendVerification(user.email, '127.0.0.1'),
+    ).resolves.toEqual({ sent: true });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(authTokensRepository.invalidate).not.toHaveBeenCalled();
+    expect(emailService.send).not.toHaveBeenCalled();
   });
 });

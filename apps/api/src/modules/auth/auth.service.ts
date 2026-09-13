@@ -17,6 +17,7 @@ import type { LoginDto } from './dto/login.dto';
 import type { RegisterDto } from './dto/register.dto';
 import { AuthSessionsRepository } from './repositories/auth-sessions.repository';
 import { AuthTokensRepository } from './repositories/auth-tokens.repository';
+import { EmailVerificationRateLimitService } from './services/email-verification-rate-limit.service';
 import { PasswordService } from './services/password.service';
 import { TokenService } from './services/token.service';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
@@ -41,10 +42,14 @@ export class AuthService {
     private readonly passwordService: PasswordService,
     private readonly tokenService: TokenService,
     private readonly emailService: EmailService,
+    private readonly emailVerificationRateLimitService: EmailVerificationRateLimitService,
     private readonly configService: ConfigService,
   ) {}
 
-  async register(dto: RegisterDto): Promise<{
+  async register(
+    dto: RegisterDto,
+    metadata: Pick<RequestMetadata, 'ipAddress'> = {},
+  ): Promise<{
     email: string;
     verificationRequired: true;
     emailSent: boolean;
@@ -70,15 +75,20 @@ export class AuthService {
       const verification = await this.createEmailVerificationToken(user.id, tx);
       return { user, verification };
     });
-    let emailSent = true;
-    try {
-      await this.sendVerificationEmail(
-        created.user,
-        created.verification.rawToken,
-        created.verification.tokenHash,
-      );
-    } catch {
-      emailSent = false;
+    let emailSent = await this.emailVerificationRateLimitService.allow(
+      created.user.email,
+      metadata.ipAddress,
+    );
+    if (emailSent) {
+      try {
+        await this.sendVerificationEmail(
+          created.user,
+          created.verification.rawToken,
+          created.verification.tokenHash,
+        );
+      } catch {
+        emailSent = false;
+      }
     }
     return { email: created.user.email, verificationRequired: true, emailSent };
   }
@@ -147,9 +157,16 @@ export class AuthService {
     return { verified: true as const };
   }
 
-  async resendVerification(email: string) {
+  async resendVerification(email: string, ipAddress?: string) {
     const user = await this.usersService.findByEmail(email);
     if (!user || user.status !== 'PENDING_VERIFICATION' || user.emailVerifiedAt)
+      return { sent: true as const };
+    if (
+      !(await this.emailVerificationRateLimitService.allow(
+        user.email,
+        ipAddress,
+      ))
+    )
       return { sent: true as const };
     const verification = await this.prisma.$transaction((tx) =>
       this.createEmailVerificationToken(user.id, tx),
