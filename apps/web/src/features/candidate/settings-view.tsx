@@ -16,6 +16,12 @@ import { Field, FieldDescription, FieldLabel } from '@hiresense/ui/components/fi
 import { Input } from '@hiresense/ui/components/input';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
+import {
+  CompanyProfileFields,
+  createEmptyCompanyProfile,
+  toCompanyProfilePayload,
+} from '@/features/recruiter/company-profile-fields';
+import type { CompanyProfileValue } from '@/features/recruiter/types';
 import { apiRequest, apiUpload, updateAuthUser } from '@/lib/api-client';
 
 interface AccountSettings {
@@ -24,7 +30,20 @@ interface AccountSettings {
   emailVerified: boolean;
   avatarUrl: string | null;
   roles: string[];
-  recruiterRequest: { id: string; status: string; createdAt: string } | null;
+  recruiterRequest: {
+    id: string;
+    status: string;
+    createdAt: string;
+    company: {
+      name: string;
+      description: string;
+      websiteUrl: string;
+      headquartersAddress: string;
+      companySizeMin: number;
+      companySizeMax: number;
+      industries: string[];
+    } | null;
+  } | null;
 }
 
 const MAX_AVATAR_BYTES = 10 * 1024 * 1024;
@@ -35,6 +54,8 @@ export function SettingsView() {
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [requesting, setRequesting] = useState(false);
+  const [companyProfile, setCompanyProfile] =
+    useState<CompanyProfileValue>(createEmptyCompanyProfile);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -84,13 +105,18 @@ export function SettingsView() {
     }
   }
 
-  async function requestRecruiter() {
+  async function requestRecruiter(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (companyProfile.industries.length === 0) {
+      setError('Add at least one company industry.');
+      return;
+    }
     setRequesting(true);
     setError(null);
     try {
       const recruiterRequest = await apiRequest<AccountSettings['recruiterRequest']>(
         '/api/account/recruiter-request',
-        { method: 'POST' },
+        { method: 'POST', body: JSON.stringify(toCompanyProfilePayload(companyProfile)) },
       );
       setAccount((current) => (current ? { ...current, recruiterRequest } : current));
     } catch (reason) {
@@ -182,29 +208,56 @@ export function SettingsView() {
             tools.
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-wrap items-center justify-between gap-3">
-          <div className="text-sm">
-            {recruiter
-              ? 'Recruiter access is active.'
-              : pendingRecruiter
-                ? 'Recruiter access request is pending.'
-                : 'Your account currently has candidate access.'}
-          </div>
+        <CardContent>
           {recruiter ? (
-            <Badge>Recruiter</Badge>
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span>Recruiter access is active.</span>
+              <Badge>Recruiter</Badge>
+            </div>
           ) : pendingRecruiter ? (
-            <Badge variant="secondary">Pending</Badge>
+            <div className="grid gap-4">
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <span>Recruiter access request is pending.</span>
+                <Badge variant="secondary">Pending</Badge>
+              </div>
+              {account.recruiterRequest?.company ? (
+                <div className="grid gap-2 rounded-lg border p-4 text-sm">
+                  <div className="font-medium">{account.recruiterRequest.company.name}</div>
+                  <div className="text-muted-foreground">
+                    {account.recruiterRequest.company.description}
+                  </div>
+                  <div>{account.recruiterRequest.company.websiteUrl}</div>
+                  <div>{account.recruiterRequest.company.headquartersAddress}</div>
+                  <div>
+                    {account.recruiterRequest.company.companySizeMin}–
+                    {account.recruiterRequest.company.companySizeMax} employees
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {account.recruiterRequest.company.industries.map((industry) => (
+                      <Badge key={industry} variant="outline">
+                        {industry}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
           ) : (
-            <Button onClick={requestRecruiter} disabled={requesting}>
-              {requesting ? (
-                <>
-                  <Spinner />
-                  Requesting
-                </>
-              ) : (
-                'Request recruiter access'
-              )}
-            </Button>
+            <form className="grid gap-5" onSubmit={requestRecruiter}>
+              <CompanyProfileFields value={companyProfile} onChange={setCompanyProfile} required />
+              <div className="flex justify-end border-t pt-4">
+                <Button type="submit" disabled={requesting}>
+                  {requesting ? (
+                    <>
+                      <Spinner />
+                      Requesting
+                    </>
+                  ) : (
+                    'Request recruiter access'
+                  )}
+                </Button>
+              </div>
+            </form>
           )}
         </CardContent>
       </Card>

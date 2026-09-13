@@ -48,9 +48,11 @@ export function toCompanyProfilePayload(value: CompanyProfileValue) {
 export function CompanyProfileFields({
   value,
   onChange,
+  required = false,
 }: {
   value: CompanyProfileValue;
   onChange: (value: CompanyProfileValue) => void;
+  required?: boolean;
 }) {
   function set<K extends keyof CompanyProfileValue>(key: K, next: CompanyProfileValue[K]) {
     onChange({ ...value, [key]: next });
@@ -72,6 +74,7 @@ export function CompanyProfileFields({
         <Textarea
           id="companyDescription"
           rows={4}
+          required={required}
           value={value.description}
           onChange={(event) => set('description', event.target.value)}
         />
@@ -82,6 +85,7 @@ export function CompanyProfileFields({
           id="companyWebsite"
           type="url"
           placeholder="https://example.com"
+          required={required}
           value={value.websiteUrl}
           onChange={(event) => set('websiteUrl', event.target.value)}
         />
@@ -91,6 +95,7 @@ export function CompanyProfileFields({
         <Textarea
           id="companyHeadquarters"
           rows={3}
+          required={required}
           value={value.headquartersAddress}
           onChange={(event) => set('headquartersAddress', event.target.value)}
         />
@@ -102,6 +107,7 @@ export function CompanyProfileFields({
             id="companySizeMin"
             type="number"
             min={1}
+            required={required}
             value={value.companySizeMin}
             onChange={(event) => set('companySizeMin', event.target.value)}
           />
@@ -112,6 +118,7 @@ export function CompanyProfileFields({
             id="companySizeMax"
             type="number"
             min={1}
+            required={required}
             value={value.companySizeMax}
             onChange={(event) => set('companySizeMax', event.target.value)}
           />
@@ -119,6 +126,7 @@ export function CompanyProfileFields({
       </div>
       <IndustryInput
         values={value.industries}
+        required={required}
         onChange={(industries) => set('industries', industries)}
       />
     </FieldGroup>
@@ -128,9 +136,11 @@ export function CompanyProfileFields({
 function IndustryInput({
   values,
   onChange,
+  required,
 }: {
   values: string[];
   onChange: (values: string[]) => void;
+  required: boolean;
 }) {
   const [draft, setDraft] = useState('');
 
@@ -147,7 +157,7 @@ function IndustryInput({
       <FieldLabel htmlFor="companyIndustry">Industries</FieldLabel>
       <FieldDescription>
         Add every relevant industry. HireSense supports multi-industry companies and is not limited
-        to technology roles.
+        to technology roles.{required ? ' At least one industry is required.' : ''}
       </FieldDescription>
       <div className="flex flex-col gap-2 sm:flex-row">
         <Input

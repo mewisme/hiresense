@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Get,
   Post,
@@ -11,6 +12,7 @@ import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { AccountService } from './account.service';
+import { RequestRecruiterAccessDto } from './dto/request-recruiter-access.dto';
 
 const AVATAR_MAX_BYTES = 10 * 1024 * 1024;
 
@@ -40,7 +42,10 @@ export class AccountController {
 
   @Post('recruiter-request')
   @Auth('CANDIDATE')
-  requestRecruiter(@CurrentUser() user: AuthenticatedUser) {
-    return this.accountService.requestRecruiter(user.id);
+  requestRecruiter(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: RequestRecruiterAccessDto,
+  ) {
+    return this.accountService.requestRecruiter(user.id, dto);
   }
 }

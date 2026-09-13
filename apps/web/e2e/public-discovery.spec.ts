@@ -342,5 +342,45 @@ test('candidate login returns to the canonical public job with private apply con
   await expect(page.locator('main').getByText(CANDIDATE_EMAIL, { exact: true })).toBeVisible();
   await expect(page.getByLabel('Avatar')).toBeVisible();
   await expect(page.getByText('Recruiter access', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Company name')).toBeVisible();
+  await expect(page.getByLabel('Description')).toHaveAttribute('required', '');
+  await expect(page.getByLabel('Website')).toHaveAttribute('required', '');
+  await expect(page.getByLabel('Headquarters address')).toHaveAttribute('required', '');
+  await expect(page.getByLabel('Company size minimum')).toHaveAttribute('required', '');
+  await expect(page.getByLabel('Company size maximum')).toHaveAttribute('required', '');
+  await expect(page.getByText('At least one industry is required.')).toBeVisible();
+
+  const recruiterCompany = {
+    name: 'HireSense QA Company',
+    description: 'Company profile submitted with recruiter access request.',
+    websiteUrl: 'https://example.com',
+    headquartersAddress: 'Ho Chi Minh City, Vietnam',
+    companySizeMin: 10,
+    companySizeMax: 50,
+    industries: ['Software'],
+  };
+  await page.route('**/api/account/recruiter-request', async (route) => {
+    expect(route.request().postDataJSON()).toEqual(recruiterCompany);
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 'request-qa',
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        company: recruiterCompany,
+      }),
+    });
+  });
+  await page.getByLabel('Company name').fill(recruiterCompany.name);
+  await page.getByLabel('Description').fill(recruiterCompany.description);
+  await page.getByLabel('Website').fill(recruiterCompany.websiteUrl);
+  await page.getByLabel('Headquarters address').fill(recruiterCompany.headquartersAddress);
+  await page.getByLabel('Company size minimum').fill(String(recruiterCompany.companySizeMin));
+  await page.getByLabel('Company size maximum').fill(String(recruiterCompany.companySizeMax));
+  await page.getByLabel('Industries').fill(recruiterCompany.industries[0]!);
+  await page.getByRole('button', { name: 'Add' }).click();
+  await page.getByRole('button', { name: 'Request recruiter access' }).click();
+  await expect(page.getByText('Recruiter access request is pending.')).toBeVisible();
+  await expect(page.getByText(recruiterCompany.name)).toBeVisible();
   expect(issues).toEqual([]);
 });

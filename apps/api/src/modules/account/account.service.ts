@@ -8,6 +8,7 @@ import { Readable } from 'node:stream';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { FileStorageService } from '../files/file-storage.service';
 import { UsersService } from '../users/users.service';
+import type { RequestRecruiterAccessDto } from './dto/request-recruiter-access.dto';
 
 const AVATAR_MAX_BYTES = 10 * 1024 * 1024;
 const AVATAR_EXTENSIONS: Record<string, string> = {
@@ -40,6 +41,7 @@ export class AccountService {
         ? {
             id: recruiterRequest.publicId,
             status: recruiterRequest.status,
+            company: this.getRecruiterCompanyData(recruiterRequest.requestData),
             createdAt: recruiterRequest.createdAt,
           }
         : null,
@@ -90,23 +92,47 @@ export class AccountService {
     return { avatarUrl: stored.url };
   }
 
-  async requestRecruiter(userId: bigint) {
+  async requestRecruiter(userId: bigint, dto: RequestRecruiterAccessDto) {
     const user = await this.usersService.findById(userId);
     if (user.userRoles.some(({ role }) => role.code === 'RECRUITER'))
       throw new ConflictException('Account is already a recruiter');
 
+    const requestData = {
+      company: {
+        name: dto.name,
+        description: dto.description,
+        websiteUrl: dto.websiteUrl,
+        headquartersAddress: dto.headquartersAddress,
+        companySizeMin: dto.companySizeMin,
+        companySizeMax: dto.companySizeMax,
+        industries: dto.industries,
+      },
+    };
     const pending = await this.prisma.roleRequest.findFirst({
       where: { userId, roleCode: 'RECRUITER', status: 'PENDING' },
     });
-    const request =
-      pending ??
-      (await this.prisma.roleRequest.create({
-        data: { userId, roleCode: 'RECRUITER' },
-      }));
+    const request = pending
+      ? await this.prisma.roleRequest.update({
+          where: { id: pending.id },
+          data: { requestData, updatedAt: new Date() },
+        })
+      : await this.prisma.roleRequest.create({
+          data: { userId, roleCode: 'RECRUITER', requestData },
+        });
     return {
       id: request.publicId,
       status: request.status,
+      company: this.getRecruiterCompanyData(request.requestData),
       createdAt: request.createdAt,
     };
+  }
+
+  private getRecruiterCompanyData(value: unknown) {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      return null;
+    const company = (value as { company?: unknown }).company;
+    return company && typeof company === 'object' && !Array.isArray(company)
+      ? company
+      : null;
   }
 }
