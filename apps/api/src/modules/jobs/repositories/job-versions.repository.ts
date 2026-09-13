@@ -45,6 +45,9 @@ export interface UpdateDraftJobVersionInput {
 
 export interface PublicJobVersionsQuery {
   q?: string;
+  companyId?: string;
+  industryId?: string;
+  location?: string;
   employmentType?: string;
   workplaceType?: string;
   skillId?: string;
@@ -191,13 +194,13 @@ export class JobVersionsRepository {
   }
 
   findPublicCurrentVersions(
-    versionIds: bigint[],
     query: PublicJobVersionsQuery,
     db: DbClient = this.prisma,
   ) {
     return db.jobVersion.findMany({
-      where: this.createPublicWhere(versionIds, query),
+      where: this.createPublicWhere(query),
       include: {
+        job: { include: { company: true } },
         locations: { orderBy: { ordinal: 'asc' } },
         skills: {
           include: { skill: true },
@@ -238,12 +241,11 @@ export class JobVersionsRepository {
   }
 
   countPublicCurrentVersions(
-    versionIds: bigint[],
     query: PublicJobVersionsQuery,
     db: DbClient = this.prisma,
   ) {
     return db.jobVersion.count({
-      where: this.createPublicWhere(versionIds, query),
+      where: this.createPublicWhere(query),
     });
   }
 
@@ -348,13 +350,37 @@ export class JobVersionsRepository {
   }
 
   private createPublicWhere(
-    versionIds: bigint[],
     query: PublicJobVersionsQuery,
   ): Prisma.JobVersionWhereInput {
+    const location = query.location?.trim();
     return {
-      id: { in: versionIds },
       versionStatus: 'PUBLISHED',
       publishedAt: { not: null },
+      job: {
+        status: 'PUBLISHED',
+        deletedAt: null,
+        company: {
+          ...(query.companyId ? { publicId: query.companyId } : {}),
+          status: 'ACTIVE',
+          deletedAt: null,
+          ...(query.industryId
+            ? {
+                industries: {
+                  some: {
+                    industry: { publicId: query.industryId, isActive: true },
+                  },
+                },
+              }
+            : {}),
+        },
+      },
+      jobs_jobs_current_published_version_id_idTojob_versions: {
+        some: {
+          status: 'PUBLISHED',
+          deletedAt: null,
+          company: { status: 'ACTIVE', deletedAt: null },
+        },
+      },
       AND: [
         {
           OR: [
@@ -387,7 +413,48 @@ export class JobVersionsRepository {
                       mode: 'insensitive' as const,
                     },
                   },
+                  {
+                    job: {
+                      company: {
+                        name: {
+                          contains: query.q,
+                          mode: 'insensitive' as const,
+                        },
+                      },
+                    },
+                  },
                 ],
+              },
+            ]
+          : []),
+        ...(location
+          ? [
+              {
+                locations: {
+                  some: {
+                    OR: [
+                      {
+                        displayName: {
+                          contains: location,
+                          mode: 'insensitive' as const,
+                        },
+                      },
+                      {
+                        city: {
+                          contains: location,
+                          mode: 'insensitive' as const,
+                        },
+                      },
+                      {
+                        region: {
+                          contains: location,
+                          mode: 'insensitive' as const,
+                        },
+                      },
+                      { countryCode: { equals: location.toUpperCase() } },
+                    ],
+                  },
+                },
               },
             ]
           : []),

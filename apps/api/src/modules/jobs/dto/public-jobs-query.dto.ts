@@ -23,6 +23,18 @@ export class PublicJobsQueryDto {
   companyId?: string;
 
   @IsOptional()
+  @IsPublicId()
+  industryId?: string;
+
+  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim() || undefined : value,
+  )
+  @IsString()
+  @MaxLength(100)
+  location?: string;
+
+  @IsOptional()
   @Transform(({ value }) =>
     typeof value === 'string' ? value.trim() || undefined : value,
   )

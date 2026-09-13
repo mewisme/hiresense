@@ -11,29 +11,14 @@ export class PublicJobsService {
   ) {}
 
   async list(query: PublicJobsQueryDto) {
-    const jobs = await this.jobsRepository.findPublicPublished(query.companyId);
-    const jobsByVersionId = new Map<bigint, (typeof jobs)[number]>();
-    const versionIds: bigint[] = [];
-
-    for (const job of jobs) {
-      if (!job.currentPublishedVersionId) continue;
-      versionIds.push(job.currentPublishedVersionId);
-      jobsByVersionId.set(job.currentPublishedVersionId, job);
-    }
-
     const page = query.page;
     const limit = query.limit;
     const skip = (page - 1) * limit;
-
-    if (versionIds.length === 0) {
-      return {
-        items: [],
-        pagination: { page, limit, total: 0, totalPages: 0 },
-      };
-    }
-
     const versionQuery = {
       q: query.q,
+      companyId: query.companyId,
+      industryId: query.industryId,
+      location: query.location,
       employmentType: query.employmentType,
       workplaceType: query.workplaceType,
       skillId: query.skillId,
@@ -43,23 +28,12 @@ export class PublicJobsService {
     };
 
     const [versions, total] = await Promise.all([
-      this.jobVersionsRepository.findPublicCurrentVersions(
-        versionIds,
-        versionQuery,
-      ),
-      this.jobVersionsRepository.countPublicCurrentVersions(
-        versionIds,
-        versionQuery,
-      ),
+      this.jobVersionsRepository.findPublicCurrentVersions(versionQuery),
+      this.jobVersionsRepository.countPublicCurrentVersions(versionQuery),
     ]);
 
-    const items = versions.flatMap((version) => {
-      const job = jobsByVersionId.get(version.id);
-      return job ? [{ job, version }] : [];
-    });
-
     return {
-      items,
+      items: versions.map((version) => ({ job: version.job, version })),
       pagination: {
         page,
         limit,

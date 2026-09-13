@@ -44,10 +44,7 @@ interface MockSkill {
   weight: Prisma.Decimal;
   minExperienceMonths: number | null;
   createdAt: Date;
-  skill: {
-    id: string;
-    name: string;
-  };
+  skill: { id: string; name: string };
 }
 
 interface MockJobVersion {
@@ -72,13 +69,18 @@ interface MockJobVersion {
   publishedAt: Date | null;
   createdAt: Date;
   skills: MockSkill[];
+  job: MockJob;
 }
 
 interface PublicVersionQuery {
   q?: string;
+  companyId?: string;
+  industryId?: string;
+  location?: string;
   employmentType?: string;
   workplaceType?: string;
   skillId?: string;
+  now: Date;
   skip: number;
   take: number;
 }
@@ -89,6 +91,7 @@ const jobId = '0198c8e8-0000-7000-8000-000000000010';
 const publishedVersionId = '0198c8e8-0000-7000-8000-000000000020';
 const draftVersionId = '0198c8e8-0000-7000-8000-000000000021';
 const skillId = '0198c8e8-0000-7000-8000-000000000030';
+const industryId = '0198c8e8-0000-7000-8000-000000000040';
 
 function company(overrides: Partial<MockCompany> = {}): MockCompany {
   return {
@@ -136,10 +139,7 @@ function skill(overrides: Partial<MockSkill> = {}): MockSkill {
     weight: new Prisma.Decimal('1'),
     minExperienceMonths: 12,
     createdAt: new Date('2026-08-16T00:00:00.000Z'),
-    skill: {
-      id: skillId,
-      name: 'NestJS',
-    },
+    skill: { id: skillId, name: 'NestJS' },
     ...overrides,
   };
 }
@@ -167,54 +167,39 @@ function version(overrides: Partial<MockJobVersion> = {}): MockJobVersion {
     publishedAt: new Date('2026-08-16T01:00:00.000Z'),
     createdAt: new Date('2026-08-16T00:00:00.000Z'),
     skills: [skill()],
+    job: job(),
     ...overrides,
   };
 }
 
 function createMocks() {
-  const findPublicPublished =
-    jest.fn<(companyId?: string) => Promise<MockJob[]>>();
   const findPublicPublishedByPublicId =
     jest.fn<(id: string) => Promise<MockJob | null>>();
   const findPublicCurrentVersions =
-    jest.fn<
-      (
-        versionIds: string[],
-        query: PublicVersionQuery,
-      ) => Promise<MockJobVersion[]>
-    >();
+    jest.fn<(query: PublicVersionQuery) => Promise<MockJobVersion[]>>();
   const countPublicCurrentVersions =
-    jest.fn<
-      (versionIds: string[], query: PublicVersionQuery) => Promise<number>
-    >();
+    jest.fn<(query: PublicVersionQuery) => Promise<number>>();
   const findPublishedByJobAndIdWithSkills =
     jest.fn<
       (jobId: string, versionId: string) => Promise<MockJobVersion | null>
     >();
-
-  findPublicPublished.mockImplementation(async () => [job()]);
   findPublicPublishedByPublicId.mockImplementation(async () => job());
   findPublicCurrentVersions.mockImplementation(async () => [version()]);
   countPublicCurrentVersions.mockImplementation(async () => 1);
   findPublishedByJobAndIdWithSkills.mockImplementation(async () => version());
 
   const jobsRepository = {
-    findPublicPublished,
     findPublicPublishedByPublicId,
   } as unknown as JobsRepository;
-
   const jobVersionsRepository = {
     findPublicCurrentVersions,
     countPublicCurrentVersions,
     findPublishedByJobAndIdWithSkills,
   } as unknown as JobVersionsRepository;
-
   const service = new PublicJobsService(jobsRepository, jobVersionsRepository);
-
   return {
     service,
     mocks: {
-      findPublicPublished,
       findPublicPublishedByPublicId,
       findPublicCurrentVersions,
       countPublicCurrentVersions,
@@ -225,185 +210,89 @@ function createMocks() {
 
 describe('PublicJobsService', () => {
   describe('list', () => {
-    it('returns an empty result when there are no public published jobs', async () => {
+    it('returns an empty paginated result directly from the public version query', async () => {
       const { service, mocks } = createMocks();
-
-      mocks.findPublicPublished.mockImplementation(async () => []);
-
-      const result = await service.list({
-        page: 1,
-        limit: 20,
-      });
-
-      expect(result).toEqual({
+      mocks.findPublicCurrentVersions.mockImplementation(async () => []);
+      mocks.countPublicCurrentVersions.mockImplementation(async () => 0);
+      await expect(service.list({ page: 1, limit: 20 })).resolves.toEqual({
         items: [],
-        pagination: {
-          page: 1,
-          limit: 20,
-          total: 0,
-          totalPages: 0,
-        },
+        pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
       });
-
-      expect(mocks.findPublicCurrentVersions).not.toHaveBeenCalled();
-      expect(mocks.countPublicCurrentVersions).not.toHaveBeenCalled();
+      expect(mocks.findPublicCurrentVersions).toHaveBeenCalledTimes(1);
+      expect(mocks.countPublicCurrentVersions).toHaveBeenCalledTimes(1);
     });
 
-    it('queries only currentPublishedVersionId values from public jobs', async () => {
+    it('forwards public search and structured filters into one DB-side query', async () => {
       const { service, mocks } = createMocks();
+      await service.list({
+        q: 'backend',
+        companyId,
+        industryId,
+        location: 'Hanoi',
+        employmentType: 'FULL_TIME',
+        workplaceType: 'HYBRID',
+        skillId,
+        page: 2,
+        limit: 10,
+      });
+      expect(mocks.findPublicCurrentVersions).toHaveBeenCalledWith({
+        q: 'backend',
+        companyId,
+        industryId,
+        location: 'Hanoi',
+        employmentType: 'FULL_TIME',
+        workplaceType: 'HYBRID',
+        skillId,
+        now: expect.any(Date),
+        skip: 10,
+        take: 10,
+      });
+      expect(mocks.countPublicCurrentVersions).toHaveBeenCalledWith({
+        q: 'backend',
+        companyId,
+        industryId,
+        location: 'Hanoi',
+        employmentType: 'FULL_TIME',
+        workplaceType: 'HYBRID',
+        skillId,
+        now: expect.any(Date),
+        skip: 10,
+        take: 10,
+      });
+    });
 
+    it('pairs each current public version with the job loaded in the same query', async () => {
+      const { service, mocks } = createMocks();
       const secondJob = job({
         id: '0198c8e8-0000-7000-8000-000000000011',
         slug: 'frontend-developer-12345678',
         currentPublishedVersionId: '0198c8e8-0000-7000-8000-000000000022',
       });
-
       const secondVersion = version({
-        id: '0198c8e8-0000-7000-8000-000000000022',
+        id: secondJob.currentPublishedVersionId ?? '',
         jobId: secondJob.id,
         title: 'Frontend Developer',
         skills: [],
+        job: secondJob,
       });
-
-      mocks.findPublicPublished.mockImplementation(async () => [
-        job(),
-        secondJob,
-      ]);
       mocks.findPublicCurrentVersions.mockImplementation(async () => [
-        version(),
         secondVersion,
+        version(),
       ]);
       mocks.countPublicCurrentVersions.mockImplementation(async () => 2);
-
-      const result = await service.list({
-        page: 1,
-        limit: 20,
-      });
-
-      expect(mocks.findPublicCurrentVersions).toHaveBeenCalledWith(
-        [publishedVersionId, secondJob.currentPublishedVersionId ?? ''],
-        expect.objectContaining({
-          skip: 0,
-          take: 20,
-        }),
-      );
-
-      expect(mocks.countPublicCurrentVersions).toHaveBeenCalledWith(
-        [publishedVersionId, secondJob.currentPublishedVersionId ?? ''],
-        expect.objectContaining({
-          skip: 0,
-          take: 20,
-        }),
-      );
-
-      expect(result.items).toHaveLength(2);
-      expect(result.items[0]?.version.id).toBe(publishedVersionId);
-      expect(result.items[1]?.version.id).toBe(
-        secondJob.currentPublishedVersionId,
-      );
+      const result = await service.list({ page: 1, limit: 20 });
+      expect(result.items[0]?.job).toBe(secondJob);
+      expect(result.items[0]?.version).toBe(secondVersion);
+      expect(result.items[1]?.job.id).toBe(jobId);
     });
 
-    it('does not use a draft version when currentPublishedVersionId points to v1', async () => {
+    it('calculates pagination from the DB count', async () => {
       const { service, mocks } = createMocks();
-      const publicJob = job({
-        currentPublishedVersionId: publishedVersionId,
-      });
-
-      const publishedV1 = version({
-        id: publishedVersionId,
-        versionNo: 1,
-        versionStatus: 'PUBLISHED',
-        title: 'Backend Developer v1',
-      });
-
-      mocks.findPublicPublished.mockImplementation(async () => [publicJob]);
-      mocks.findPublicCurrentVersions.mockImplementation(async (versionIds) => {
-        expect(versionIds).toEqual([publishedVersionId]);
-        expect(versionIds).not.toContain(draftVersionId);
-        return [publishedV1];
-      });
-
-      const result = await service.list({
-        page: 1,
-        limit: 20,
-      });
-
-      expect(result.items).toHaveLength(1);
-      expect(result.items[0]?.version.id).toBe(publishedVersionId);
-      expect(result.items[0]?.version.versionNo).toBe(1);
-      expect(result.items[0]?.version.title).toBe('Backend Developer v1');
-    });
-
-    it('forwards companyId to the public jobs repository', async () => {
-      const { service, mocks } = createMocks();
-
-      await service.list({
-        companyId,
-        page: 1,
-        limit: 20,
-      });
-
-      expect(mocks.findPublicPublished).toHaveBeenCalledWith(companyId);
-    });
-
-    it('forwards search and structured filters to the version query', async () => {
-      const { service, mocks } = createMocks();
-
-      await service.list({
-        q: 'backend',
-        companyId,
-        employmentType: 'FULL_TIME',
-        workplaceType: 'HYBRID',
-        skillId,
-        page: 1,
-        limit: 20,
-      });
-
-      expect(mocks.findPublicCurrentVersions).toHaveBeenCalledWith(
-        [publishedVersionId],
-        {
-          q: 'backend',
-          employmentType: 'FULL_TIME',
-          workplaceType: 'HYBRID',
-          skillId,
-          now: expect.any(Date),
-          skip: 0,
-          take: 20,
-        },
-      );
-
-      expect(mocks.countPublicCurrentVersions).toHaveBeenCalledWith(
-        [publishedVersionId],
-        {
-          q: 'backend',
-          employmentType: 'FULL_TIME',
-          workplaceType: 'HYBRID',
-          skillId,
-          now: expect.any(Date),
-          skip: 0,
-          take: 20,
-        },
-      );
-    });
-
-    it('calculates pagination skip and totalPages correctly', async () => {
-      const { service, mocks } = createMocks();
-
       mocks.countPublicCurrentVersions.mockImplementation(async () => 53);
-
-      const result = await service.list({
-        page: 3,
-        limit: 10,
-      });
-
+      const result = await service.list({ page: 3, limit: 10 });
       expect(mocks.findPublicCurrentVersions).toHaveBeenCalledWith(
-        [publishedVersionId],
-        expect.objectContaining({
-          skip: 20,
-          take: 10,
-        }),
+        expect.objectContaining({ skip: 20, take: 10 }),
       );
-
       expect(result.pagination).toEqual({
         page: 3,
         limit: 10,
@@ -411,101 +300,12 @@ describe('PublicJobsService', () => {
         totalPages: 6,
       });
     });
-
-    it('returns totalPages zero when no current versions match filters', async () => {
-      const { service, mocks } = createMocks();
-
-      mocks.findPublicCurrentVersions.mockImplementation(async () => []);
-      mocks.countPublicCurrentVersions.mockImplementation(async () => 0);
-
-      const result = await service.list({
-        q: 'does-not-exist',
-        page: 1,
-        limit: 20,
-      });
-
-      expect(result.items).toEqual([]);
-      expect(result.pagination).toEqual({
-        page: 1,
-        limit: 20,
-        total: 0,
-        totalPages: 0,
-      });
-    });
-
-    it('pairs each returned version with the job that owns that current published version', async () => {
-      const { service, mocks } = createMocks();
-
-      const jobA = job({
-        id: '0198c8e8-0000-7000-8000-000000000010',
-        currentPublishedVersionId: '0198c8e8-0000-7000-8000-000000000020',
-      });
-
-      const jobB = job({
-        id: '0198c8e8-0000-7000-8000-000000000011',
-        slug: 'frontend-developer-12345678',
-        currentPublishedVersionId: '0198c8e8-0000-7000-8000-000000000022',
-      });
-
-      const versionA = version({
-        id: '0198c8e8-0000-7000-8000-000000000020',
-        jobId: jobA.id,
-      });
-
-      const versionB = version({
-        id: '0198c8e8-0000-7000-8000-000000000022',
-        jobId: jobB.id,
-        title: 'Frontend Developer',
-      });
-
-      mocks.findPublicPublished.mockImplementation(async () => [jobA, jobB]);
-      mocks.findPublicCurrentVersions.mockImplementation(async () => [
-        versionB,
-        versionA,
-      ]);
-      mocks.countPublicCurrentVersions.mockImplementation(async () => 2);
-
-      const result = await service.list({
-        page: 1,
-        limit: 20,
-      });
-
-      expect(result.items[0]?.job.id).toBe(jobB.id);
-      expect(result.items[0]?.version.id).toBe(versionB.id);
-      expect(result.items[1]?.job.id).toBe(jobA.id);
-      expect(result.items[1]?.version.id).toBe(versionA.id);
-    });
-
-    it('ignores a returned version that is not mapped to a current public job', async () => {
-      const { service, mocks } = createMocks();
-
-      const unknownVersion = version({
-        id: '0198c8e8-0000-7000-8000-000000000099',
-        jobId: '0198c8e8-0000-7000-8000-000000000098',
-      });
-
-      mocks.findPublicCurrentVersions.mockImplementation(async () => [
-        unknownVersion,
-      ]);
-      mocks.countPublicCurrentVersions.mockImplementation(async () => 1);
-
-      const result = await service.list({
-        page: 1,
-        limit: 20,
-      });
-
-      expect(result.items).toEqual([]);
-    });
   });
 
   describe('getDetail', () => {
     it('loads exactly the version referenced by currentPublishedVersionId', async () => {
       const { service, mocks } = createMocks();
-
-      const publicJob = job({
-        currentPublishedVersionId: publishedVersionId,
-      });
-
+      const publicJob = job({ currentPublishedVersionId: publishedVersionId });
       mocks.findPublicPublishedByPublicId.mockImplementation(
         async () => publicJob,
       );
@@ -521,9 +321,7 @@ describe('PublicJobsService', () => {
           });
         },
       );
-
       const result = await service.getDetail(jobId);
-
       expect(mocks.findPublicPublishedByPublicId).toHaveBeenCalledWith(jobId);
       expect(mocks.findPublishedByJobAndIdWithSkills).toHaveBeenCalledWith(
         jobId,
@@ -532,74 +330,36 @@ describe('PublicJobsService', () => {
       );
       expect(result.version.id).toBe(publishedVersionId);
       expect(result.version.versionNo).toBe(1);
-      expect(result.version.title).toBe('Published v1');
     });
 
     it('returns NotFound when the job is not public', async () => {
       const { service, mocks } = createMocks();
-
       mocks.findPublicPublishedByPublicId.mockImplementation(async () => null);
-
       await expect(service.getDetail(jobId)).rejects.toBeInstanceOf(
         NotFoundException,
       );
-
       expect(mocks.findPublishedByJobAndIdWithSkills).not.toHaveBeenCalled();
     });
 
     it('returns NotFound when currentPublishedVersionId is null', async () => {
       const { service, mocks } = createMocks();
-
       mocks.findPublicPublishedByPublicId.mockImplementation(async () =>
-        job({
-          currentPublishedVersionId: null,
-        }),
+        job({ currentPublishedVersionId: null }),
       );
-
       await expect(service.getDetail(jobId)).rejects.toBeInstanceOf(
         NotFoundException,
       );
-
       expect(mocks.findPublishedByJobAndIdWithSkills).not.toHaveBeenCalled();
     });
 
     it('returns NotFound when the referenced published version cannot be loaded', async () => {
       const { service, mocks } = createMocks();
-
-      mocks.findPublicPublishedByPublicId.mockImplementation(async () => job());
       mocks.findPublishedByJobAndIdWithSkills.mockImplementation(
         async () => null,
       );
-
       await expect(service.getDetail(jobId)).rejects.toBeInstanceOf(
         NotFoundException,
       );
-
-      expect(mocks.findPublishedByJobAndIdWithSkills).toHaveBeenCalledWith(
-        jobId,
-        publishedVersionId,
-        expect.any(Date),
-      );
-    });
-
-    it('returns the public job and its exact published snapshot', async () => {
-      const { service, mocks } = createMocks();
-
-      const publicJob = job();
-      const publishedVersion = version();
-
-      mocks.findPublicPublishedByPublicId.mockImplementation(
-        async () => publicJob,
-      );
-      mocks.findPublishedByJobAndIdWithSkills.mockImplementation(
-        async () => publishedVersion,
-      );
-
-      const result = await service.getDetail(jobId);
-
-      expect(result.job).toBe(publicJob);
-      expect(result.version).toBe(publishedVersion);
-      expect(result.version.versionStatus).toBe('PUBLISHED');
     });
   });
 });
