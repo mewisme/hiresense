@@ -84,6 +84,7 @@ function toRankingResponse(application: RecruiterApplicationListRecord) {
     | 'NO_MATCH_RESULT'
     | 'INCOMPATIBLE_PIPELINE'
     | 'MATCH_INCOMPLETE'
+    | 'STALE_JOB_VERSION'
     | 'STALE_RESUME_PARSE'
     | 'COMPONENT_UNAVAILABLE'
     | 'COMPONENT_UNKNOWN'
@@ -94,6 +95,8 @@ function toRankingResponse(application: RecruiterApplicationListRecord) {
       warnings.push('INCOMPATIBLE_PIPELINE');
     if (run.status !== 'SUCCEEDED' || run.overallScore == null)
       warnings.push('MATCH_INCOMPLETE');
+    if (run.jobVersionId !== application.jobVersionId)
+      warnings.push('STALE_JOB_VERSION');
     if (!latestParseRunId || run.resumeParseRunId !== latestParseRunId)
       warnings.push('STALE_RESUME_PARSE');
     for (const component of run.components) {
@@ -118,6 +121,7 @@ function toRankingResponse(application: RecruiterApplicationListRecord) {
       warning === 'NO_MATCH_RESULT' ||
       warning === 'INCOMPATIBLE_PIPELINE' ||
       warning === 'MATCH_INCOMPLETE' ||
+      warning === 'STALE_JOB_VERSION' ||
       warning === 'STALE_RESUME_PARSE',
   );
   return {
@@ -131,7 +135,24 @@ function toRankingResponse(application: RecruiterApplicationListRecord) {
     pipelineVersion: run?.pipelineVersion.semanticVersion ?? null,
     completedAt: run?.completedAt ?? null,
     warnings,
+    evidenceSummary:
+      run && !blocking ? toRequiredSkillEvidenceSummary(run) : null,
   };
+}
+
+function toRequiredSkillEvidenceSummary(
+  run: NonNullable<RecruiterApplicationListRecord['currentMatchRun']>,
+) {
+  const summary = { matched: 0, partial: 0, missing: 0, unknown: 0, total: 0 };
+  for (const result of run.skillResults) {
+    if (!result.jobVersionSkill.isRequired) continue;
+    summary.total += 1;
+    if (result.status === 'MATCHED') summary.matched += 1;
+    else if (result.status === 'PARTIAL') summary.partial += 1;
+    else if (result.status === 'MISSING') summary.missing += 1;
+    else summary.unknown += 1;
+  }
+  return { requiredSkills: summary };
 }
 
 export function toRecruiterApplicationDetailResponse(

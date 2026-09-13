@@ -114,6 +114,12 @@ function record(
       components: [
         { componentCode: 'SKILL_SEMANTIC', details: { status: 'SCORED' } },
       ],
+      skillResults: [
+        { status: 'MATCHED', jobVersionSkill: { isRequired: true } },
+        { status: 'PARTIAL', jobVersionSkill: { isRequired: true } },
+        { status: 'MISSING', jobVersionSkill: { isRequired: true } },
+        { status: 'MATCHED', jobVersionSkill: { isRequired: false } },
+      ],
     },
     ...overrides,
   } as RecruiterApplicationListRecord;
@@ -130,17 +136,39 @@ describe('toRecruiterApplicationListItemResponse', () => {
       pipelineVersion: '2.0.0',
       completedAt: NOW,
       warnings: [],
+      evidenceSummary: {
+        requiredSkills: {
+          matched: 1,
+          partial: 1,
+          missing: 1,
+          unknown: 0,
+          total: 3,
+        },
+      },
     });
   });
 
-  it('marks a previous resume parse result stale and unrankable', () => {
-    const value = record();
-    value.currentMatchRun!.resumeParseRunId = 99n;
-    const response = toRecruiterApplicationListItemResponse(value);
-    expect(response.ranking).toMatchObject({
+  it('marks stale immutable matching inputs unrankable', () => {
+    const staleResume = record();
+    staleResume.currentMatchRun!.resumeParseRunId = 99n;
+    expect(
+      toRecruiterApplicationListItemResponse(staleResume).ranking,
+    ).toMatchObject({
       rankable: false,
       score: null,
       warnings: ['STALE_RESUME_PARSE'],
+      evidenceSummary: null,
+    });
+
+    const staleJob = record();
+    staleJob.currentMatchRun!.jobVersionId = 99n;
+    expect(
+      toRecruiterApplicationListItemResponse(staleJob).ranking,
+    ).toMatchObject({
+      rankable: false,
+      score: null,
+      warnings: ['STALE_JOB_VERSION'],
+      evidenceSummary: null,
     });
   });
 

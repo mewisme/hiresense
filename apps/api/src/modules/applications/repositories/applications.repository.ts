@@ -53,6 +53,12 @@ const recruiterApplicationListInclude = {
       completedAt: true,
       pipelineVersion: { select: { code: true, semanticVersion: true } },
       components: { select: { componentCode: true, details: true } },
+      skillResults: {
+        select: {
+          status: true,
+          jobVersionSkill: { select: { isRequired: true } },
+        },
+      },
     },
   },
 } satisfies Prisma.ApplicationInclude;
