@@ -41,6 +41,7 @@ import {
   DropdownMenuTrigger,
 } from '@hiresense/ui/components/dropdown-menu';
 import { Separator } from '@hiresense/ui/components/separator';
+import { toast } from '@hiresense/ui/components/toast';
 import {
   Sidebar,
   SidebarContent,
@@ -56,7 +57,7 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from '@hiresense/ui/components/sidebar';
-import { clearAuthSession, useAuthSession } from '@/lib/api-client';
+import { logout, useAuthSession } from '@/lib/api-client';
 
 type AppRole = 'candidate' | 'recruiter' | 'admin';
 
@@ -205,9 +206,18 @@ function AccountMenu({ role }: { role: AppRole }) {
   const email = session?.user.email ?? roleLabel;
   const initials = email.slice(0, 2).toUpperCase();
 
-  function signOut() {
-    clearAuthSession();
-    router.push('/login');
+  async function signOut() {
+    try {
+      await logout();
+    } catch (error) {
+      toast.add({
+        type: 'error',
+        title: 'Server session could not be revoked',
+        description: error instanceof Error ? error.message : 'You were signed out on this device.',
+      });
+    } finally {
+      router.push('/login');
+    }
   }
 
   return (
@@ -215,7 +225,13 @@ function AccountMenu({ role }: { role: AppRole }) {
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<SidebarMenuButton size="lg" className="aria-expanded:bg-muted" />}
+            render={
+              <SidebarMenuButton
+                size="lg"
+                className="aria-expanded:bg-muted"
+                aria-label="Open account menu"
+              />
+            }
           >
             <Avatar size="sm">
               {session?.user.avatarUrl ? (
@@ -252,7 +268,7 @@ function AccountMenu({ role }: { role: AppRole }) {
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={signOut}>
+            <DropdownMenuItem variant="destructive" onClick={() => void signOut()}>
               <LogOut />
               Sign out
             </DropdownMenuItem>

@@ -112,6 +112,14 @@ export function clearAuthSession() {
   notifyAuthListeners();
 }
 
+export async function logout() {
+  try {
+    await apiRequest<void>('/api/auth/logout', { method: 'POST' });
+  } finally {
+    clearAuthSession();
+  }
+}
+
 async function parseError(response: Response) {
   let body: ApiErrorBody | null = null;
   try {

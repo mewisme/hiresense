@@ -103,3 +103,56 @@ describe('AuthService registration', () => {
     expect(emailService.send).not.toHaveBeenCalled();
   });
 });
+
+describe('AuthService logout', () => {
+  it('revokes the current session and prevents refresh reuse', async () => {
+    const sessionsRepository = {
+      revoke: jest.fn(async () => undefined),
+      findByPublicIdWithUser: jest.fn(async () => ({
+        id: 7n,
+        publicId: 'session-public',
+        refreshTokenHash: 'refresh-hash',
+        revokedAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
+        user: {
+          publicId: 'user-public',
+          status: 'ACTIVE',
+          userRoles: [],
+          avatarUrl: null,
+        },
+      })),
+    };
+    const tokenService = {
+      verifyRefreshToken: jest.fn(async () => ({
+        sub: 'user-public',
+        sid: 'session-public',
+      })),
+    };
+    const service = new AuthService(
+      {} as never,
+      {} as never,
+      sessionsRepository as never,
+      {} as never,
+      {} as never,
+      tokenService as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const user = {
+      id: 1n,
+      publicId: 'user-public',
+      sessionId: 7n,
+      sessionPublicId: 'session-public',
+      email: 'candidate@example.com',
+      roles: ['CANDIDATE'] as const,
+    };
+
+    await service.logout(user);
+
+    expect(sessionsRepository.revoke).toHaveBeenCalledWith(7n, 1n);
+    await expect(
+      service.refresh({ refreshToken: 'refresh-token' }),
+    ).rejects.toThrow('Invalid or expired refresh token');
+  });
+});

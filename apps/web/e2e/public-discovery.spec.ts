@@ -391,5 +391,18 @@ test('candidate login returns to the canonical public job with private apply con
   await page.getByRole('button', { name: 'Submit recruiter request' }).click();
   await expect(page.getByText('Recruiter access request is pending.')).toBeVisible();
   await expect(page.getByText(recruiterCompany.name)).toBeVisible();
+
+  let logoutCalled = false;
+  await page.route('**/api/auth/logout', async (route) => {
+    logoutCalled = true;
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().headers().authorization).toMatch(/^Bearer /);
+    await route.fulfill({ status: 204 });
+  });
+  await page.getByRole('button', { name: 'Open account menu' }).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  expect(logoutCalled).toBe(true);
+  expect(await page.evaluate(() => localStorage.getItem('hiresense.auth'))).toBeNull();
   expect(issues).toEqual([]);
 });
