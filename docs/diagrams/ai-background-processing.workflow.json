@@ -1,0 +1,32 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": { "title": "Xử lý AI bất đồng bộ", "quality_profile": "showcase", "output": "docs/diagrams/ai-background-processing.workflow.html" },
+  "lanes": [
+    { "id": "api_lane", "label": "NestJS API" },
+    { "id": "queue_lane", "label": "Valkey / BullMQ" },
+    { "id": "worker_lane", "label": "NestJS Worker" },
+    { "id": "ai_lane", "label": "FastAPI AI" }
+  ],
+  "mainPath": ["request", "run", "enqueue", "consume", "infer", "persist"],
+  "nodes": [
+    { "id": "request", "lane": "api_lane", "col": 0, "type": "external", "label": "Yêu cầu xử lý", "sublabel": "resume parse / job intelligence", "width": 138 },
+    { "id": "run", "lane": "api_lane", "col": 1, "type": "database", "label": "Tạo durable run", "sublabel": "PENDING + pipeline identity", "width": 138 },
+    { "id": "enqueue", "lane": "queue_lane", "col": 2, "type": "messagebus", "label": "Enqueue", "sublabel": "AiJobPayloadV1", "width": 132 },
+    { "id": "consume", "lane": "worker_lane", "col": 3, "type": "backend", "label": "Worker consume", "sublabel": "retry + correlation", "width": 132 },
+    { "id": "infer", "lane": "ai_lane", "col": 4, "type": "backend", "label": "FastAPI xử lý", "sublabel": "parse / extract / model", "width": 132 },
+    { "id": "persist", "lane": "worker_lane", "col": 5, "type": "database", "label": "Persist kết quả", "sublabel": "SUCCEEDED / FAILED", "width": 132 }
+  ],
+  "edges": [
+    { "id": "e1", "from": "request", "to": "run", "role": "main", "variant": "emphasis" },
+    { "id": "e2", "from": "run", "to": "enqueue", "role": "main", "label": "runId + requestId" },
+    { "id": "e3", "from": "enqueue", "to": "consume", "role": "async", "label": "BullMQ job", "variant": "emphasis" },
+    { "id": "e4", "from": "consume", "to": "infer", "role": "main", "label": "HTTP + x-request-id" },
+    { "id": "e5", "from": "infer", "to": "persist", "role": "return", "label": "structured result", "variant": "emphasis" },
+    { "id": "retry", "from": "consume", "to": "enqueue", "role": "return", "label": "retry khi retryable", "variant": "dashed" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "Durability", "items": ["Run được tạo trước khi enqueue", "Queue message không phải nguồn sự thật của product state"] },
+    { "dot": "amber", "title": "Recovery", "items": ["Worker retry theo cấu hình BullMQ", "Lỗi không retryable kết thúc run bằng error metadata"] }
+  ]
+}

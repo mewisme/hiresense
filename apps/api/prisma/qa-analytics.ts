@@ -12,10 +12,10 @@ async function main() {
   });
   try {
     const recruiter = await prisma.user.findUniqueOrThrow({
-      where: { email: 'recruiter@demo.hiresense.local' },
+      where: { email: 'recruiter@hiresense.life' },
     });
     const candidate = await prisma.user.findUniqueOrThrow({
-      where: { email: 'candidate@demo.hiresense.local' },
+      where: { email: 'candidate@hiresense.life' },
       include: { candidateProfile: true },
     });
     if (!candidate.candidateProfile)

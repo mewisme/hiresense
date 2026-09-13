@@ -4,10 +4,11 @@
 
 After `pnpm prisma:migrate` + `pnpm prisma:seed`:
 
-| Role      | Email                            | Password       |
-| --------- | -------------------------------- | -------------- |
-| Recruiter | `recruiter@demo.hiresense.local` | `Password123!` |
-| Candidate | `candidate@demo.hiresense.local` | `Password123!` |
+| Role      | Email                      | Password       |
+| --------- | -------------------------- | -------------- |
+| Admin     | `admin@hiresense.life`     | `Password123!` |
+| Recruiter | `recruiter@hiresense.life` | `Password123!` |
+| Candidate | `candidate@hiresense.life` | `Password123!` |
 
 Seeded company slug: `hiresense-demo`
 Seeded published job slug: `fullstack-engineer`
@@ -15,6 +16,20 @@ Seeded resume: **Demo CV** (synthetic parse results + application in Applied sta
 Synthetic CV/JD source files: `apps/api/test/fixtures/demo/`
 
 The seed is deterministic and idempotent. Playwright reseeds before the desktop checkpoint suite.
+
+## Market seed apply
+
+Crawler snapshots live under `.local/seed/market/raw/` and can be reapplied after a database recreation:
+
+```bash
+pnpm prisma:migrate
+pnpm prisma:seed
+pnpm seed:market:apply
+```
+
+`seed:market:apply` regenerates normalized market data and imports all valid jobs by default. A job is accepted only when it has a stable `externalCompanyId` and a matching raw company snapshot. Imported companies are normal HireSense companies; if a company has no active manager, `admin@hiresense.life` becomes its `OWNER`. Existing active company memberships are preserved, so reapplying market data never takes management back from a recruiter.
+
+The local import manifest is only a synchronization cache. A matching manifest hash does not skip a job unless the corresponding published job also exists in the current database, so stale database IDs in the manifest are safe after dropping/recreating PostgreSQL. Repeated apply runs reuse stable `mkt-<externalCompanyId>` and `mkt-<externalJobId>` identities and only create a new job version when normalized source content changes.
 
 ## Script (matches Playwright happy path)
 

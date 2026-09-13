@@ -223,4 +223,31 @@ describe('EmbeddingPersistenceService', () => {
     );
     expect(result).toHaveLength(2);
   });
+
+  it('chunks embedding requests into timeout-safe batches', async () => {
+    const { service, embed, persistManyOwners } = createService();
+    const entries = Array.from({ length: 65 }, (_, index) => ({
+      owner: {
+        sourceType: 'JOB_VERSION' as const,
+        jobVersionId: BigInt(index + 1),
+        resumeParseRunId: null,
+      },
+      unit: {
+        sourceKey: 'recommendation:job-context',
+        granularity: 'RECOMMENDATION_CONTEXT',
+        text: `Job ${index + 1}`,
+      },
+    }));
+    const result = await service.ensureMany(
+      entries,
+      'retrieval_document',
+      profile,
+    );
+    expect(embed).toHaveBeenCalledTimes(3);
+    expect(embed.mock.calls[0]![0].texts).toHaveLength(32);
+    expect(embed.mock.calls[1]![0].texts).toHaveLength(32);
+    expect(embed.mock.calls[2]![0].texts).toHaveLength(1);
+    expect(persistManyOwners).toHaveBeenCalledTimes(1);
+    expect(result).toHaveLength(65);
+  });
 });

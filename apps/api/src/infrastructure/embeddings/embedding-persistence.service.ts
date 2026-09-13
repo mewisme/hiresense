@@ -11,6 +11,8 @@ import {
   type PersistEmbeddingWithOwnerInput,
 } from './embedding.types';
 
+const EMBEDDING_REQUEST_BATCH_SIZE = 32;
+
 export interface EmbeddingUnitWithOwner {
   owner: EmbeddingOwner;
   unit: EmbeddingUnit;
@@ -49,19 +51,17 @@ export class EmbeddingPersistenceService {
       (item) => !existingByIdentity.has(item.identityHash),
     );
     if (missing.length > 0) {
-      const response = await this.aiClient.embed({
-        texts: missing.map((item) => item.unit.text),
+      const embeddings = await this.embedTexts(
+        missing.map((item) => item.unit.text),
         task,
-      });
-      this.assertSameProfile(profile, response.profile);
-      if (response.task !== task)
-        throw new InternalServerErrorException('Embedding task mismatch');
+        profile,
+      );
       const persisted = await this.repository.persist(
         owner,
         task,
         profile,
         missing.map((item, index) => {
-          const embedding = response.embeddings[index];
+          const embedding = embeddings[index];
           if (!embedding || embedding.inputHash !== item.sourceHash)
             throw new InternalServerErrorException(
               'Embedding input hash mismatch',
@@ -111,16 +111,14 @@ export class EmbeddingPersistenceService {
       (item) => !existingByIdentity.has(item.identityHash),
     );
     if (missing.length > 0) {
-      const response = await this.aiClient.embed({
-        texts: missing.map((item) => item.unit.text),
+      const embeddings = await this.embedTexts(
+        missing.map((item) => item.unit.text),
         task,
-      });
-      this.assertSameProfile(profile, response.profile);
-      if (response.task !== task)
-        throw new InternalServerErrorException('Embedding task mismatch');
+        profile,
+      );
       const persistEntries: PersistEmbeddingWithOwnerInput[] = missing.map(
         (item, index) => {
-          const embedding = response.embeddings[index];
+          const embedding = embeddings[index];
           if (!embedding || embedding.inputHash !== item.sourceHash)
             throw new InternalServerErrorException(
               'Embedding input hash mismatch',
@@ -168,6 +166,29 @@ export class EmbeddingPersistenceService {
     documentIds: readonly bigint[],
   ) {
     return this.repository.findCosineSimilaritiesForQuery(queryId, documentIds);
+  }
+
+  private async embedTexts(
+    texts: readonly string[],
+    task: EmbeddingTask,
+    profile: EmbeddingProfileIdentity,
+  ) {
+    const embeddings: Array<{ inputHash: string; vector: number[] }> = [];
+    for (
+      let index = 0;
+      index < texts.length;
+      index += EMBEDDING_REQUEST_BATCH_SIZE
+    ) {
+      const response = await this.aiClient.embed({
+        texts: texts.slice(index, index + EMBEDDING_REQUEST_BATCH_SIZE),
+        task,
+      });
+      this.assertSameProfile(profile, response.profile);
+      if (response.task !== task)
+        throw new InternalServerErrorException('Embedding task mismatch');
+      embeddings.push(...response.embeddings);
+    }
+    return embeddings;
   }
 
   private assertSameProfile(

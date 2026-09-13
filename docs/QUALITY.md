@@ -25,6 +25,6 @@ Not part of the automated V1 gate yet:
 
 ## Privacy note
 
-Demo fixtures use synthetic names/emails (`*.demo.hiresense.local`). Do not commit real CVs or PII into `apps/api/test/fixtures/`.
+Demo fixtures use synthetic names/emails under `@hiresense.life`. Do not commit real CVs or PII into `apps/api/test/fixtures/`.
 
 See also [`SECURITY.md`](./SECURITY.md).

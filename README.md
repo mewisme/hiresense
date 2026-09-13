@@ -115,8 +115,9 @@ For production-style deployments use `pnpm prisma:migrate` (runs `prisma migrate
 
 Demo accounts (password `Password123!`):
 
-- `recruiter@demo.hiresense.local`
-- `candidate@demo.hiresense.local`
+- `admin@hiresense.life`
+- `recruiter@hiresense.life`
+- `candidate@hiresense.life`
 
 Seed provisions a synthetic **Demo CV**, parsed structured rows, published Full-stack Engineer job, and an Applied-stage application ready for recruiter-triggered analysis. Source fixtures live under `apps/api/test/fixtures/demo/`.
 

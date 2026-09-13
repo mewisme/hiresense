@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Kiến trúc hệ thống HireSense",
+    "quality_profile": "showcase",
+    "output": "docs/diagrams/hiresense-system.architecture.html",
+    "viewBox": [1100, 720]
+  },
+  "components": [
+    { "id": "users", "type": "external", "label": "Người dùng", "sublabel": "candidate / recruiter / admin", "pos": [30, 330], "size": [120, 64] },
+    { "id": "web", "type": "frontend", "label": "Next.js Web", "sublabel": "App Router :3000", "pos": [200, 330], "size": [120, 64] },
+    { "id": "api", "type": "backend", "label": "NestJS API", "sublabel": "domain orchestration :4000", "pos": [370, 330], "size": [130, 68] },
+    { "id": "postgres", "type": "database", "label": "PostgreSQL + pgvector", "sublabel": "durable state + vectors", "pos": [570, 110], "size": [150, 68] },
+    { "id": "valkey", "type": "messagebus", "label": "Valkey", "sublabel": "BullMQ + rate limit", "pos": [570, 330], "size": [120, 64] },
+    { "id": "worker", "type": "backend", "label": "NestJS Worker", "sublabel": "AI jobs :4100", "pos": [760, 330], "size": [130, 64] },
+    { "id": "ai", "type": "backend", "label": "FastAPI AI", "sublabel": "parse + embeddings + semantic :8000", "pos": [940, 330], "size": [130, 68] }
+  ],
+  "connections": [
+    { "id": "user_web", "from": "users", "to": "web", "label": "HTTPS", "variant": "emphasis", "labelDy": -24 },
+    { "id": "web_api", "from": "web", "to": "api", "label": "REST", "variant": "emphasis", "labelDy": -24 },
+    { "id": "api_db", "from": "api", "to": "postgres", "label": "Prisma SQL", "labelAt": [545, 235] },
+    { "id": "api_queue", "from": "api", "to": "valkey", "label": "enqueue + throttle", "labelDy": 28 },
+    { "id": "queue_worker", "from": "valkey", "to": "worker", "label": "BullMQ jobs", "variant": "emphasis", "labelDy": -24 },
+    { "id": "worker_db", "from": "worker", "to": "postgres", "label": "run results", "labelAt": [800, 215] },
+    { "id": "worker_ai", "from": "worker", "to": "ai", "label": "AI HTTP + x-request-id", "variant": "emphasis", "labelDy": 28 }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "Runtime", "items": ["Next.js phục vụ giao diện; NestJS sở hữu auth, domain và persistence", "Worker xử lý công việc AI bất đồng bộ qua BullMQ", "FastAPI sở hữu parsing, embedding và semantic primitives"] },
+    { "dot": "emerald", "title": "State", "items": ["PostgreSQL là nguồn dữ liệu bền vững và lưu EmbeddingRecord bằng pgvector", "Valkey chỉ giữ queue, coordination và rate-limit state", "AI result được version hóa thay vì ghi đè lịch sử thành công"] }
+  ]
+}

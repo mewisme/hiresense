@@ -4,8 +4,8 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client';
 
 const PASSWORD = 'Password123!';
-const ADMIN_EMAIL = 'admin@qa.hiresense.local';
-const TARGET_EMAIL = 'admin-target@qa.hiresense.local';
+const ADMIN_EMAIL = 'qa-admin@hiresense.life';
+const TARGET_EMAIL = 'qa-admin-target@hiresense.life';
 
 async function upsertQaUser(
   prisma: PrismaClient,

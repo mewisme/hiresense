@@ -29,7 +29,7 @@ function normalizeSkillName(value: string): string {
 async function upsertUser(
   prisma: PrismaClient,
   email: string,
-  roleCode: 'CANDIDATE' | 'RECRUITER',
+  roleCode: 'ADMIN' | 'CANDIDATE' | 'RECRUITER',
   passwordHash: string,
 ) {
   const role = await prisma.role.findUniqueOrThrow({
@@ -98,15 +98,16 @@ async function main() {
       });
     }
 
+    await upsertUser(prisma, 'admin@hiresense.life', 'ADMIN', passwordHash);
     const recruiter = await upsertUser(
       prisma,
-      'recruiter@demo.hiresense.local',
+      'recruiter@hiresense.life',
       'RECRUITER',
       passwordHash,
     );
     const candidate = await upsertUser(
       prisma,
-      'candidate@demo.hiresense.local',
+      'candidate@hiresense.life',
       'CANDIDATE',
       passwordHash,
     );
@@ -490,8 +491,9 @@ async function main() {
     });
 
     console.log('Demo seed ready.');
-    console.log('  recruiter@demo.hiresense.local / Password123!');
-    console.log('  candidate@demo.hiresense.local / Password123!');
+    console.log('  admin@hiresense.life / Password123!');
+    console.log('  recruiter@hiresense.life / Password123!');
+    console.log('  candidate@hiresense.life / Password123!');
     console.log('  company slug: hiresense-demo');
     console.log('  published job slug: fullstack-engineer');
     console.log(`  browser QA application: ${application.id}`);

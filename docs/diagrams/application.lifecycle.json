@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "diagram_type": "lifecycle",
+  "meta": { "title": "Lifecycle hồ sơ ứng tuyển", "quality_profile": "showcase", "output": "docs/diagrams/application.lifecycle.html", "viewBox": [900, 700] },
+  "lanes": [
+    { "id": "main", "label": "Recruitment stages" },
+    { "id": "terminal", "label": "Terminal outcomes" }
+  ],
+  "states": [
+    { "id": "applied", "type": "start", "label": "Applied", "sublabel": "application created", "lane": "main", "col": 0, "step": "01" },
+    { "id": "screening", "type": "active", "label": "Screening", "sublabel": "recruiter review", "lane": "main", "col": 1, "step": "02" },
+    { "id": "interview", "type": "active", "label": "Interview", "sublabel": "scheduled interview", "lane": "main", "col": 2, "step": "03" },
+    { "id": "decision", "type": "decision", "label": "Decision", "sublabel": "human decision", "lane": "main", "col": 3, "step": "04" },
+    { "id": "hired", "type": "success", "label": "Hired", "sublabel": "terminal success", "lane": "main", "col": 4, "step": "05" },
+    { "id": "rejected", "type": "failure", "label": "Rejected", "sublabel": "terminal outcome", "lane": "terminal", "col": 1, "tag": "human" }
+  ],
+  "transitions": [
+    { "id": "t1", "from": "applied", "to": "screening", "variant": "default" },
+    { "id": "t2", "from": "screening", "to": "interview", "variant": "default" },
+    { "id": "t3", "from": "interview", "to": "decision", "variant": "default" },
+    { "id": "t4", "from": "decision", "to": "hired", "label": "hire", "variant": "emphasis", "labelDy": -24 },
+    { "id": "t5", "from": "decision", "to": "rejected", "label": "reject", "variant": "security", "route": "drop", "labelDx": 36 }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "Snapshot", "items": ["Application giữ nguyên jobVersionId và resumeVersionId tại thời điểm apply", "Stage history ghi lại từng chuyển trạng thái và actor"] },
+    { "dot": "rose", "title": "Human in the loop", "items": ["Matching score chỉ hỗ trợ review", "Hire/reject luôn là quyết định của con người"] }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": { "title": "Sequence lấy recommendation", "quality_profile": "showcase", "output": "docs/diagrams/recommendation-request.sequence.html", "viewBox": [900, 820], "column_fit": "spread" },
+  "participants": [
+    { "id": "browser", "type": "external", "label": "Browser" },
+    { "id": "web", "type": "frontend", "label": "Next.js" },
+    { "id": "api", "type": "backend", "label": "NestJS API" },
+    { "id": "db", "type": "database", "label": "PostgreSQL" },
+    { "id": "ai", "type": "backend", "label": "FastAPI AI" }
+  ],
+  "segments": [
+    { "from": 160, "to": 320, "label": "Request" },
+    { "from": 340, "to": 570, "label": "Semantic preparation" },
+    { "from": 590, "to": 740, "label": "Rank + return" }
+  ],
+  "messages": [
+    { "id": "m1", "from": "browser", "to": "web", "y": 190, "label": "open recommendations", "variant": "emphasis" },
+    { "id": "m2", "from": "web", "to": "api", "y": 240, "label": "GET /api/recommendations", "variant": "emphasis" },
+    { "id": "m3", "from": "api", "to": "db", "y": 290, "label": "load candidate + jobs" },
+    { "id": "m4", "from": "api", "to": "ai", "y": 370, "label": "embedding profile / embed", "variant": "default" },
+    { "id": "m5", "from": "ai", "to": "api", "y": 430, "label": "vectors + profile identity", "variant": "return" },
+    { "id": "m6", "from": "api", "to": "db", "y": 490, "label": "persist / reuse embeddings", "variant": "default" },
+    { "id": "m7", "from": "api", "to": "db", "y": 550, "label": "cosine + product filters", "variant": "emphasis" },
+    { "id": "m8", "from": "db", "to": "api", "y": 620, "label": "ranked candidates", "variant": "return" },
+    { "id": "m9", "from": "api", "to": "web", "y": 680, "label": "recommendation response", "variant": "return" },
+    { "id": "m10", "from": "web", "to": "browser", "y": 730, "label": "render ranked jobs", "variant": "return" }
+  ],
+  "activations": [
+    { "participant": "web", "from": 184, "to": 738, "type": "frontend" },
+    { "participant": "api", "from": 234, "to": 688, "type": "backend" },
+    { "participant": "ai", "from": 364, "to": 438, "type": "backend" },
+    { "participant": "db", "from": 284, "to": 628, "type": "database" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "Reuse trước compute", "items": ["API tái sử dụng EmbeddingRecord còn compatible trước khi gọi model", "Profile identity bảo vệ dimension và semantics của vector"] },
+    { "dot": "emerald", "title": "Ranking", "items": ["Vector similarity là một tín hiệu, không phải quyết định tuyển dụng", "Product filters và explainability vẫn thuộc NestJS"] }
+  ]
+}

@@ -4,10 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CANDIDATE_EMAIL = 'candidate@demo.hiresense.local';
-const RECRUITER_EMAIL = 'recruiter@demo.hiresense.local';
-const ADMIN_EMAIL = 'admin@qa.hiresense.local';
-const ADMIN_TARGET_EMAIL = 'admin-target@qa.hiresense.local';
+const CANDIDATE_EMAIL = 'candidate@hiresense.life';
+const RECRUITER_EMAIL = 'recruiter@hiresense.life';
+const ADMIN_EMAIL = 'qa-admin@hiresense.life';
+const ADMIN_TARGET_EMAIL = 'qa-admin-target@hiresense.life';
 const PASSWORD = 'Password123!';
 const DESKTOP_WIDTHS = [1024, 1280, 1440, 1600, 1920];
 
@@ -112,11 +112,11 @@ test('candidate happy path reaches seeded application before analysis', async ({
   await expect(page.getByRole('heading', { name: 'Welcome, An Nguyen' })).toBeVisible();
   await expectDesktopLayout(page);
   await page.getByRole('link', { name: 'Jobs' }).first().click();
-  await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Find your next opportunity' })).toBeVisible();
   await page.getByRole('link', { name: /Full-stack Engineer/ }).click();
   await expect(page.getByRole('heading', { name: 'Full-stack Engineer' })).toBeVisible();
   await expect(page.getByText('Demo CV · v1')).toBeVisible();
-  await page.getByRole('link', { name: 'Resumes' }).first().click();
+  await page.goto('/candidate/resumes');
   await expect(page.getByRole('heading', { name: 'Resumes' })).toBeVisible();
   await expect(page.getByText('Demo CV', { exact: true })).toBeVisible();
   await openCandidateApplication(page);
@@ -132,18 +132,22 @@ test('candidate receives grounded job recommendations from a known resume contex
 }) => {
   runApiPrismaScript('prisma/qa-recommendations.ts');
   await login(page, CANDIDATE_EMAIL, '/candidate');
-  await page.getByRole('link', { name: 'Jobs' }).first().click();
-  await page.getByRole('button', { name: 'Recommendations' }).click();
+  await page.goto('/candidate/recommendations');
   await page.waitForURL('/candidate/recommendations');
   await expect(page.getByRole('heading', { name: 'Recommendations' })).toBeVisible();
-  await expect(page.getByText('QA Backend Platform Engineer')).toBeVisible();
+  const qaRecommendation = page
+    .getByText('QA Backend Platform Engineer')
+    .locator('xpath=ancestor::*[@data-slot="card"][1]');
+  await expect(qaRecommendation).toBeVisible();
   await expect(page.getByText('Full-stack Engineer', { exact: true })).toHaveCount(0);
-  await expect(page.getByLabel(/Recommendation score/)).toBeVisible();
-  await expect(page.getByText('Why it may be relevant')).toBeVisible();
-  await expect(page.getByText('TypeScript', { exact: true }).last()).toBeVisible();
-  await expect(page.getByText(/TypeScript: Synthetic demo CV evidence/)).toBeVisible();
-  await expect(page.getByText(/not a guarantee of fit or employment outcome/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Review job' })).toBeVisible();
+  await expect(qaRecommendation.getByLabel(/Recommendation score/)).toBeVisible();
+  await expect(qaRecommendation.getByText('Why it may be relevant')).toBeVisible();
+  await expect(qaRecommendation.getByText('TypeScript', { exact: true }).last()).toBeVisible();
+  await expect(qaRecommendation.getByText(/TypeScript: Synthetic demo CV evidence/)).toBeVisible();
+  await expect(
+    qaRecommendation.getByText(/not a guarantee of fit or employment outcome/),
+  ).toBeVisible();
+  await expect(qaRecommendation.getByRole('button', { name: 'Review job' })).toBeVisible();
   await page.getByLabel('Location').fill('Hanoi');
   await page.getByRole('button', { name: 'Update' }).click();
   await expect(page.getByText('No recommendations found')).toBeVisible();

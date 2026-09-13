@@ -12,6 +12,9 @@ import type {
   PersistEmbeddingWithOwnerInput,
 } from './embedding.types';
 
+const EMBEDDING_PERSIST_BATCH_SIZE = 32;
+const EMBEDDING_PERSIST_TRANSACTION_TIMEOUT_MS = 30_000;
+
 @Injectable()
 export class EmbeddingRepository {
   constructor(
@@ -49,47 +52,61 @@ export class EmbeddingRepository {
     profile: EmbeddingProfileIdentity,
   ): Promise<EmbeddingRecordRef[]> {
     if (entries.length === 0) return [];
-    return this.prisma.$transaction(async (tx) => {
-      const result: EmbeddingRecordRef[] = [];
-      for (const { owner, item } of entries) {
-        const ownerFilter =
-          owner.sourceType === 'JOB_VERSION'
-            ? Prisma.sql`job_version_id = ${owner.jobVersionId}`
-            : Prisma.sql`resume_parse_run_id = ${owner.resumeParseRunId}`;
-        await tx.$executeRaw(Prisma.sql`
-          UPDATE embedding_records
-          SET superseded_at = now()
-          WHERE ${ownerFilter}
-            AND source_key = ${item.sourceKey}
-            AND task = ${task}
-            AND provider = ${profile.provider}
-            AND model = ${profile.model}
-            AND revision = ${profile.revision}
-            AND superseded_at IS NULL
-            AND identity_hash <> ${item.identityHash}
-        `);
-        const vector = `[${item.vector.join(',')}]`;
-        const rows = await tx.$queryRaw<EmbeddingRecordRef[]>(Prisma.sql`
-          INSERT INTO embedding_records (
-            identity_hash, source_type, resume_parse_run_id, job_version_id, source_key, granularity, source_hash,
-            task, provider, model, revision, device, dtype, dimension, max_length, normalized, config_hash, embedding
-          ) VALUES (
-            ${item.identityHash}, ${owner.sourceType},
-            ${owner.resumeParseRunId ?? Prisma.sql`NULL`},
-            ${owner.jobVersionId ?? Prisma.sql`NULL`},
-            ${item.sourceKey}, ${item.granularity}, ${item.sourceHash}, ${task}, ${profile.provider}, ${profile.model},
-            ${profile.revision}, ${profile.device}, ${profile.dtype}, ${profile.outputDimension}, ${profile.maxLength},
-            ${profile.normalized}, ${profile.configHash}, CAST(${vector} AS vector)
-          )
-          ON CONFLICT (identity_hash) DO UPDATE SET superseded_at = NULL
-          RETURNING id, identity_hash AS "identityHash", source_key AS "sourceKey", source_hash AS "sourceHash"
-        `);
-        const row = rows[0];
-        if (!row) throw new Error('Embedding record could not be persisted');
-        result.push(row);
-      }
-      return result;
-    });
+    const result: EmbeddingRecordRef[] = [];
+    for (
+      let index = 0;
+      index < entries.length;
+      index += EMBEDDING_PERSIST_BATCH_SIZE
+    ) {
+      const batch = entries.slice(index, index + EMBEDDING_PERSIST_BATCH_SIZE);
+      const persisted = await this.prisma.$transaction(
+        async (tx) => {
+          const batchResult: EmbeddingRecordRef[] = [];
+          for (const { owner, item } of batch) {
+            const ownerFilter =
+              owner.sourceType === 'JOB_VERSION'
+                ? Prisma.sql`job_version_id = ${owner.jobVersionId}`
+                : Prisma.sql`resume_parse_run_id = ${owner.resumeParseRunId}`;
+            await tx.$executeRaw(Prisma.sql`
+              UPDATE embedding_records
+              SET superseded_at = now()
+              WHERE ${ownerFilter}
+                AND source_key = ${item.sourceKey}
+                AND task = ${task}
+                AND provider = ${profile.provider}
+                AND model = ${profile.model}
+                AND revision = ${profile.revision}
+                AND superseded_at IS NULL
+                AND identity_hash <> ${item.identityHash}
+            `);
+            const vector = `[${item.vector.join(',')}]`;
+            const rows = await tx.$queryRaw<EmbeddingRecordRef[]>(Prisma.sql`
+              INSERT INTO embedding_records (
+                identity_hash, source_type, resume_parse_run_id, job_version_id, source_key, granularity, source_hash,
+                task, provider, model, revision, device, dtype, dimension, max_length, normalized, config_hash, embedding
+              ) VALUES (
+                ${item.identityHash}, ${owner.sourceType},
+                ${owner.resumeParseRunId ?? Prisma.sql`NULL`},
+                ${owner.jobVersionId ?? Prisma.sql`NULL`},
+                ${item.sourceKey}, ${item.granularity}, ${item.sourceHash}, ${task}, ${profile.provider}, ${profile.model},
+                ${profile.revision}, ${profile.device}, ${profile.dtype}, ${profile.outputDimension}, ${profile.maxLength},
+                ${profile.normalized}, ${profile.configHash}, CAST(${vector} AS vector)
+              )
+              ON CONFLICT (identity_hash) DO UPDATE SET superseded_at = NULL
+              RETURNING id, identity_hash AS "identityHash", source_key AS "sourceKey", source_hash AS "sourceHash"
+            `);
+            const row = rows[0];
+            if (!row)
+              throw new Error('Embedding record could not be persisted');
+            batchResult.push(row);
+          }
+          return batchResult;
+        },
+        { timeout: EMBEDDING_PERSIST_TRANSACTION_TIMEOUT_MS },
+      );
+      result.push(...persisted);
+    }
+    return result;
   }
 
   async findBestCosineMatches(

@@ -1,6 +1,6 @@
 {
   "$schema": "https://ui.shadcn.com/schema.json",
-  "style": "base-mira",
+  "style": "base-nova",
   "rsc": true,
   "tsx": true,
   "tailwind": {
@@ -19,6 +19,7 @@
     "utils": "@hiresense/ui/lib/utils",
     "ui": "@hiresense/ui/components"
   },
-  "menuColor": "default-translucent",
-  "menuAccent": "subtle"
+  "menuColor": "default",
+  "menuAccent": "subtle",
+  "registries": {}
 }
