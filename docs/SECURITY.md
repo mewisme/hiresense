@@ -59,3 +59,11 @@ Cross-origin browser access is allowlisted through `CORS_ALLOWED_ORIGINS`. Devel
 ### Residual browser-token risk
 
 The current web client stores both access and refresh tokens in `localStorage`. This avoids CSRF-style cookie credential forwarding, but a successful same-origin XSS could exfiltrate the long-lived refresh token. Treat the CORS/session/token review as incomplete until the browser auth design moves the refresh credential to an HttpOnly, Secure, appropriately SameSite-scoped cookie (or an equivalently strong design) while keeping refresh rotation/replay protection.
+
+## AI data exposure audit
+
+Raw CV and derived AI payloads are not included in routine request/worker logs. API HTTP logging serializes request ID, method, path, status, and duration only; configured redaction also covers `rawText` and `rawOutput`. FastAPI disables Uvicorn access logging and redacts `raw_text`, `raw_output`, and `resume_text` from structured event data. Worker logs use queue/job/run/request metadata rather than CV content.
+
+Persisted embeddings are not exposed through a public NestJS route. PostgreSQL vector records remain internal repository data. The FastAPI embedding endpoint is an internal service primitive and the production Compose stack does not publish the AI service port to the host.
+
+Current sensitive ADMIN mutations are account enable/disable and company suspend/reactivate. Both require explicit confirmation and a reason, and both persist the state change and its `AuditEvent` atomically in one transaction.
