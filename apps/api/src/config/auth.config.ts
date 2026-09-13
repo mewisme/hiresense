@@ -1,8 +1,39 @@
-export const authConfig = () => ({
-  auth: {
-    accessTokenSecret: process.env.JWT_ACCESS_SECRET,
-    refreshTokenSecret: process.env.JWT_REFRESH_SECRET,
-    accessTokenTtl: process.env.JWT_ACCESS_TTL ?? '15m',
-    refreshTokenTtl: process.env.JWT_REFRESH_TTL ?? '30d',
-  },
-});
+export const JWT_SECRET_MIN_BYTES = 32;
+
+export function validateJwtSecret(
+  value: string | undefined,
+  name: string,
+): string {
+  if (!value?.trim()) throw new Error(`${name} is required`);
+  if (Buffer.byteLength(value, 'utf8') < JWT_SECRET_MIN_BYTES)
+    throw new Error(`${name} must be at least ${JWT_SECRET_MIN_BYTES} bytes`);
+  if (/^(change-me|replace-me|secret)$/i.test(value.trim()))
+    throw new Error(`${name} must not use a placeholder value`);
+  return value;
+}
+
+export function resolveAuthConfig(
+  environment: NodeJS.ProcessEnv = process.env,
+) {
+  const accessTokenSecret = validateJwtSecret(
+    environment.JWT_ACCESS_SECRET,
+    'JWT_ACCESS_SECRET',
+  );
+  const refreshTokenSecret = validateJwtSecret(
+    environment.JWT_REFRESH_SECRET,
+    'JWT_REFRESH_SECRET',
+  );
+  if (accessTokenSecret === refreshTokenSecret)
+    throw new Error('JWT access and refresh secrets must be different');
+
+  return {
+    auth: {
+      accessTokenSecret,
+      refreshTokenSecret,
+      accessTokenTtl: environment.JWT_ACCESS_TTL ?? '15m',
+      refreshTokenTtl: environment.JWT_REFRESH_TTL ?? '30d',
+    },
+  };
+}
+
+export const authConfig = () => resolveAuthConfig();

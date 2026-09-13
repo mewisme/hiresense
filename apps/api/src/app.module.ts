@@ -12,6 +12,7 @@ import {
 import { resolveRequestId } from './common/request-context';
 import { appConfig } from './config/app.config';
 import { authConfig } from './config/auth.config';
+import { corsConfig } from './config/cors.config';
 import { databaseConfig } from './config/database.config';
 import { storageConfig } from './config/storage.config';
 import { aiConfig } from './config/ai.config';
@@ -48,6 +49,7 @@ import { HealthController } from './health.controller';
       load: [
         appConfig,
         authConfig,
+        corsConfig,
         databaseConfig,
         storageConfig,
         aiConfig,

@@ -6,6 +6,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { validateJwtSecret } from '../../../config/auth.config';
 
 import type { TokenPayload, TokenType } from '../types/token-payload.type';
 
@@ -47,12 +48,13 @@ export class TokenService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
   ) {
-    this.accessSecret = this.configService.getOrThrow<string>(
-      'auth.accessTokenSecret',
+    this.accessSecret = validateJwtSecret(
+      this.configService.get<string>('auth.accessTokenSecret'),
+      'JWT_ACCESS_SECRET',
     );
-
-    this.refreshSecret = this.configService.getOrThrow<string>(
-      'auth.refreshTokenSecret',
+    this.refreshSecret = validateJwtSecret(
+      this.configService.get<string>('auth.refreshTokenSecret'),
+      'JWT_REFRESH_SECRET',
     );
 
     const accessTtl = this.configService.getOrThrow<string>(

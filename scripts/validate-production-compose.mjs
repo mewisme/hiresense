@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 
 function renderCompose(files = []) {
   const fileArgs = files.flatMap((file) => ['-f', file]);
@@ -13,7 +14,11 @@ function renderCompose(files = []) {
 
 const config = renderCompose();
 const gpuConfig = renderCompose(['compose.yaml', 'compose.gpu.yaml']);
+const composeSource = readFileSync('compose.yaml', 'utf8');
 const requiredServices = ['postgres', 'valkey', 'ai', 'api', 'worker', 'web'];
+
+if (/POSTGRES_PASSWORD:\s*\$\{POSTGRES_PASSWORD:-[^}]+\}/.test(composeSource))
+  throw new Error('Production Compose must not provide a default PostgreSQL password');
 
 for (const name of requiredServices) {
   const service = config.services?.[name];

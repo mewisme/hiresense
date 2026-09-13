@@ -17,6 +17,7 @@ async function bootstrap() {
   const metricsService = app.get(MetricsService);
   const port = config.getOrThrow<number>('app.port');
   const environment = config.getOrThrow<string>('app.environment');
+  const corsAllowedOrigins = config.getOrThrow<string[]>('cors.allowedOrigins');
   app.setGlobalPrefix('api');
   app.use((request: Request, response: Response, next: NextFunction) => {
     const loggerRequestId = (request as Request & { id?: unknown }).id;
@@ -58,8 +59,11 @@ async function bootstrap() {
     }),
   );
   app.enableCors({
-    origin: true,
-    credentials: true,
+    origin: corsAllowedOrigins.length > 0 ? corsAllowedOrigins : false,
+    credentials: false,
+    allowedHeaders: ['Authorization', 'Content-Type', 'X-Request-Id'],
+    exposedHeaders: ['X-Request-Id'],
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   });
   await app.listen(port);
   PinoLogger.root.info(

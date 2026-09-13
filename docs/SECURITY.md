@@ -41,3 +41,21 @@ Production registry inputs are referenced as readable tags plus immutable manife
 `pnpm ops:validate:image-pins` fails if an external Dockerfile base image or the production PostgreSQL/Valkey image loses its SHA-256 digest. The security workflow runs this invariant before dependency/image scanning.
 
 When refreshing an image, resolve the current manifest digest from the registry, update the readable tag and digest together, run the production Compose/image-pin validators, then rebuild and scan the affected production image. Never update a digest without reviewing the tag/version it now represents.
+
+## Authentication and CORS configuration
+
+The API uses bearer access/refresh JWTs backed by a server-side PostgreSQL session record. Refresh tokens are hashed at rest, rotated atomically on use, and rejected on replay after rotation. Access and refresh tokens use distinct signing secrets and distinct token types.
+
+`JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` are required at startup, must be distinct, and must each contain at least 32 UTF-8 bytes. Example environment files intentionally leave them blank; generate deployment secrets rather than committing defaults. One cross-platform option is:
+
+```bash
+node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
+```
+
+Production Compose also has no default PostgreSQL password. `pnpm ops:validate:compose` rejects reintroducing a source-level fallback password.
+
+Cross-origin browser access is allowlisted through `CORS_ALLOWED_ORIGINS`. Development defaults to `http://localhost:3000`; production defaults to no cross-origin access unless explicit HTTP(S) origins are configured. Wildcards, credential-bearing URLs, and origins containing paths/query/fragment are rejected. Credentialed CORS is disabled because HireSense currently authenticates API requests with the `Authorization` header rather than auth cookies.
+
+### Residual browser-token risk
+
+The current web client stores both access and refresh tokens in `localStorage`. This avoids CSRF-style cookie credential forwarding, but a successful same-origin XSS could exfiltrate the long-lived refresh token. Treat the CORS/session/token review as incomplete until the browser auth design moves the refresh credential to an HttpOnly, Secure, appropriately SameSite-scoped cookie (or an equivalently strong design) while keeping refresh rotation/replay protection.

@@ -11,9 +11,9 @@ describe('TokenService', () => {
   function createService(): TokenService {
     const configService = new ConfigService({
       auth: {
-        accessTokenSecret: 'test-access-secret-123456789',
+        accessTokenSecret: 'test-access-secret-1234567890-abcdef',
 
-        refreshTokenSecret: 'test-refresh-secret-987654321',
+        refreshTokenSecret: 'test-refresh-secret-9876543210-abcdef',
 
         accessTokenTtl: '15m',
         refreshTokenTtl: '30d',
@@ -47,6 +47,20 @@ describe('TokenService', () => {
     expect(tokens.refreshTokenExpiresIn).toBeGreaterThan(0);
 
     expect(tokens.refreshTokenExpiresIn).toBeLessThanOrEqual(30 * 24 * 60 * 60);
+  });
+
+  it('should reject weak secrets even when config validation is bypassed', () => {
+    const configService = new ConfigService({
+      auth: {
+        accessTokenSecret: 'short',
+        refreshTokenSecret: 'test-refresh-secret-9876543210-abcdef',
+        accessTokenTtl: '15m',
+        refreshTokenTtl: '30d',
+      },
+    });
+    expect(() => new TokenService(new JwtService(), configService)).toThrow(
+      'JWT_ACCESS_SECRET must be at least 32 bytes',
+    );
   });
 
   it('should verify an access token', async () => {
