@@ -179,6 +179,7 @@ export function RecruiterApplicationResultView({
   return (
     <div className="space-y-6">
       <Button
+        nativeButton={false}
         variant="ghost"
         render={
           <Link href={`/recruiter/companies/${companyId}/jobs/${application.jobId}/applications`} />
@@ -188,8 +189,8 @@ export function RecruiterApplicationResultView({
         Back to applicants
       </Button>
       <Card>
-        <CardContent className="flex items-center justify-between gap-6 py-1">
-          <div className="flex items-center gap-4">
+        <CardContent className="flex flex-col gap-4 py-1 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+          <div className="flex min-w-0 items-center gap-4">
             <Avatar>
               <AvatarFallback>{initials}</AvatarFallback>
             </Avatar>
@@ -206,7 +207,7 @@ export function RecruiterApplicationResultView({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
             <StatusBadge
               status={application.currentStage.code}
               label={application.currentStage.name}
@@ -235,8 +236,8 @@ export function RecruiterApplicationResultView({
               Move this application only through the transitions allowed by the V1 workflow.
             </CardDescription>
           </CardHeader>
-          <CardContent className="flex items-end gap-3">
-            <Field className="max-w-64">
+          <CardContent className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-end">
+            <Field className="w-full sm:max-w-64">
               <FieldLabel htmlFor="nextStage">Next stage</FieldLabel>
               <Select
                 value={selectedStageId}

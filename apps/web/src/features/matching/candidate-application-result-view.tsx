@@ -83,8 +83,8 @@ export function CandidateApplicationResultView({ applicationId }: { applicationI
         Back to applications
       </Button>
       <Card>
-        <CardContent className="flex items-center justify-between gap-6 py-1">
-          <div>
+        <CardContent className="flex flex-col gap-4 py-1 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+          <div className="min-w-0">
             <p className="text-xs font-medium text-muted-foreground">
               {application.job.company.name}
             </p>

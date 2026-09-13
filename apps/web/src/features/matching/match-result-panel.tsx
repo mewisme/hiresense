@@ -462,10 +462,10 @@ export function MatchResultError({ message, onRetry }: { message: string; onRetr
   return (
     <Alert variant="destructive">
       <AlertTitle>Unable to load analysis</AlertTitle>
-      <AlertDescription className="flex items-center justify-between gap-4">
+      <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <span>{message}</span>
         {onRetry ? (
-          <Button variant="outline" size="sm" onClick={onRetry}>
+          <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={onRetry}>
             Try again
           </Button>
         ) : null}

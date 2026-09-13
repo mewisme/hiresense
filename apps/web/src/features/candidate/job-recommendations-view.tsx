@@ -107,7 +107,7 @@ function RecommendationCard({ item }: { item: CandidateJobRecommendationItem }) 
   return (
     <Card>
       <CardHeader className="gap-3">
-        <div className="flex items-start justify-between gap-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <span>{item.company.name}</span>
@@ -124,7 +124,7 @@ function RecommendationCard({ item }: { item: CandidateJobRecommendationItem }) 
             <CardTitle className="text-lg">{item.version.title}</CardTitle>
             <CardDescription>{item.version.summary ?? item.version.description}</CardDescription>
           </div>
-          <div className="shrink-0 text-right">
+          <div className="shrink-0 sm:text-right">
             <div
               className="text-2xl font-semibold tabular-nums"
               aria-label={`Recommendation score ${scoreLabel(item.recommendation.score)}`}
@@ -211,9 +211,14 @@ function RecommendationCard({ item }: { item: CandidateJobRecommendationItem }) 
           </div>
         </div>
         <Separator />
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <p className="text-xs text-muted-foreground">{item.recommendation.meaning}</p>
-          <Button nativeButton={false} size="sm" render={<Link href={`/jobs/${item.id}`} />}>
+          <Button
+            nativeButton={false}
+            size="sm"
+            className="w-full sm:w-auto"
+            render={<Link href={`/jobs/${item.id}`} />}
+          >
             Review job
           </Button>
         </div>
@@ -550,7 +555,7 @@ export function JobRecommendationsView() {
           )}
 
           {response.pagination.total > 0 ? (
-            <div className="flex items-center justify-between gap-4 text-sm text-muted-foreground">
+            <div className="flex flex-col gap-3 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <span>
                 Showing {(response.pagination.page - 1) * response.pagination.limit + 1}-
                 {Math.min(

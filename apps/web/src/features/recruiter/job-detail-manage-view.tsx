@@ -241,8 +241,8 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
         <ArrowLeft />
         Back to jobs
       </Button>
-      <div className="flex items-start justify-between gap-6">
-        <div>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-3xl font-semibold tracking-tight">
               {form?.title || version?.title || job.slug}
@@ -260,7 +260,7 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
             publish explicitly.
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
           {job.currentDraftVersion ? (
             <Button disabled={publishing || saving || dirty} onClick={() => void publish()}>
               {publishing ? (
@@ -278,6 +278,7 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
           ) : null}
           {job.currentPublishedVersion ? (
             <Button
+              nativeButton={false}
               variant="outline"
               render={
                 <Link href={`/recruiter/companies/${companyId}/jobs/${jobId}/applications`} />

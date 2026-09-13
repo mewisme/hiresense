@@ -118,7 +118,7 @@ export function ApplicationActivityTimeline({ endpoint }: { endpoint: string }) 
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-start justify-between gap-4">
+                    <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                       <p className="font-medium">{eventTitle(event)}</p>
                       <time className="shrink-0 text-xs text-muted-foreground">
                         {new Intl.DateTimeFormat(undefined, {

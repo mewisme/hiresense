@@ -297,7 +297,7 @@ export function AppShell({ role, children }: { role: AppRole; children: React.Re
       <SidebarInset className="min-w-0">
         <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
           <div className="flex w-full items-center gap-2 px-4 lg:px-6">
-            <SidebarTrigger className="-ml-1" />
+            <SidebarTrigger className="-ml-1 size-8" />
             <Separator orientation="vertical" className="mx-2 h-4 data-vertical:self-auto" />
             <Breadcrumb>
               <BreadcrumbList>

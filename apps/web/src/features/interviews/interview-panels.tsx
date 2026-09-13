@@ -70,7 +70,10 @@ function InterviewList({ interviews }: { interviews: CandidateInterview[] }) {
   return (
     <div className="divide-y rounded-lg border">
       {interviews.map((interview) => (
-        <div key={interview.id} className="flex items-center justify-between gap-4 p-4">
+        <div
+          key={interview.id}
+          className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+        >
           <div className="min-w-0">
             <p className="font-medium">
               {formatDateTime(interview.startsAt, interview.timezone)} –{' '}
@@ -259,9 +262,12 @@ export function RecruiterInterviewPanel({
         ) : (
           <div className="divide-y rounded-lg border">
             {interviews.map((interview) => (
-              <div key={interview.id} className="flex items-center justify-between gap-4 p-4">
+              <div
+                key={interview.id}
+                className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+              >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <p className="font-medium">
                       {formatDateTime(interview.startsAt, interview.timezone)} –{' '}
                       {formatDateTime(interview.endsAt, interview.timezone)}

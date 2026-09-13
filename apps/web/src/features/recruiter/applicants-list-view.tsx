@@ -355,6 +355,7 @@ export function ApplicantsListView({ companyId, jobId }: { companyId: string; jo
                     </TableCell>
                     <TableCell className="text-right">
                       <Button
+                        nativeButton={false}
                         size="sm"
                         variant="ghost"
                         render={
@@ -374,7 +375,7 @@ export function ApplicantsListView({ companyId, jobId }: { companyId: string; jo
         </div>
       ) : null}
       {!loading && !error && pagination && pagination.total > 0 ? (
-        <div className="flex items-center justify-between gap-4 text-sm text-muted-foreground">
+        <div className="flex flex-col gap-3 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <span>
             Showing {(pagination.page - 1) * pagination.limit + 1}-
             {Math.min(pagination.page * pagination.limit, pagination.total)} of {pagination.total}

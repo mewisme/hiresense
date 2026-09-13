@@ -136,6 +136,7 @@ export function RecruiterHomeView() {
           </CardDescription>
           <CardAction>
             <Button
+              nativeButton={false}
               variant="outline"
               render={
                 <Link
