@@ -108,7 +108,17 @@ test('public discovery works anonymously on desktop without Base UI warnings', a
   await expect(page.getByRole('heading', { name: /Find a job first/i })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Jobs' }).first()).toBeVisible();
   await expect(page.getByRole('link', { name: 'Companies' }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open HireSense' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in' })).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
+
+  await page.getByRole('button', { name: 'Open HireSense' }).click();
+  await expect(page).toHaveURL(/\/login\?returnTo=%2F$/);
+  await expect(page.getByRole('tab', { name: 'Sign in' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Create account' }).click();
+  await expect(page).toHaveURL(/\/login\?returnTo=%2F&mode=register$/);
+  await expect(page.getByLabel('Account type')).toBeVisible();
+  await expect(page.getByLabel('Confirm password')).toBeVisible();
 
   await page.goto(`/jobs?location=${encodeURIComponent(fixture.location)}`);
   await expect(page.getByRole('heading', { name: 'Find your next opportunity' })).toBeVisible();
@@ -255,6 +265,37 @@ test('public discovery stays overflow-safe across accepted responsive widths and
   expect(issues).toEqual([]);
 });
 
+test('public registration creates a session and returns to public discovery', async ({ page }) => {
+  const email = 'new-candidate@example.com';
+  await page.route('**/api/auth/register', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      email,
+      password: PASSWORD,
+      role: 'CANDIDATE',
+    });
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        accessToken: 'test-access-token',
+        refreshToken: 'test-refresh-token',
+        tokenType: 'Bearer',
+        accessTokenExpiresIn: 900,
+        refreshTokenExpiresIn: 2592000,
+        user: { id: 'test-user', email, roles: ['CANDIDATE'] },
+      }),
+    });
+  });
+
+  await page.goto('/login?returnTo=%2F&mode=register');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await page.getByLabel('Confirm password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page).toHaveURL('http://localhost:3000/');
+  await page.getByRole('button', { name: 'Open account menu' }).click();
+  await expect(page.getByText(email)).toBeVisible();
+});
+
 test('candidate login returns to the canonical public job with private apply controls', async ({
   page,
   request,
@@ -266,6 +307,8 @@ test('candidate login returns to the canonical public job with private apply con
   await expect(page).toHaveURL(/\/login\?returnTo=/);
   await loginCandidate(page);
   await expect(page).toHaveURL(new RegExp(`/jobs/${fixture.job.id}$`));
+  await expect(page.getByRole('button', { name: 'Open account menu' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open HireSense' })).toHaveCount(0);
   const savedStatus = page.waitForResponse(
     (response) =>
       response.request().method() === 'GET' &&

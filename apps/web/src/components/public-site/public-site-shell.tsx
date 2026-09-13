@@ -2,15 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import {
-  Bookmark,
-  BriefcaseBusiness,
-  Building2,
-  ChevronDown,
-  Menu,
-  Search,
-  Sparkles,
-} from 'lucide-react';
+import { Bookmark, BriefcaseBusiness, Building2, Menu, Search, Sparkles } from 'lucide-react';
 import { Avatar, AvatarFallback } from '@hiresense/ui/components/avatar';
 import { Button } from '@hiresense/ui/components/button';
 import {
@@ -69,14 +61,15 @@ function PublicNavigation({ mobile = false }: { mobile?: boolean }) {
 }
 
 function AccountActions({ mobile = false }: { mobile?: boolean }) {
+  const pathname = usePathname();
   const session = useAuthSession();
   if (!session) {
     return (
-      <div className={mobile ? 'grid gap-2' : 'hidden items-center gap-2 md:flex'}>
-        <Button nativeButton={false} variant="ghost" render={<Link href="/login" />}>
-          Sign in
-        </Button>
-        <Button nativeButton={false} render={<Link href="/login" />}>
+      <div className={mobile ? 'grid gap-2' : 'hidden items-center md:flex'}>
+        <Button
+          nativeButton={false}
+          render={<Link href={{ pathname: '/login', query: { returnTo: pathname } }} />}
+        >
           Open HireSense
         </Button>
       </div>
@@ -146,15 +139,17 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
         </>
       ) : null}
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+        <DropdownMenuTrigger
+          render={<Button variant="ghost" size="icon" aria-label="Open account menu" />}
+        >
           <Avatar size="sm">
             <AvatarFallback>{initials}</AvatarFallback>
           </Avatar>
-          <span className="max-w-28 truncate">Account</span>
-          <ChevronDown />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60">
-          <DropdownMenuLabel className="truncate">{session.user.email}</DropdownMenuLabel>
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="truncate">{session.user.email}</DropdownMenuLabel>
+          </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuItem render={<Link href={dashboardHref} />}>

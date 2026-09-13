@@ -17,6 +17,8 @@ export interface AuthSession {
   user: AuthUser;
 }
 
+export type RegistrationRole = 'CANDIDATE' | 'RECRUITER';
+
 interface ApiErrorBody {
   message?: string | string[];
   error?: string;
@@ -130,6 +132,18 @@ export async function login(email: string, password: string) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),
+  });
+  if (!response.ok) throw await parseError(response);
+  const session = (await response.json()) as AuthSession;
+  saveAuthSession(session);
+  return session;
+}
+
+export async function register(email: string, password: string, role: RegistrationRole) {
+  const response = await fetch(`${API_BASE_URL}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, role }),
   });
   if (!response.ok) throw await parseError(response);
   const session = (await response.json()) as AuthSession;
