@@ -4,12 +4,15 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { AiClientError } from '../../infrastructure/ai/ai-client.error';
 import { AiClientService } from '../../infrastructure/ai/ai-client.service';
 import { AiRunPolicyService } from '../../infrastructure/ai/ai-run-policy.service';
 import { AiPipelineVersionsRepository } from '../../infrastructure/ai/repositories/ai-pipeline-versions.repository';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
+import { AsyncJobQueueService } from '../../infrastructure/queue/async-job-queue.service';
+import { QueuedWorkloadError } from '../../infrastructure/queue/queued-workload.error';
 import { FileStorageService } from '../files/file-storage.service';
 import { RESUME_MAX_FILE_SIZE_BYTES } from '../resumes/utils/resume-file.util';
 import {
@@ -32,6 +35,7 @@ export class ResumeParsingService {
     private readonly prisma: PrismaService,
     private readonly aiClientService: AiClientService,
     private readonly aiRunPolicyService: AiRunPolicyService,
+    private readonly queue: AsyncJobQueueService,
     private readonly fileStorageService: FileStorageService,
     private readonly aiPipelineVersionsRepository: AiPipelineVersionsRepository,
     private readonly resumeParsingSourceRepository: ResumeParsingSourceRepository,
@@ -55,30 +59,63 @@ export class ResumeParsingService {
       options.force ?? false,
     );
 
-    if (!prepared.shouldProcess) {
-      const hydrated = await this.resumeParseRunsRepository.findByIdWithResult(
-        prepared.parseRun.id,
+    if (prepared.shouldProcess || prepared.parseRun.status === 'PENDING') {
+      try {
+        await this.queue.enqueueResumeParse(prepared.parseRun.id);
+      } catch {
+        throw new ServiceUnavailableException({
+          code: 'QUEUE_UNAVAILABLE',
+          message: 'Background processing queue is unavailable',
+        });
+      }
+    }
+
+    const hydrated = await this.resumeParseRunsRepository.findByIdWithResult(
+      prepared.parseRun.id,
+    );
+    if (!hydrated)
+      throw new InternalServerErrorException('Resume parse run disappeared');
+    return { parseRun: hydrated, reused: !prepared.shouldProcess };
+  }
+
+  async processQueuedRun(
+    parseRunId: string,
+    options: { finalAttempt?: boolean } = {},
+  ): Promise<void> {
+    const run =
+      await this.resumeParseRunsRepository.findByIdWithPipeline(parseRunId);
+    if (!run)
+      throw new QueuedWorkloadError(
+        'RESUME_PARSE_RUN_NOT_FOUND',
+        'Resume parse run does not exist',
+        false,
       );
-      if (!hydrated)
-        throw new InternalServerErrorException('Resume parse run disappeared');
-      return { parseRun: hydrated, reused: true };
+    if (run.status === 'SUCCEEDED' || run.status === 'FAILED') return;
+    if (run.status === 'PROCESSING')
+      await this.resumeParseRunsRepository.resetProcessingToPending(run.id);
+
+    const source =
+      await this.resumeParsingSourceRepository.findAvailableResumeVersionById(
+        run.resumeVersionId,
+      );
+    if (!source) {
+      const failure = {
+        code: 'SOURCE_FILE_UNAVAILABLE',
+        message: 'Resume source file is no longer available',
+      };
+      await this.resumeParseRunsRepository.markFailed(run.id, {
+        errorCode: failure.code,
+        errorMessage: failure.message,
+      });
+      throw new QueuedWorkloadError(failure.code, failure.message, false);
     }
 
     await this.processRun(
-      prepared.parseRun.id,
-      prepared.source,
-      prepared.pipeline.config,
+      run.id,
+      source,
+      run.pipelineVersion.config,
+      options.finalAttempt ?? false,
     );
-
-    const completed = await this.resumeParseRunsRepository.findByIdWithResult(
-      prepared.parseRun.id,
-    );
-    if (!completed)
-      throw new InternalServerErrorException(
-        'Resume parse run disappeared after processing',
-      );
-
-    return { parseRun: completed, reused: false };
   }
 
   async getLatestForCandidate(
@@ -207,6 +244,7 @@ export class ResumeParsingService {
     parseRunId: string,
     source: LockedResumeParsingSource,
     pipelineConfig: unknown,
+    finalAttempt: boolean,
   ): Promise<void> {
     const startedAt = new Date();
 
@@ -309,13 +347,21 @@ export class ResumeParsingService {
       });
     } catch (error) {
       const failure = this.resolveFailure(error);
-
-      await this.resumeParseRunsRepository.markFailed(parseRunId, {
-        errorCode: failure.code,
-        errorMessage: failure.message,
-      });
-
-      throw error;
+      if (failure.retryable && !finalAttempt)
+        await this.resumeParseRunsRepository.markRetryPending(parseRunId, {
+          errorCode: failure.code,
+          errorMessage: failure.message,
+        });
+      else
+        await this.resumeParseRunsRepository.markFailed(parseRunId, {
+          errorCode: failure.code,
+          errorMessage: failure.message,
+        });
+      throw new QueuedWorkloadError(
+        failure.code,
+        failure.message,
+        failure.retryable,
+      );
     }
   }
 
@@ -342,11 +388,16 @@ export class ResumeParsingService {
     return value ? new Date(`${value}T00:00:00.000Z`) : null;
   }
 
-  private resolveFailure(error: unknown): { code: string; message: string } {
+  private resolveFailure(error: unknown): {
+    code: string;
+    message: string;
+    retryable: boolean;
+  } {
     if (error instanceof AiClientError) {
       return {
         code: error.code.slice(0, 100),
         message: error.message.slice(0, 2000),
+        retryable: ['AI_TIMEOUT', 'AI_UNAVAILABLE'].includes(error.code),
       };
     }
 
@@ -354,6 +405,7 @@ export class ResumeParsingService {
       return {
         code: 'SOURCE_FILE_UNAVAILABLE',
         message: error.message.slice(0, 2000),
+        retryable: false,
       };
     }
 
@@ -361,13 +413,14 @@ export class ResumeParsingService {
       error instanceof Error ? error.message : 'Unknown resume parsing error';
 
     if (message === 'Resume PDF is empty')
-      return { code: 'SOURCE_FILE_EMPTY', message };
+      return { code: 'SOURCE_FILE_EMPTY', message, retryable: false };
     if (message === 'Resume PDF exceeds maximum supported parsing size')
-      return { code: 'SOURCE_FILE_TOO_LARGE', message };
+      return { code: 'SOURCE_FILE_TOO_LARGE', message, retryable: false };
 
     return {
       code: 'RESUME_PARSING_FAILED',
       message: message.slice(0, 2000),
+      retryable: true,
     };
   }
 }

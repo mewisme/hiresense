@@ -117,4 +117,60 @@ export class JobIntelligenceRunsRepository {
     });
     return result.count === 1;
   }
+
+  async markRetryPending(
+    id: string,
+    input: { errorCode: string; errorMessage: string },
+    db: DbClient = this.prisma,
+  ) {
+    const result = await db.jobIntelligenceRun.updateMany({
+      where: { id, status: 'PROCESSING' },
+      data: {
+        status: 'PENDING',
+        startedAt: null,
+        completedAt: null,
+        errorCode: input.errorCode,
+        errorMessage: input.errorMessage,
+      },
+    });
+    return result.count === 1;
+  }
+
+  async resetProcessingToPending(id: string, db: DbClient = this.prisma) {
+    const result = await db.jobIntelligenceRun.updateMany({
+      where: { id, status: 'PROCESSING' },
+      data: { status: 'PENDING', startedAt: null, completedAt: null },
+    });
+    return result.count === 1;
+  }
+
+  async resetStaleProcessingToPending(
+    cutoff: Date,
+    db: DbClient = this.prisma,
+  ): Promise<number> {
+    const result = await db.jobIntelligenceRun.updateMany({
+      where: {
+        status: 'PROCESSING',
+        OR: [
+          { startedAt: { lte: cutoff } },
+          { startedAt: null, createdAt: { lte: cutoff } },
+        ],
+      },
+      data: { status: 'PENDING', startedAt: null, completedAt: null },
+    });
+    return result.count;
+  }
+
+  async findPendingIds(
+    take = 200,
+    db: DbClient = this.prisma,
+  ): Promise<string[]> {
+    const rows = await db.jobIntelligenceRun.findMany({
+      where: { status: 'PENDING' },
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+      take,
+    });
+    return rows.map((row) => row.id);
+  }
 }

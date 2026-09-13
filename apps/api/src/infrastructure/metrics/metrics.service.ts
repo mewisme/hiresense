@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Counter, Histogram, Registry } from '@prometheus-io/client';
+import { Counter, Gauge, Histogram, Registry } from '@prometheus-io/client';
 import type { Request } from 'express';
 
 const HTTP_LABELS = ['method', 'route', 'status_code'] as const;
@@ -8,6 +8,9 @@ const EXTERNAL_PROVIDER_FAILURE_LABELS = [
   'operation',
   'reason',
 ] as const;
+const QUEUE_JOB_LABELS = ['queue', 'job_type', 'result'] as const;
+const QUEUE_RETRY_LABELS = ['queue', 'job_type'] as const;
+const QUEUE_STATE_LABELS = ['queue', 'state'] as const;
 const HTTP_DURATION_BUCKETS_SECONDS = [
   0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
 ];
@@ -41,6 +44,49 @@ export class MetricsService {
     labelNames: EXTERNAL_PROVIDER_FAILURE_LABELS,
     registers: [this.registry],
   });
+  private readonly queueEnqueues = new Counter({
+    name: 'hiresense_queue_enqueues_total',
+    help: 'Queue enqueue attempts by outcome.',
+    labelNames: QUEUE_JOB_LABELS,
+    registers: [this.registry],
+  });
+  private readonly workerJobs = new Counter({
+    name: 'hiresense_worker_jobs_total',
+    help: 'Worker job terminal outcomes.',
+    labelNames: QUEUE_JOB_LABELS,
+    registers: [this.registry],
+  });
+  private readonly workerRetries = new Counter({
+    name: 'hiresense_worker_job_retries_total',
+    help: 'Worker job attempts scheduled for retry.',
+    labelNames: QUEUE_RETRY_LABELS,
+    registers: [this.registry],
+  });
+  private readonly workerDuration = new Histogram({
+    name: 'hiresense_worker_job_duration_seconds',
+    help: 'Worker job attempt duration in seconds.',
+    labelNames: QUEUE_JOB_LABELS,
+    buckets: [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120],
+    registers: [this.registry],
+  });
+  private readonly queueDepth = new Gauge({
+    name: 'hiresense_queue_jobs',
+    help: 'Current BullMQ job count by state.',
+    labelNames: QUEUE_STATE_LABELS,
+    registers: [this.registry],
+  });
+  private readonly oldestQueuedAge = new Gauge({
+    name: 'hiresense_queue_oldest_queued_job_age_seconds',
+    help: 'Age in seconds of the oldest waiting or delayed job.',
+    labelNames: ['queue'],
+    registers: [this.registry],
+  });
+  private readonly deadLetterCount = new Gauge({
+    name: 'hiresense_queue_dead_letter_jobs',
+    help: 'Current failed jobs retained for inspection/manual retry.',
+    labelNames: ['queue'],
+    registers: [this.registry],
+  });
 
   observeHttpRequest(metric: HttpRequestMetric) {
     const labels = {
@@ -58,6 +104,53 @@ export class MetricsService {
     reason: string,
   ) {
     this.externalProviderFailures.inc({ provider, operation, reason });
+  }
+
+  observeQueueEnqueue(queue: string, jobType: string, result: string) {
+    this.queueEnqueues.inc({ queue, job_type: jobType, result });
+  }
+
+  observeWorkerJob(
+    queue: string,
+    jobType: string,
+    result: string,
+    durationSeconds: number,
+  ) {
+    const labels = { queue, job_type: jobType, result };
+    this.workerJobs.inc(labels);
+    this.workerDuration.observe(labels, durationSeconds);
+  }
+
+  observeWorkerRetry(queue: string, jobType: string) {
+    this.workerRetries.inc({ queue, job_type: jobType });
+  }
+
+  setQueueSnapshot(
+    queue: string,
+    snapshot: {
+      waiting: number;
+      delayed: number;
+      active: number;
+      completed: number;
+      failed: number;
+      oldestQueuedAt: number | null;
+    },
+  ) {
+    for (const state of [
+      'waiting',
+      'delayed',
+      'active',
+      'completed',
+      'failed',
+    ] as const)
+      this.queueDepth.set({ queue, state }, snapshot[state]);
+    this.oldestQueuedAge.set(
+      { queue },
+      snapshot.oldestQueuedAt == null
+        ? 0
+        : Math.max(0, (Date.now() - snapshot.oldestQueuedAt) / 1000),
+    );
+    this.deadLetterCount.set({ queue }, snapshot.failed);
   }
 
   render() {

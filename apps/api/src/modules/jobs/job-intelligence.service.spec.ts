@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, jest } from '@jest/globals';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { AiClientError } from '../../infrastructure/ai/ai-client.error';
 import type { AiClientService } from '../../infrastructure/ai/ai-client.service';
 import type { AiRunPolicyService } from '../../infrastructure/ai/ai-run-policy.service';
 import type { AiPipelineVersionsRepository } from '../../infrastructure/ai/repositories/ai-pipeline-versions.repository';
 import type { PrismaService } from '../../infrastructure/database/prisma.service';
+import type { AsyncJobQueueService } from '../../infrastructure/queue/async-job-queue.service';
 import type { SkillDictionaryService } from '../skills/skill-dictionary.service';
 import { JobIntelligenceService } from './job-intelligence.service';
 import type { JobCompanyMembershipsRepository } from './repositories/job-company-memberships.repository';
@@ -137,6 +139,7 @@ function createService(
   const lockActiveOwnedById = jest.fn(async () => true);
   const findActiveOwnedById = jest.fn(async () => ({ id: jobId, companyId }));
   const findByJobAndId = jest.fn(async () => options.source ?? source);
+  const findById = jest.fn(async () => options.source ?? source);
   const findActiveByCodeAndType = jest.fn(async () => pipeline);
   const prepareDictionary = jest.fn(
     async () => options.dictionary ?? dictionary,
@@ -159,9 +162,26 @@ function createService(
   const markProcessing = jest.fn(async () => true);
   const markSucceeded = jest.fn(async () => true);
   const markFailed = jest.fn(async () => true);
-  const completed = run();
-  const findByIdWithPipeline = jest.fn(async () => completed);
+  const markRetryPending = jest.fn(async () => true);
+  const resetProcessingToPending = jest.fn(async () => true);
+  let createdRun: ReturnType<typeof run> | null = null;
+  create.mockImplementation(async (input: Record<string, unknown>) => {
+    createdRun = run({
+      ...input,
+      status: 'PENDING',
+      rawOutput: null,
+      detectedLanguage: null,
+      warnings: null,
+      startedAt: null,
+      completedAt: null,
+    });
+    return createdRun;
+  });
+  const findByIdWithPipeline = jest.fn(
+    async () => options.latest ?? createdRun ?? run(),
+  );
   const extractJobIntelligence = jest.fn(async () => intelligence);
+  const enqueueJobIntelligence = jest.fn(async () => undefined);
   const isStale = jest.fn(() => false);
   const staleFailure = jest.fn(() => ({
     code: 'AI_RUN_STALE',
@@ -172,10 +192,11 @@ function createService(
     { $transaction: transaction } as unknown as PrismaService,
     { extractJobIntelligence } as unknown as AiClientService,
     { isStale, staleFailure } as unknown as AiRunPolicyService,
+    { enqueueJobIntelligence } as unknown as AsyncJobQueueService,
     { findActiveByCodeAndType } as unknown as AiPipelineVersionsRepository,
     { prepare: prepareDictionary } as unknown as SkillDictionaryService,
     { lockActiveOwnedById, findActiveOwnedById } as unknown as JobsRepository,
-    { findByJobAndId } as unknown as JobVersionsRepository,
+    { findByJobAndId, findById } as unknown as JobVersionsRepository,
     {
       findByCompanyAndUser: findMembership,
     } as unknown as JobCompanyMembershipsRepository,
@@ -186,6 +207,8 @@ function createService(
       markProcessing,
       markSucceeded,
       markFailed,
+      markRetryPending,
+      resetProcessingToPending,
       findByIdWithPipeline,
     } as unknown as JobIntelligenceRunsRepository,
   );
@@ -198,6 +221,7 @@ function createService(
       lockActiveOwnedById,
       findActiveOwnedById,
       findByJobAndId,
+      findById,
       findActiveByCodeAndType,
       prepareDictionary,
       findLatestByJobVersionAndPipeline,
@@ -206,8 +230,11 @@ function createService(
       markProcessing,
       markSucceeded,
       markFailed,
+      markRetryPending,
+      resetProcessingToPending,
       findByIdWithPipeline,
       extractJobIntelligence,
+      enqueueJobIntelligence,
       isStale,
       staleFailure,
     },
@@ -215,7 +242,7 @@ function createService(
 }
 
 describe('JobIntelligenceService', () => {
-  it('creates, processes and persists an append-only intelligence run', async () => {
+  it('creates and enqueues an append-only intelligence run', async () => {
     const { service, mocks } = createService();
 
     await expect(
@@ -238,19 +265,9 @@ describe('JobIntelligenceService', () => {
       }),
       expect.anything(),
     );
-    expect(mocks.extractJobIntelligence).toHaveBeenCalledWith({
-      ...sourceSnapshot(),
-      skills: dictionary.skills,
-      aliases: dictionary.aliases,
-    });
-    expect(mocks.markSucceeded).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        rawOutput: intelligence,
-        detectedLanguage: 'en',
-        warnings: [],
-      }),
-    );
+    expect(mocks.enqueueJobIntelligence).toHaveBeenCalledTimes(1);
+    expect(mocks.extractJobIntelligence).not.toHaveBeenCalled();
+    expect(mocks.markSucceeded).not.toHaveBeenCalled();
   });
 
   it('reuses a successful run when source, dictionary and pipeline are unchanged', async () => {
@@ -272,7 +289,8 @@ describe('JobIntelligenceService', () => {
       force: true,
     });
     expect(mocks.create).toHaveBeenCalledTimes(1);
-    expect(mocks.extractJobIntelligence).toHaveBeenCalledTimes(1);
+    expect(mocks.enqueueJobIntelligence).toHaveBeenCalledTimes(1);
+    expect(mocks.extractJobIntelligence).not.toHaveBeenCalled();
   });
 
   it('reuses an in-flight run even when force rerun is requested', async () => {
@@ -303,7 +321,8 @@ describe('JobIntelligenceService', () => {
       expect.anything(),
     );
     expect(mocks.create).toHaveBeenCalledTimes(1);
-    expect(mocks.extractJobIntelligence).toHaveBeenCalledTimes(1);
+    expect(mocks.enqueueJobIntelligence).toHaveBeenCalledTimes(1);
+    expect(mocks.extractJobIntelligence).not.toHaveBeenCalled();
   });
 
   it('fails a stale orphan even when the current source identity changed', async () => {
@@ -365,18 +384,41 @@ describe('JobIntelligenceService', () => {
 
   it('marks the run failed when AI references an unknown canonical skill', async () => {
     const { service, mocks } = createService();
+    mocks.findByIdWithPipeline.mockResolvedValue(
+      run({ status: 'PENDING', rawOutput: null, completedAt: null }) as never,
+    );
     mocks.extractJobIntelligence.mockResolvedValue({
       ...intelligence,
       skills: [{ ...intelligence.skills[0]!, skillId: 'unknown-skill' }],
     } as never);
 
-    await expect(
-      service.analyze(companyId, jobId, jobVersionId, userId),
-    ).rejects.toThrow('unknown canonical skill');
+    await expect(service.processQueuedRun(run().id)).rejects.toThrow(
+      'unknown canonical skill',
+    );
     expect(mocks.markFailed).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({ errorCode: 'AI_INVALID_RESPONSE' }),
     );
+  });
+
+  it('returns transient AI failures to PENDING for BullMQ retry', async () => {
+    const { service, mocks } = createService();
+    mocks.findByIdWithPipeline.mockResolvedValue(
+      run({ status: 'PENDING', rawOutput: null, completedAt: null }) as never,
+    );
+    mocks.extractJobIntelligence.mockRejectedValue(
+      new AiClientError('AI_TIMEOUT', 'AI timed out') as never,
+    );
+
+    await expect(service.processQueuedRun(run().id)).rejects.toMatchObject({
+      code: 'AI_TIMEOUT',
+      retryable: true,
+    });
+    expect(mocks.markRetryPending).toHaveBeenCalledWith(
+      run().id,
+      expect.objectContaining({ errorCode: 'AI_TIMEOUT' }),
+    );
+    expect(mocks.markFailed).not.toHaveBeenCalled();
   });
 
   it('reports the latest run as stale when the current source changed', async () => {

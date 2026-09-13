@@ -13,10 +13,12 @@ import { authConfig } from './config/auth.config';
 import { databaseConfig } from './config/database.config';
 import { storageConfig } from './config/storage.config';
 import { aiConfig } from './config/ai.config';
+import { queueConfig } from './config/queue.config';
 import { AiClientModule } from './infrastructure/ai/ai-client.module';
 import { DatabaseModule } from './infrastructure/database/database.module';
 import { MetricsModule } from './infrastructure/metrics/metrics.module';
 import { StorageModule } from './infrastructure/storage/storage.module';
+import { QueueModule } from './infrastructure/queue/queue.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { ApplicationsModule } from './modules/applications/applications.module';
 import { AuditModule } from './modules/audit/audit.module';
@@ -37,7 +39,14 @@ import { HealthController } from './health.controller';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      load: [appConfig, authConfig, databaseConfig, storageConfig, aiConfig],
+      load: [
+        appConfig,
+        authConfig,
+        databaseConfig,
+        storageConfig,
+        aiConfig,
+        queueConfig,
+      ],
     }),
     LoggerModule.forRoot({
       pinoHttp: {
@@ -65,6 +74,7 @@ import { HealthController } from './health.controller';
     StorageModule,
     AiClientModule,
     MetricsModule,
+    QueueModule,
 
     AuthModule,
     UsersModule,

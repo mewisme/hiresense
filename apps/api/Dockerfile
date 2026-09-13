@@ -29,5 +29,5 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 COPY --chown=node:node --from=builder /prod/api ./
 USER node
-EXPOSE 4000
+EXPOSE 4000 4100
 CMD ["node", "dist/main.js"]

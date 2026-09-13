@@ -43,6 +43,38 @@ export class ResumeParsingSourceRepository {
     });
   }
 
+  async findAvailableResumeVersionById(
+    resumeVersionId: string,
+    db: DbClient = this.prisma,
+  ): Promise<LockedResumeParsingSource | null> {
+    const source = await db.resumeVersion.findFirst({
+      where: {
+        id: resumeVersionId,
+        resume: { deletedAt: null },
+        fileObject: { status: 'ACTIVE', deletedAt: null },
+      },
+      select: {
+        id: true,
+        resumeId: true,
+        versionNo: true,
+        fileObjectId: true,
+        fileObject: {
+          select: { originalFilename: true, mimeType: true, sizeBytes: true },
+        },
+      },
+    });
+    if (!source) return null;
+    return {
+      id: source.id,
+      resumeId: source.resumeId,
+      versionNo: source.versionNo,
+      fileObjectId: source.fileObjectId,
+      originalFilename: source.fileObject.originalFilename,
+      mimeType: source.fileObject.mimeType,
+      sizeBytes: source.fileObject.sizeBytes,
+    };
+  }
+
   async lockCandidateOwnedAvailableResumeVersion(
     resumeId: string,
     resumeVersionId: string,

@@ -5,6 +5,7 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
 import { AiClientError } from '../../infrastructure/ai/ai-client.error';
@@ -12,6 +13,8 @@ import { AiClientService } from '../../infrastructure/ai/ai-client.service';
 import { AiRunPolicyService } from '../../infrastructure/ai/ai-run-policy.service';
 import { AiPipelineVersionsRepository } from '../../infrastructure/ai/repositories/ai-pipeline-versions.repository';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
+import { AsyncJobQueueService } from '../../infrastructure/queue/async-job-queue.service';
+import { QueuedWorkloadError } from '../../infrastructure/queue/queued-workload.error';
 import { SkillDictionaryService } from '../skills/skill-dictionary.service';
 import {
   JOB_INTELLIGENCE_PIPELINE_CODE,
@@ -38,6 +41,7 @@ export class JobIntelligenceService {
     private readonly prisma: PrismaService,
     private readonly aiClientService: AiClientService,
     private readonly aiRunPolicyService: AiRunPolicyService,
+    private readonly queue: AsyncJobQueueService,
     private readonly aiPipelineVersionsRepository: AiPipelineVersionsRepository,
     private readonly skillDictionaryService: SkillDictionaryService,
     private readonly jobsRepository: JobsRepository,
@@ -61,31 +65,81 @@ export class JobIntelligenceService {
       options.force ?? false,
     );
 
-    if (!prepared.shouldProcess) {
-      const run = await this.jobIntelligenceRunsRepository.findByIdWithPipeline(
-        prepared.run.id,
-      );
-      if (!run)
-        throw new InternalServerErrorException(
-          'Job intelligence run disappeared',
-        );
-      return { run, reused: true };
+    if (prepared.shouldProcess || prepared.run.status === 'PENDING') {
+      try {
+        await this.queue.enqueueJobIntelligence(prepared.run.id);
+      } catch {
+        throw new ServiceUnavailableException({
+          code: 'QUEUE_UNAVAILABLE',
+          message: 'Background processing queue is unavailable',
+        });
+      }
     }
-
-    await this.processRun(
-      prepared.run.id,
-      prepared.source,
-      prepared.dictionary,
-    );
 
     const run = await this.jobIntelligenceRunsRepository.findByIdWithPipeline(
       prepared.run.id,
     );
     if (!run)
       throw new InternalServerErrorException(
-        'Job intelligence run disappeared after processing',
+        'Job intelligence run disappeared',
       );
-    return { run, reused: false };
+    return { run, reused: !prepared.shouldProcess };
+  }
+
+  async processQueuedRun(
+    runId: string,
+    options: { finalAttempt?: boolean } = {},
+  ): Promise<void> {
+    const run =
+      await this.jobIntelligenceRunsRepository.findByIdWithPipeline(runId);
+    if (!run)
+      throw new QueuedWorkloadError(
+        'JOB_INTELLIGENCE_RUN_NOT_FOUND',
+        'Job intelligence run does not exist',
+        false,
+      );
+    if (run.status === 'SUCCEEDED' || run.status === 'FAILED') return;
+    if (run.status === 'PROCESSING')
+      await this.jobIntelligenceRunsRepository.resetProcessingToPending(run.id);
+
+    const source = await this.jobVersionsRepository.findById(run.jobVersionId);
+    const snapshot = this.readSourceSnapshot(run.sourceSnapshot);
+    if (!source || !snapshot)
+      return this.failQueuedRun(
+        run.id,
+        'AI_INPUT_STALE',
+        'Job intelligence source is no longer available',
+      );
+    const currentSource: JobIntelligenceSourceSnapshot = {
+      title: source.title,
+      summary: source.summary,
+      description: source.description,
+      responsibilities: source.responsibilities,
+      requirements: source.requirements,
+    };
+    if (this.hashJson(currentSource) !== run.sourceHash)
+      return this.failQueuedRun(
+        run.id,
+        'AI_INPUT_STALE',
+        'Job intelligence source changed while queued',
+      );
+
+    const dictionary = await this.skillDictionaryService.prepare(
+      run.pipelineVersion.config,
+    );
+    if (this.hashDictionary(dictionary) !== run.dictionaryHash)
+      return this.failQueuedRun(
+        run.id,
+        'AI_INPUT_STALE',
+        'Canonical skill dictionary changed while queued',
+      );
+
+    await this.processRun(
+      run.id,
+      snapshot,
+      dictionary,
+      options.finalAttempt ?? false,
+    );
   }
 
   async latest(
@@ -235,14 +289,7 @@ export class JobIntelligenceService {
       dictionary,
       source,
       sourceHash: this.hashJson(source),
-      dictionaryHash: this.hashJson({
-        skills: [...dictionary.skills].sort((a, b) => a.id.localeCompare(b.id)),
-        aliases: [...dictionary.aliases].sort((a, b) =>
-          `${a.skillId}\u0000${a.alias}`.localeCompare(
-            `${b.skillId}\u0000${b.alias}`,
-          ),
-        ),
-      }),
+      dictionaryHash: this.hashDictionary(dictionary),
     };
   }
 
@@ -250,6 +297,7 @@ export class JobIntelligenceService {
     runId: string,
     source: JobIntelligenceSourceSnapshot,
     dictionary: Awaited<ReturnType<SkillDictionaryService['prepare']>>,
+    finalAttempt: boolean,
   ): Promise<void> {
     try {
       const processing =
@@ -277,11 +325,21 @@ export class JobIntelligenceService {
         );
     } catch (error) {
       const failure = this.resolveFailure(error);
-      await this.jobIntelligenceRunsRepository.markFailed(runId, {
-        errorCode: failure.code,
-        errorMessage: failure.message,
-      });
-      throw error;
+      if (failure.retryable && !finalAttempt)
+        await this.jobIntelligenceRunsRepository.markRetryPending(runId, {
+          errorCode: failure.code,
+          errorMessage: failure.message,
+        });
+      else
+        await this.jobIntelligenceRunsRepository.markFailed(runId, {
+          errorCode: failure.code,
+          errorMessage: failure.message,
+        });
+      throw new QueuedWorkloadError(
+        failure.code,
+        failure.message,
+        failure.retryable,
+      );
     }
   }
 
@@ -334,18 +392,78 @@ export class JobIntelligenceService {
       );
   }
 
-  private resolveFailure(error: unknown): { code: string; message: string } {
+  private resolveFailure(error: unknown): {
+    code: string;
+    message: string;
+    retryable: boolean;
+  } {
     if (error instanceof AiClientError)
       return {
         code: error.code.slice(0, 100),
         message: error.message.slice(0, 2000),
+        retryable: ['AI_TIMEOUT', 'AI_UNAVAILABLE'].includes(error.code),
       };
     const message =
       error instanceof Error ? error.message : 'Unknown job intelligence error';
     return {
       code: 'JOB_INTELLIGENCE_FAILED',
       message: message.slice(0, 2000),
+      retryable: true,
     };
+  }
+
+  private async failQueuedRun(
+    runId: string,
+    code: string,
+    message: string,
+  ): Promise<never> {
+    await this.jobIntelligenceRunsRepository.markFailed(runId, {
+      errorCode: code,
+      errorMessage: message,
+    });
+    throw new QueuedWorkloadError(code, message, false);
+  }
+
+  private hashDictionary(
+    dictionary: Awaited<ReturnType<SkillDictionaryService['prepare']>>,
+  ): string {
+    return this.hashJson({
+      skills: [...dictionary.skills].sort((a, b) => a.id.localeCompare(b.id)),
+      aliases: [...dictionary.aliases].sort((a, b) =>
+        `${a.skillId}\u0000${a.alias}`.localeCompare(
+          `${b.skillId}\u0000${b.alias}`,
+        ),
+      ),
+    });
+  }
+
+  private readSourceSnapshot(
+    value: unknown,
+  ): JobIntelligenceSourceSnapshot | null {
+    if (!this.isRecord(value)) return null;
+    if (
+      typeof value.title !== 'string' ||
+      typeof value.description !== 'string' ||
+      !this.isNullableString(value.summary) ||
+      !this.isNullableString(value.responsibilities) ||
+      !this.isNullableString(value.requirements)
+    )
+      return null;
+    return {
+      title: value.title,
+      summary: value.summary,
+      description: value.description,
+      responsibilities: value.responsibilities,
+      requirements: value.requirements,
+    };
+  }
+
+  private isNullableString(value: unknown): value is string | null {
+    return value === null || typeof value === 'string';
+  }
+
+  private isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
   }
 
   private hashJson(value: unknown): string {

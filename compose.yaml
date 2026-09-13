@@ -1,12 +1,12 @@
 name: hiresense
 
 # Profiles
-#   dev  — local development infra (Postgres). Run web/api/ai on the host for hot reload.
+#   dev  — local development infra (Postgres + Valkey). Run web/api/worker/ai on the host for hot reload.
 #   prod — fully containerized production stack.
 #
 # Dev (recommended):
 #   docker compose -f compose.yaml -f compose.dev.yaml --profile dev up -d
-#   pnpm dev:api && pnpm dev:ai && pnpm dev:web
+#   pnpm dev:api && pnpm dev:worker && pnpm dev:ai && pnpm dev:web
 #
 # Web is never started by Compose under `dev` — use `pnpm dev:web` for Next.js HMR.
 # Production:
@@ -27,6 +27,29 @@ services:
       - postgres_data:/var/lib/postgresql
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U postgres -d hiresense']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  valkey:
+    profiles: [dev, prod]
+    image: valkey/valkey:9.1.2-alpine
+    container_name: hiresense-valkey
+    command:
+      [
+        'valkey-server',
+        '--appendonly',
+        'yes',
+        '--appendfsync',
+        'everysec',
+        '--maxmemory-policy',
+        'noeviction',
+      ]
+    volumes:
+      - valkey_data:/data
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -88,6 +111,13 @@ services:
       AI_SERVICE_URL: http://ai:8000
       AI_SERVICE_TIMEOUT_MS: ${AI_SERVICE_TIMEOUT_MS:-30000}
       AI_STALE_RUN_AFTER_MS: ${AI_STALE_RUN_AFTER_MS:-300000}
+      VALKEY_HOST: valkey
+      VALKEY_PORT: 6379
+      VALKEY_DATABASE: ${VALKEY_DATABASE:-0}
+      QUEUE_PREFIX: ${QUEUE_PREFIX:-hiresense}
+      QUEUE_MAX_ATTEMPTS: ${QUEUE_MAX_ATTEMPTS:-4}
+      QUEUE_BACKOFF_MS: ${QUEUE_BACKOFF_MS:-2000}
+      QUEUE_RECONCILE_INTERVAL_MS: ${QUEUE_RECONCILE_INTERVAL_MS:-30000}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-}
       JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
@@ -107,6 +137,8 @@ services:
         condition: service_healthy
       ai:
         condition: service_healthy
+      valkey:
+        condition: service_healthy
     healthcheck:
       test:
         [
@@ -114,6 +146,62 @@ services:
           'node',
           '-e',
           "fetch('http://127.0.0.1:4000/api/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  worker:
+    profiles: [prod]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: hiresense-api:local
+    command: ['node', 'dist/worker.js']
+    environment:
+      NODE_ENV: production
+      WORKER_PORT: 4100
+      LOG_LEVEL: ${WORKER_LOG_LEVEL:-info}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-hiresense}?schema=public
+      AI_SERVICE_URL: http://ai:8000
+      AI_SERVICE_TIMEOUT_MS: ${AI_SERVICE_TIMEOUT_MS:-30000}
+      AI_STALE_RUN_AFTER_MS: ${AI_STALE_RUN_AFTER_MS:-300000}
+      VALKEY_HOST: valkey
+      VALKEY_PORT: 6379
+      VALKEY_DATABASE: ${VALKEY_DATABASE:-0}
+      QUEUE_PREFIX: ${QUEUE_PREFIX:-hiresense}
+      QUEUE_MAX_ATTEMPTS: ${QUEUE_MAX_ATTEMPTS:-4}
+      QUEUE_BACKOFF_MS: ${QUEUE_BACKOFF_MS:-2000}
+      QUEUE_WORKER_CONCURRENCY: ${QUEUE_WORKER_CONCURRENCY:-2}
+      QUEUE_RECONCILE_INTERVAL_MS: ${QUEUE_RECONCILE_INTERVAL_MS:-30000}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-30d}
+      STORAGE_PROVIDER: ${STORAGE_PROVIDER:-discloud}
+      DISCLOUD_CHANNEL_ID: ${DISCLOUD_CHANNEL_ID:-}
+      DISCLOUD_BOT_TOKENS: ${DISCLOUD_BOT_TOKENS:-}
+      DISCLOUD_API_BASE_URL: ${DISCLOUD_API_BASE_URL:-https://discord.com/api/v10}
+      DISCLOUD_REQUEST_TIMEOUT_MS: ${DISCLOUD_REQUEST_TIMEOUT_MS:-120000}
+      DISCLOUD_MAX_ATTEMPTS: ${DISCLOUD_MAX_ATTEMPTS:-5}
+      DISCLOUD_CHUNK_SIZE_BYTES: ${DISCLOUD_CHUNK_SIZE_BYTES:-8388608}
+      DISCLOUD_UPLOAD_WORKERS: ${DISCLOUD_UPLOAD_WORKERS:-3}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ai:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4100/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
         ]
       interval: 10s
       timeout: 5s
@@ -154,4 +242,5 @@ services:
 
 volumes:
   postgres_data:
+  valkey_data:
   ai_model_cache:

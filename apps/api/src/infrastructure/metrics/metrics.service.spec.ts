@@ -33,4 +33,34 @@ describe('MetricsService', () => {
       resolveHttpMetricRoute({ path: '/api/jobs/private-id' } as Request),
     ).toBe('__unmatched__');
   });
+
+  it('exports low-cardinality queue and worker metrics', async () => {
+    const service = new MetricsService();
+    service.observeQueueEnqueue('ai-workloads', 'resume-parse-v1', 'queued');
+    service.observeWorkerRetry('ai-workloads', 'resume-parse-v1');
+    service.observeWorkerJob('ai-workloads', 'resume-parse-v1', 'retry', 1.25);
+    service.setQueueSnapshot('ai-workloads', {
+      waiting: 2,
+      delayed: 1,
+      active: 1,
+      completed: 5,
+      failed: 3,
+      oldestQueuedAt: Date.now() - 2000,
+    });
+
+    const output = await service.render();
+    expect(output).toContain(
+      'hiresense_queue_enqueues_total{queue="ai-workloads",job_type="resume-parse-v1",result="queued"} 1',
+    );
+    expect(output).toContain(
+      'hiresense_worker_job_retries_total{queue="ai-workloads",job_type="resume-parse-v1"} 1',
+    );
+    expect(output).toContain(
+      'hiresense_queue_jobs{queue="ai-workloads",state="failed"} 3',
+    );
+    expect(output).toContain(
+      'hiresense_queue_dead_letter_jobs{queue="ai-workloads"} 3',
+    );
+    expect(output).not.toContain('runId');
+  });
 });

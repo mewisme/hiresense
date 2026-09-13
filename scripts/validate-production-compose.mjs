@@ -13,7 +13,7 @@ function renderCompose(files = []) {
 
 const config = renderCompose();
 const gpuConfig = renderCompose(['compose.yaml', 'compose.gpu.yaml']);
-const requiredServices = ['postgres', 'ai', 'api', 'web'];
+const requiredServices = ['postgres', 'valkey', 'ai', 'api', 'worker', 'web'];
 
 for (const name of requiredServices) {
   const service = config.services?.[name];
@@ -27,6 +27,10 @@ if ((config.services?.postgres?.ports ?? []).length > 0)
   throw new Error('Production Postgres must not publish a host port');
 if ((config.services?.ai?.ports ?? []).length > 0)
   throw new Error('Production AI must not publish a host port');
+if ((config.services?.valkey?.ports ?? []).length > 0)
+  throw new Error('Production Valkey must not publish a host port');
+if ((config.services?.worker?.ports ?? []).length > 0)
+  throw new Error('Production worker must not publish a host port');
 if (config.services?.ai?.build?.args?.AI_TORCH_EXTRA !== 'cpu')
   throw new Error('Default production AI image must use the CPU PyTorch extra');
 if (gpuConfig.services?.ai?.build?.args?.AI_TORCH_EXTRA !== 'cuda')
@@ -53,9 +57,29 @@ function requireHealthyDependency(serviceName, dependencyName) {
 }
 
 requireVolume('postgres', 'postgres_data', '/var/lib/postgresql');
+requireVolume('valkey', 'valkey_data', '/data');
 requireVolume('ai', 'ai_model_cache', '/models');
 requireHealthyDependency('api', 'postgres');
 requireHealthyDependency('api', 'ai');
+requireHealthyDependency('api', 'valkey');
+requireHealthyDependency('worker', 'postgres');
+requireHealthyDependency('worker', 'ai');
+requireHealthyDependency('worker', 'valkey');
 requireHealthyDependency('web', 'api');
+
+const valkeyCommand = config.services?.valkey?.command ?? [];
+for (const required of [
+  '--appendonly',
+  'yes',
+  '--appendfsync',
+  'everysec',
+  '--maxmemory-policy',
+  'noeviction',
+])
+  if (!valkeyCommand.includes(required)) throw new Error(`Valkey command must include ${required}`);
+if (config.services?.api?.depends_on?.worker)
+  throw new Error('API lifecycle must not depend on the worker service');
+if (config.services?.web?.depends_on?.worker)
+  throw new Error('Web lifecycle must not depend on the worker service');
 
 console.log('Production Compose restart, health, and persistence invariants are valid.');

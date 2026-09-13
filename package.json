@@ -17,6 +17,7 @@
     "dev": "pnpm -r --if-present dev",
     "dev:web": "pnpm --filter @hiresense/web dev",
     "dev:api": "pnpm --filter @hiresense/api dev",
+    "dev:worker": "pnpm --filter @hiresense/api dev:worker",
     "dev:ai": "pnpm --filter @hiresense/ai dev",
     "compose:dev": "docker compose -f compose.yaml -f compose.dev.yaml --profile dev up -d",
     "compose:dev:down": "docker compose -f compose.yaml -f compose.dev.yaml --profile dev down",

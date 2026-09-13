@@ -35,11 +35,13 @@ import { JobsRepository } from './repositories/jobs.repository';
   ],
   exports: [
     JobsService,
+    JobIntelligenceService,
     PublicJobsService,
     JobsRepository,
     JobVersionsRepository,
     JobVersionLocationsRepository,
     JobVersionSkillsRepository,
+    JobIntelligenceRunsRepository,
   ],
 })
 export class JobsModule {}
