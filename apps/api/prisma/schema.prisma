@@ -133,6 +133,7 @@ model CandidateProfile {
   createdAt                DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                DateTime      @default(now()) @map("updated_at") @db.Timestamptz(6)
   applications             Application[]
+  savedJobs                SavedJob[]
   user                     User          @relation(fields: [userId], references: [id], onUpdate: NoAction, map: "candidate_profiles_user_id_fk")
   resumes                  Resume?
 
@@ -364,6 +365,7 @@ model Job {
   deletedAt                                                       DateTime?     @map("deleted_at") @db.Timestamptz(6)
   currentPublishedVersionId                                       BigInt?       @map("current_published_version_id")
   applications                                                    Application[]
+  savedByCandidates                                               SavedJob[]
   versions                                                        JobVersion[]  @relation("JobVersions")
   company                                                         Company       @relation(fields: [companyId], references: [id], onUpdate: NoAction, map: "jobs_company_id_fk")
   createdBy                                                       User          @relation("JobCreatedBy", fields: [createdByUserId], references: [id], onUpdate: NoAction, map: "jobs_created_by_user_id_fk")
@@ -372,6 +374,20 @@ model Job {
   @@unique([companyId, slug], map: "jobs_company_slug_uq")
   @@index([companyId, status], map: "jobs_company_status_idx")
   @@map("jobs")
+}
+
+model SavedJob {
+  id                 BigInt           @id @default(autoincrement())
+  candidateProfileId BigInt           @map("candidate_profile_id")
+  jobId              BigInt           @map("job_id")
+  savedAt            DateTime         @default(now()) @map("saved_at") @db.Timestamptz(6)
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "saved_jobs_candidate_profile_id_fk")
+  job                Job              @relation(fields: [jobId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "saved_jobs_job_id_fk")
+
+  @@unique([candidateProfileId, jobId], map: "saved_jobs_candidate_job_uq")
+  @@index([candidateProfileId, savedAt(sort: Desc)], map: "saved_jobs_candidate_saved_idx")
+  @@index([jobId], map: "saved_jobs_job_id_idx")
+  @@map("saved_jobs")
 }
 
 model JobVersion {

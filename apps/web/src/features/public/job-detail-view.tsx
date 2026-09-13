@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  Bookmark,
+  BookmarkCheck,
   BriefcaseBusiness,
   Building2,
   CalendarDays,
@@ -133,7 +135,12 @@ export function JobDetailView({
   const [loading, setLoading] = useState(!initialJob);
   const [resumesLoading, setResumesLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [savedLoading, setSavedLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isSaved = isCandidate && saved;
+  const isSavedBusy = isCandidate && (savedLoading || saving);
 
   useEffect(() => {
     if (initialJob) return;
@@ -192,6 +199,28 @@ export function JobDetailView({
     };
   }, [isCandidate]);
 
+  useEffect(() => {
+    if (!isCandidate) return;
+    let cancelled = false;
+    async function loadSavedStatus() {
+      setSavedLoading(true);
+      try {
+        const result = await apiRequest<{ saved: boolean }>(
+          `/api/candidates/me/saved-jobs/${jobId}`,
+        );
+        if (!cancelled) setSaved(result.saved);
+      } catch {
+        if (!cancelled) setSaved(false);
+      } finally {
+        if (!cancelled) setSavedLoading(false);
+      }
+    }
+    void loadSavedStatus();
+    return () => {
+      cancelled = true;
+    };
+  }, [isCandidate, jobId]);
+
   function requireCandidateLogin() {
     router.push(`/login?returnTo=${encodeURIComponent(`/jobs/${jobId}`)}`);
   }
@@ -228,6 +257,35 @@ export function JobDetailView({
       );
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function toggleSaved() {
+    if (!isCandidate) {
+      if (!session) requireCandidateLogin();
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await apiRequest<{ saved: boolean }>(
+        `/api/candidates/me/saved-jobs/${jobId}`,
+        {
+          method: isSaved ? 'DELETE' : 'PUT',
+        },
+      );
+      setSaved(result.saved);
+      toast.add({
+        type: 'success',
+        title: result.saved ? 'Job saved' : 'Job removed from saved jobs',
+      });
+    } catch (saveError) {
+      toast.add({
+        type: 'error',
+        title: 'Unable to update saved job',
+        description: saveError instanceof Error ? saveError.message : 'Try again.',
+      });
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -385,6 +443,20 @@ export function JobDetailView({
         </div>
 
         <aside className="space-y-4 xl:sticky xl:top-20">
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full"
+            disabled={(!!session && !isCandidate) || isSavedBusy}
+            onClick={() => void toggleSaved()}
+          >
+            {isSavedBusy ? <Spinner /> : isSaved ? <BookmarkCheck /> : <Bookmark />}
+            {session && !isCandidate
+              ? 'Candidate account required'
+              : isSaved
+                ? 'Saved'
+                : 'Save job'}
+          </Button>
           <Card className="shadow-none">
             <CardHeader>
               <CardTitle>Apply for this role</CardTitle>
