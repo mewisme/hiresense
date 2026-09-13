@@ -287,6 +287,35 @@ test('matching detail visual checkpoint 1440px', async ({ page }) => {
   });
 });
 
+test('recruiter analytics exposes company-scoped operational signals and actions', async ({
+  page,
+}) => {
+  runApiPrismaScript('prisma/qa-ranking.ts');
+  runApiPrismaScript('prisma/qa-analytics.ts');
+  await login(page, RECRUITER_EMAIL, '/recruiter');
+  await page.getByRole('link', { name: 'Companies' }).first().click();
+  await page.waitForURL('/recruiter/companies');
+  await page.getByRole('link', { name: /HireSense Demo Co/ }).click();
+  await page.getByRole('link', { name: 'Analytics' }).click();
+  await page.waitForURL(/\/recruiter\/companies\/[^/]+\/analytics$/);
+  await expect(page.getByRole('heading', { name: 'Recruiting analytics' })).toBeVisible();
+  await expect(page.getByText('Active jobs', { exact: true })).toBeVisible();
+  await expect(page.getByText('Applications received', { exact: true })).toBeVisible();
+  await expect(page.getByText('Pipeline stages', { exact: true })).toBeVisible();
+  await expect(page.getByText('Match analysis coverage', { exact: true })).toBeVisible();
+  await expect(page.getByText('Common missing requirements', { exact: true })).toBeVisible();
+  await expect(page.getByText('TypeScript', { exact: true })).toBeVisible();
+  await expect(page.getByText('Processing reliability', { exact: true })).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'Job intelligence' })).toContainText('1');
+  await expect(page.getByRole('row').filter({ hasText: 'Candidate matching' })).toContainText('1');
+  await expect(page.getByText(/Aggregate-only; no candidate identity is returned/)).toBeVisible();
+  await page.getByLabel('Analytics window').click();
+  await page.getByRole('option', { name: 'Last 7 days' }).click();
+  await expect(page.getByText(/Window: 7 calendar days/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review jobs' })).toBeVisible();
+  await expectDesktopLayout(page);
+});
+
 test('admin operates account controls and sees the audit trail', async ({ page }) => {
   await login(page, ADMIN_EMAIL, '/admin');
   await expect(page.getByRole('heading', { name: 'Admin overview' })).toBeVisible();

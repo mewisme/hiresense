@@ -285,3 +285,52 @@ export interface RecruiterApplicationsResponse {
   };
   pagination: { page: number; limit: number; total: number; totalPages: number };
 }
+
+export interface RecruiterAnalyticsResponse {
+  generatedAt: string;
+  company: { id: string; name: string };
+  window: {
+    days: number;
+    timezone: string;
+    startAt: string;
+    endAt: string;
+    semantics: 'CALENDAR_DAYS_IN_TIMEZONE_THROUGH_NOW';
+  };
+  summary: {
+    activeJobs: number;
+    expiringSoonJobs: number;
+    applicationsReceived: number;
+    hiresCompleted: number;
+    medianTimeToHireHours: number | null;
+  };
+  stages: Array<{
+    id: string;
+    code: string;
+    name: string;
+    ordinal: number;
+    isTerminal: boolean;
+    terminalOutcome: string | null;
+    currentCount: number;
+    reachedCount: number;
+    conversionRate: number;
+    medianTimeToStageHours: number | null;
+  }>;
+  matchScores: {
+    analyzedCount: number;
+    unscoredCount: number;
+    bands: Array<{
+      code: 'LOW' | 'MEDIUM' | 'HIGH' | 'VERY_HIGH';
+      minInclusive: number;
+      maxExclusive: number | null;
+      count: number;
+    }>;
+  };
+  commonMissingRequirements: Array<{ skillId: string; name: string; applicationCount: number }>;
+  processingFailures: Array<{
+    operation: 'JOB_INTELLIGENCE' | 'MATCHING';
+    failedCount: number;
+    latestFailureAt: string | null;
+  }>;
+  privacy: { aggregateOnly: boolean; candidateIdentityIncluded: boolean };
+  cache: { enabled: boolean; reason: string };
+}

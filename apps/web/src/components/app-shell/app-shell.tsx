@@ -6,6 +6,7 @@ import { useTheme } from 'next-themes';
 import type { LucideIcon } from 'lucide-react';
 import {
   Activity,
+  BarChart3,
   BriefcaseBusiness,
   Building2,
   ChevronUp,
@@ -122,6 +123,7 @@ function getPageTitle(pathname: string, role: AppRole) {
   if (pathname === '/recruiter/profile') return 'Profile';
   if (pathname === '/recruiter/companies') return 'Companies';
   if (/^\/recruiter\/companies\/[^/]+$/.test(pathname)) return 'Company';
+  if (/^\/recruiter\/companies\/[^/]+\/analytics$/.test(pathname)) return 'Analytics';
   if (/^\/recruiter\/companies\/[^/]+\/jobs$/.test(pathname)) return 'Jobs';
   if (/^\/recruiter\/companies\/[^/]+\/jobs\/new$/.test(pathname)) return 'Create job';
   if (/^\/recruiter\/companies\/[^/]+\/jobs\/[^/]+\/applications$/.test(pathname))
@@ -162,6 +164,7 @@ function RecruiterCompanyNavigation({ pathname }: { pathname: string }) {
   if (!companyId) return null;
   const items: NavigationItem[] = [
     { href: `/recruiter/companies/${companyId}`, label: 'Company overview', icon: Building2 },
+    { href: `/recruiter/companies/${companyId}/analytics`, label: 'Analytics', icon: BarChart3 },
     { href: `/recruiter/companies/${companyId}/jobs`, label: 'Jobs', icon: BriefcaseBusiness },
   ];
   return (
