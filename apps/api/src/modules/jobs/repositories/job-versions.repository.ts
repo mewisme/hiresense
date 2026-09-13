@@ -248,12 +248,11 @@ export class JobVersionsRepository {
   }
 
   findCandidateRecommendationVersions(
-    versionIds: bigint[],
     query: CandidateRecommendationJobQuery,
     db: DbClient = this.prisma,
   ) {
     return db.jobVersion.findMany({
-      where: this.createCandidateRecommendationWhere(versionIds, query),
+      where: this.createCandidateRecommendationWhere(query),
       include: {
         job: {
           include: {
@@ -283,12 +282,11 @@ export class JobVersionsRepository {
   }
 
   countCandidateRecommendationVersions(
-    versionIds: bigint[],
     query: CandidateRecommendationJobQuery,
     db: DbClient = this.prisma,
   ) {
     return db.jobVersion.count({
-      where: this.createCandidateRecommendationWhere(versionIds, query),
+      where: this.createCandidateRecommendationWhere(query),
     });
   }
 
@@ -403,29 +401,38 @@ export class JobVersionsRepository {
   }
 
   private createCandidateRecommendationWhere(
-    versionIds: bigint[],
     query: CandidateRecommendationJobQuery,
   ): Prisma.JobVersionWhereInput {
     const location = query.location?.trim();
     return {
-      id: { in: versionIds },
       versionStatus: 'PUBLISHED',
       publishedAt: { not: null },
       job: {
+        status: 'PUBLISHED',
+        deletedAt: null,
         applications: {
           none: { candidateProfileId: query.candidateProfileId },
         },
-        ...(query.industryId
-          ? {
-              company: {
+        company: {
+          status: 'ACTIVE',
+          deletedAt: null,
+          ...(query.industryId
+            ? {
                 industries: {
                   some: {
                     industry: { publicId: query.industryId, isActive: true },
                   },
                 },
-              },
-            }
-          : {}),
+              }
+            : {}),
+        },
+      },
+      jobs_jobs_current_published_version_id_idTojob_versions: {
+        some: {
+          status: 'PUBLISHED',
+          deletedAt: null,
+          company: { status: 'ACTIVE', deletedAt: null },
+        },
       },
       AND: [
         {

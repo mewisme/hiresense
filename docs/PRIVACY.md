@@ -24,6 +24,18 @@ Matching and ranking may use job requirements and job-version attributes plus ca
 
 Current baseline/hybrid scoring is composed from skill, semantic-skill evidence, experience, and education components. Candidate profile identity/contact fields are not scoring components. New matching/recommendation features must document any new input field and add regression coverage proving protected attributes are excluded before production use.
 
+## Candidate recommendation policy
+
+Candidate job recommendations use a candidate-owned resume version and its successful parse output. Ranking inputs are limited to structured skills/evidence, work experience, education, job requirements/content, and semantic embeddings derived from those allowed inputs. Candidate name, email, phone, profile identity/contact fields, and other protected attributes are not included in recommendation text or score inputs.
+
+Location, employment type, workplace type, and company industry are optional request filters only when the candidate explicitly supplies them. HireSense does not infer these preferences from profile attributes, resume identity, or hidden behavior. Industry is a discovery/filter signal, not a proxy for protected or sensitive preferences.
+
+Recommendation results are computed on request and are not persisted as a behavioral profile. The current product does not record recommendation views, dismissals, saves, or other implicit feedback signals. Adding feedback collection requires a defined product purpose, explicit privacy review, retention policy, and user-visible semantics before implementation.
+
+Default-resume requests resolve the current default resume/version on every request. An explicitly selected historical resume version remains usable but is marked stale when it is no longer current; a recommendation also warns when the newest parse attempt differs from the successful parse used for scoring. Candidate profile edits do not invalidate recommendation scores because profile fields are not ranking inputs.
+
+Recommendation embeddings remain internal derived artifacts owned by their resume parse run or job version and follow the same retention/deletion rules described above. The API returns model/config identity needed to reproduce or diagnose the result, but never returns embedding vectors.
+
 ## Upload validation and malware strategy
 
 Resume upload is currently restricted to 10 MB PDF input. The API validates presence, non-empty content, `.pdf` filename, allowed MIME type, and `%PDF-` file signature before storage/processing. This rejects common disguised-file mistakes but is not an antivirus scanner.

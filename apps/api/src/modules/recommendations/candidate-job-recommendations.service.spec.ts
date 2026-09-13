@@ -6,7 +6,6 @@ import type { EmbeddingPersistenceService } from '../../infrastructure/embedding
 import type { CandidatesService } from '../candidates/candidates.service';
 import type { IndustriesRepository } from '../companies/repositories/industries.repository';
 import type { JobVersionsRepository } from '../jobs/repositories/job-versions.repository';
-import type { JobsRepository } from '../jobs/repositories/jobs.repository';
 import type { MatchingRepository } from '../matching/repositories/matching.repository';
 import { BaselineEducationMatchingService } from '../matching/services/baseline-education-matching.service';
 import { BaselineExperienceMatchingService } from '../matching/services/baseline-experience-matching.service';
@@ -243,9 +242,6 @@ function createService(
     id: options.latestRunId ?? succeeded.id,
   }));
   const findLatestSucceededByResumeVersionId = jest.fn(async () => succeeded);
-  const findPublicPublished = jest.fn(async () => [
-    { id: 10n, currentPublishedVersionId: 20n },
-  ]);
   const findCandidateRecommendationVersions = jest.fn(async () => [version()]);
   const countCandidateRecommendationVersions = jest.fn(async () => 1);
   const findAllActive = jest.fn(async () => [
@@ -318,7 +314,6 @@ function createService(
       findLatestByResumeVersionId,
       findLatestSucceededByResumeVersionId,
     } as unknown as ResumeParseRunsRepository,
-    { findPublicPublished } as unknown as JobsRepository,
     {
       findCandidateRecommendationVersions,
       countCandidateRecommendationVersions,
@@ -376,7 +371,6 @@ describe('CandidateJobRecommendationsService', () => {
     );
     expect(mocks.ensureMany).toHaveBeenCalledTimes(1);
     expect(mocks.findCandidateRecommendationVersions).toHaveBeenCalledWith(
-      [20n],
       expect.objectContaining({ candidateProfileId: 1n, take: 200 }),
     );
   });

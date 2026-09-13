@@ -10,7 +10,6 @@ import { CandidatesService } from '../candidates/candidates.service';
 import { IndustriesRepository } from '../companies/repositories/industries.repository';
 import { toPublicJobResponse } from '../jobs/mappers/public-job-response.mapper';
 import { JobVersionsRepository } from '../jobs/repositories/job-versions.repository';
-import { JobsRepository } from '../jobs/repositories/jobs.repository';
 import {
   MATCHING_HYBRID_PIPELINE_CODE,
   MATCHING_PIPELINE_TYPE,
@@ -48,7 +47,6 @@ export class CandidateJobRecommendationsService {
     private readonly resumesRepository: ResumesRepository,
     private readonly resumeVersionsRepository: ResumeVersionsRepository,
     private readonly resumeParseRunsRepository: ResumeParseRunsRepository,
-    private readonly jobsRepository: JobsRepository,
     private readonly jobVersionsRepository: JobVersionsRepository,
     private readonly industriesRepository: IndustriesRepository,
     private readonly matchingRepository: MatchingRepository,
@@ -82,10 +80,6 @@ export class CandidateJobRecommendationsService {
       latestRun?.id ?? null,
       parseRun.id,
     );
-    const publicJobs = await this.jobsRepository.findPublicPublished();
-    const versionIds = publicJobs.flatMap((job) =>
-      job.currentPublishedVersionId ? [job.currentPublishedVersionId] : [],
-    );
     const now = new Date();
     const recommendationQuery = {
       candidateProfileId: candidate.id,
@@ -99,11 +93,9 @@ export class CandidateJobRecommendationsService {
     const [versions, eligibleTotal, industries, hybridPipeline] =
       await Promise.all([
         this.jobVersionsRepository.findCandidateRecommendationVersions(
-          versionIds,
           recommendationQuery,
         ),
         this.jobVersionsRepository.countCandidateRecommendationVersions(
-          versionIds,
           recommendationQuery,
         ),
         this.industriesRepository.findAllActive(),
