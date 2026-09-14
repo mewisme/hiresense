@@ -120,9 +120,14 @@ function createMocks() {
     >();
   transaction.mockImplementation(async (callback) => callback(tx));
 
-  const storeFile = jest.fn<(input: unknown) => Promise<MockFileObject>>();
+  const storeFile =
+    jest.fn<
+      (input: unknown) => Promise<{ fileObject: MockFileObject; url?: string }>
+    >();
   const deleteFile = jest.fn<(fileObjectId: bigint) => Promise<void>>();
-  storeFile.mockImplementation(async () => activeFileObject());
+  storeFile.mockImplementation(async () => ({
+    fileObject: activeFileObject(),
+  }));
   deleteFile.mockImplementation(async () => undefined);
 
   const lockCandidateProfile =

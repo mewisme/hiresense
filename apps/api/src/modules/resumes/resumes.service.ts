@@ -263,8 +263,12 @@ export class ResumesService {
     return resume;
   }
 
-  private storeFile(file: ResumeFileInput, uploadedByUserId: bigint) {
-    return this.fileStorageService.store({ ...file, uploadedByUserId });
+  private async storeFile(file: ResumeFileInput, uploadedByUserId: bigint) {
+    const { fileObject } = await this.fileStorageService.store({
+      ...file,
+      uploadedByUserId,
+    });
+    return fileObject;
   }
 
   private async cleanupFile(fileObjectId: bigint): Promise<void> {

@@ -250,11 +250,47 @@ describe('DisCloudStorageProvider', () => {
     expect(result.sha256).toBe(sha256('abcabc'));
   });
 
-  it('uploads a direct object as one Discord attachment without chunking', async () => {
+  it('uploads files below the chunk threshold as one original attachment', async () => {
     const { provider, mocks } = createUploadMocks();
-    const content = Buffer.from(
-      'avatar-content-larger-than-configured-chunk-size',
+    const content = Buffer.from('ab');
+    const uploading = uploadingChunk(content);
+    const active = activeChunk(content, {
+      attachmentFilename: 'resume.pdf',
+    });
+    mocks.existsForFileObject.mockResolvedValue(false);
+    mocks.findByHash.mockResolvedValue(null);
+    mocks.createUploading.mockResolvedValue(uploading);
+    mocks.uploadChunk.mockResolvedValue({
+      messageId: 'message-1',
+      attachmentId: 'attachment-1',
+      filename: 'resume.pdf',
+      url: 'https://cdn.test/resume.pdf',
+    });
+    mocks.markActive.mockResolvedValue(active);
+    mocks.createPart.mockResolvedValue(undefined);
+
+    const result = await provider.put({
+      fileObjectId: '0198c8e8-8abc-7000-8000-000000000101',
+      bucket: 'resumes',
+      objectKey: 'users/user-1/resumes/resume.pdf',
+      content: Readable.from([content]),
+      contentType: 'application/pdf',
+      sizeBytes: 2n,
+    });
+
+    expect(mocks.uploadChunk).toHaveBeenCalledTimes(1);
+    expect(mocks.uploadChunk).toHaveBeenCalledWith(
+      'resume.pdf',
+      content,
+      'application/pdf',
     );
+    expect(mocks.createPart).toHaveBeenCalledTimes(1);
+    expect(result.url).toBe('https://cdn.test/resume.pdf');
+  });
+
+  it('uploads a small object as one Discord attachment without chunking', async () => {
+    const { provider, mocks } = createUploadMocks();
+    const content = Buffer.from('ab');
     const uploading = uploadingChunk(content);
     const active = activeChunk(content, {
       messageId: 'avatar-message',
@@ -277,7 +313,7 @@ describe('DisCloudStorageProvider', () => {
       'https://cdn.discordapp.com/avatar.webp',
     );
 
-    const result = await provider.putDirect({
+    const result = await provider.put({
       fileObjectId: '0198c8e8-8abc-7000-8000-000000000099',
       bucket: 'avatars',
       objectKey: 'user/avatar.webp',
@@ -300,7 +336,7 @@ describe('DisCloudStorageProvider', () => {
 
   it('refreshes the CDN URL when a direct upload reuses an existing active chunk', async () => {
     const { provider, mocks } = createUploadMocks();
-    const content = Buffer.from('same-avatar');
+    const content = Buffer.from('ab');
     const existing = activeChunk(content, {
       id: 'chunk-existing',
       messageId: 'existing-message',
@@ -315,7 +351,7 @@ describe('DisCloudStorageProvider', () => {
       'https://cdn.discordapp.com/existing-avatar.webp',
     );
 
-    const result = await provider.putDirect({
+    const result = await provider.put({
       fileObjectId: '0198c8e8-8abc-7000-8000-000000000100',
       bucket: 'avatars',
       objectKey: 'user/avatar.webp',

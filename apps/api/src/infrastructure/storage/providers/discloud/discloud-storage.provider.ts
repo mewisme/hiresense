@@ -58,6 +58,7 @@ export class DisCloudStorageProvider implements StorageProvider {
   async put(input: StoragePutInput): Promise<StoredObject> {
     if (input.sizeBytes <= 0n)
       throw new Error('DisCloud cannot store an empty object');
+    if (input.sizeBytes <= BigInt(this.chunkSize)) return this.putSingle(input);
 
     const alreadyStarted = await this.partsRepository.existsForFileObject(
       input.fileObjectId,
@@ -121,9 +122,7 @@ export class DisCloudStorageProvider implements StorageProvider {
     };
   }
 
-  async putDirect(input: StoragePutInput): Promise<StoredObject> {
-    if (input.sizeBytes <= 0n)
-      throw new Error('DisCloud cannot store an empty object');
+  private async putSingle(input: StoragePutInput): Promise<StoredObject> {
     if (await this.partsRepository.existsForFileObject(input.fileObjectId))
       throw new Error(
         `DisCloud upload already has persisted parts for file object ${input.fileObjectId}`,

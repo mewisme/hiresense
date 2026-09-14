@@ -123,6 +123,23 @@ describe('DiscordClient', () => {
     ]);
   });
 
+  it('allows a different bot to read a message uploaded by another bot', async () => {
+    const fetchMock = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(uploadResponse('message-1', 'attachment-1'))
+      .mockResolvedValueOnce(uploadResponse('message-1', 'attachment-1'));
+    const { client } = createClient();
+
+    await client.uploadChunk('resume.pdf', Buffer.from('pdf'));
+    await expect(
+      client.getAttachmentUrl('message-1', 'attachment-1'),
+    ).resolves.toBe('https://cdn.test/attachment-1');
+    expect([0, 1].map((index) => authorization(fetchMock, index))).toEqual([
+      'Bot token-a',
+      'Bot token-b',
+    ]);
+  });
+
   it('wraps bot rotation when attempts exceed bot count', async () => {
     const fetchMock = jest
       .spyOn(globalThis, 'fetch')

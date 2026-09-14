@@ -1,5 +1,11 @@
 import { describe, expect, it } from '@jest/globals';
-import { decodeDiscordBotId, parseDiscloudBots } from './storage.config';
+import {
+  DISCLOUD_DEFAULT_CHUNK_SIZE_BYTES,
+  DISCLOUD_MAX_CHUNK_SIZE_BYTES,
+  decodeDiscordBotId,
+  parseDiscloudBots,
+  parseDiscloudChunkSizeBytes,
+} from './storage.config';
 
 function tokenFor(id: string, suffix = 'signature'): string {
   return `${Buffer.from(id).toString('base64url')}.payload.${suffix}`;
@@ -37,5 +43,23 @@ describe('storage config', () => {
     expect(() => decodeDiscordBotId('missing-segments')).toThrow(
       'Invalid Discord bot token format',
     );
+  });
+
+  it('uses one 10 MiB threshold for direct uploads and chunk size', () => {
+    expect(parseDiscloudChunkSizeBytes(undefined)).toBe(
+      DISCLOUD_DEFAULT_CHUNK_SIZE_BYTES,
+    );
+    expect(parseDiscloudChunkSizeBytes(String(8 * 1024 * 1024))).toBe(
+      DISCLOUD_DEFAULT_CHUNK_SIZE_BYTES,
+    );
+    expect(parseDiscloudChunkSizeBytes(String(15 * 1024 * 1024))).toBe(
+      15 * 1024 * 1024,
+    );
+  });
+
+  it('rejects a DisCloud chunk size above 20 MiB', () => {
+    expect(() =>
+      parseDiscloudChunkSizeBytes(String(DISCLOUD_MAX_CHUNK_SIZE_BYTES + 1)),
+    ).toThrow('DISCLOUD_CHUNK_SIZE_BYTES must not exceed');
   });
 });

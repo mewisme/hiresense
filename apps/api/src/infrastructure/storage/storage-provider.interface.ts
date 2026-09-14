@@ -10,8 +10,6 @@ export interface StorageProvider {
 
   put(input: StoragePutInput): Promise<StoredObject>;
 
-  putDirect(input: StoragePutInput): Promise<StoredObject>;
-
   get(reference: StorageObjectReference): Promise<StoredObjectStream>;
 
   delete(reference: StorageObjectReference): Promise<void>;

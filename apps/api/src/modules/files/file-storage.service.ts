@@ -31,15 +31,10 @@ export class FileStorageService {
   ) {}
 
   async store(input: StoreFileInput) {
-    const { fileObject } = await this.storeWith(input, false);
-    return fileObject;
+    return this.storeWith(input);
   }
 
-  async storeDirect(input: StoreFileInput) {
-    return this.storeWith(input, true);
-  }
-
-  private async storeWith(input: StoreFileInput, direct: boolean) {
+  private async storeWith(input: StoreFileInput) {
     const storageProvider = this.storageService.defaultProviderCode;
     const fileObject = await this.fileObjectsRepository.createUploading({
       storageProvider,
@@ -60,9 +55,7 @@ export class FileStorageService {
         contentType: input.mimeType,
         sizeBytes: input.sizeBytes,
       };
-      const stored = direct
-        ? await this.storageService.putDirect(storageInput)
-        : await this.storageService.put(storageInput);
+      const stored = await this.storageService.put(storageInput);
 
       if (stored.provider !== storageProvider)
         throw new Error(

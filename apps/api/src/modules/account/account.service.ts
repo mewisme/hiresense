@@ -70,7 +70,7 @@ export class AccountService {
 
     const user = await this.usersService.findById(userId);
     const objectKey = `${user.publicId}-${Date.now()}.${extension}`;
-    const stored = await this.fileStorageService.storeDirect({
+    const stored = await this.fileStorageService.store({
       bucket: 'avatars',
       objectKey,
       originalFilename: file.originalname,
