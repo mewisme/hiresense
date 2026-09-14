@@ -70,7 +70,7 @@ export function JobsManageView({ companyId }: { companyId: string }) {
     <div className="space-y-6">
       <PageHeader
         title="Jobs"
-        description="Draft, publish, and open applicant lists for this company."
+        description="Manage drafts, publishing, lifecycle state, and applicant review for this company."
         action={
           <Button
             nativeButton={false}

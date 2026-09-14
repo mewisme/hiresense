@@ -207,7 +207,10 @@ export class JobsController {
     const results = await this.jobsService.listManaged(companyId, user.id);
 
     return results.map((result) => ({
-      ...toJobResponse(result.job),
+      ...toJobResponse(
+        result.job,
+        result.currentPublishedVersion?.publicId ?? null,
+      ),
       currentDraftVersion: toJobVersionResponse(result.currentDraftVersion),
       currentPublishedVersion: toJobVersionResponse(
         result.currentPublishedVersion,
@@ -228,7 +231,10 @@ export class JobsController {
     );
 
     return {
-      ...toJobResponse(result.job),
+      ...toJobResponse(
+        result.job,
+        result.currentPublishedVersion?.publicId ?? null,
+      ),
       currentDraftVersion: toJobVersionWithSkillsResponse(
         result.currentDraftVersion,
       ),

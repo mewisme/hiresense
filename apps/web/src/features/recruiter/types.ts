@@ -153,8 +153,20 @@ export interface ManagedJobDetail {
   id: string;
   slug: string;
   status: string;
+  currentPublishedVersionId: string | null;
+  firstPublishedAt: string | null;
+  closedAt: string | null;
   currentDraftVersion: JobVersionDetail | null;
   currentPublishedVersion: JobVersionDetail | null;
+  versions: Array<{
+    id: string;
+    versionNo: number;
+    versionStatus: string;
+    title: string;
+    summary: string | null;
+    publishedAt: string | null;
+    createdAt: string;
+  }>;
 }
 
 export interface JobIntelligenceRun {
