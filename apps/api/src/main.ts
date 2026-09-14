@@ -1,8 +1,8 @@
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import type { NextFunction, Request, Response } from 'express';
-import { Logger, PinoLogger } from 'nestjs-pino';
+import { Logger as PinoLogger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { resolveRequestId, runWithRequestId } from './common/request-context';
 import {
@@ -11,10 +11,12 @@ import {
 } from './infrastructure/metrics/metrics.service';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
-  app.useLogger(app.get(Logger));
+  const isProduction = process.env.NODE_ENV === 'production';
+  const app = await NestFactory.create(AppModule, { bufferLogs: isProduction });
+  if (isProduction) app.useLogger(app.get(PinoLogger));
   const config = app.get(ConfigService);
   const metricsService = app.get(MetricsService);
+  const logger = new Logger('HTTP');
   const port = config.getOrThrow<number>('app.port');
   const environment = config.getOrThrow<string>('app.environment');
   const corsAllowedOrigins = config.getOrThrow<string[]>('cors.allowedOrigins');
@@ -46,8 +48,8 @@ async function bootstrap() {
           durationSeconds,
         });
       if (response.statusCode >= 500)
-        PinoLogger.root.error(fields, 'HTTP request failed');
-      else PinoLogger.root.info(fields, 'HTTP request completed');
+        logger.error({ ...fields, message: 'HTTP request failed' });
+      else logger.log({ ...fields, message: 'HTTP request completed' });
     });
     runWithRequestId(requestId, next);
   });
@@ -66,10 +68,12 @@ async function bootstrap() {
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   });
   await app.listen(port);
-  PinoLogger.root.info(
-    { event: 'service_started', port, runtimeEnvironment: environment },
-    'HireSense API started',
-  );
+  new Logger('Bootstrap').log({
+    event: 'service_started',
+    port,
+    runtimeEnvironment: environment,
+    message: 'HireSense API started',
+  });
 }
 
 void bootstrap();

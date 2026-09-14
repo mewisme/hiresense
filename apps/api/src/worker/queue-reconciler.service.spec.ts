@@ -1,6 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import type { ConfigService } from '@nestjs/config';
-import type { PinoLogger } from 'nestjs-pino';
 import type { AsyncJobQueueService } from '../infrastructure/queue/async-job-queue.service';
 import type { JobIntelligenceRunsRepository } from '../modules/jobs/repositories/job-intelligence-runs.repository';
 import type { ResumeParseRunsRepository } from '../modules/resume-parsing/repositories/resume-parse-runs.repository';
@@ -31,11 +30,6 @@ describe('QueueReconcilerService', () => {
       } as unknown as AsyncJobQueueService,
       resumeRuns,
       jobRuns,
-      {
-        setContext: jest.fn(),
-        info: jest.fn(),
-        error: jest.fn(),
-      } as unknown as PinoLogger,
     );
 
     await service.reconcile();

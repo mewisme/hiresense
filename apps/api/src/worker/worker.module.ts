@@ -60,22 +60,21 @@ import { QueueReconcilerService } from './queue-reconciler.service';
         getTracker: async (request) => resolveRateLimitTracker(request),
       }),
     }),
-    LoggerModule.forRoot({
-      pinoHttp: {
-        autoLogging: false,
-        level:
-          process.env.LOG_LEVEL ??
-          (process.env.NODE_ENV === 'production' ? 'info' : 'debug'),
-        base: {
-          service: 'hiresense-worker',
-          environment: process.env.NODE_ENV ?? 'development',
-        },
-        redact: {
-          paths: [...LOG_REDACTION_PATHS],
-          censor: LOG_REDACTION_CENSOR,
-        },
-      },
-    }),
+    ...(process.env.NODE_ENV === 'production'
+      ? [
+          LoggerModule.forRoot({
+            pinoHttp: {
+              autoLogging: false,
+              level: process.env.LOG_LEVEL ?? 'info',
+              base: { service: 'hiresense-worker', environment: 'production' },
+              redact: {
+                paths: [...LOG_REDACTION_PATHS],
+                censor: LOG_REDACTION_CENSOR,
+              },
+            },
+          }),
+        ]
+      : []),
     DatabaseModule,
     AiClientModule,
     MetricsModule,

@@ -3,6 +3,7 @@ interface WebLogFields {
 }
 
 export function webLog(level: 'info' | 'error', message: string, fields: WebLogFields = {}) {
+  if (process.env.NODE_ENV !== 'production') return;
   const payload = JSON.stringify({
     timestamp: new Date().toISOString(),
     level,

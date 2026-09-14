@@ -1,7 +1,8 @@
 import { createServer, type ServerResponse } from 'node:http';
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
-import { PinoLogger } from 'nestjs-pino';
+import { Logger as PinoLogger } from 'nestjs-pino';
 import { AiClientService } from './infrastructure/ai/ai-client.service';
 import { PrismaService } from './infrastructure/database/prisma.service';
 import { MetricsService } from './infrastructure/metrics/metrics.service';
@@ -16,9 +17,11 @@ function json(response: ServerResponse, statusCode: number, body: unknown) {
 }
 
 async function bootstrap() {
+  const isProduction = process.env.NODE_ENV === 'production';
   const app = await NestFactory.createApplicationContext(WorkerModule, {
-    bufferLogs: true,
+    bufferLogs: isProduction,
   });
+  if (isProduction) app.useLogger(app.get(PinoLogger));
   const config = app.get(ConfigService);
   const prisma = app.get(PrismaService);
   const ai = app.get(AiClientService);
@@ -46,10 +49,11 @@ async function bootstrap() {
     json(response, 404, { status: 'not_found' });
   });
   server.listen(port, '0.0.0.0', () => {
-    PinoLogger.root.info(
-      { event: 'service_started', port },
-      'HireSense worker started',
-    );
+    new Logger('Bootstrap').log({
+      event: 'service_started',
+      port,
+      message: 'HireSense worker started',
+    });
   });
 
   const shutdown = async () => {

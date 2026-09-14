@@ -83,28 +83,32 @@ import { HealthController } from './health.controller';
         getTracker: async (request) => resolveRateLimitTracker(request),
       }),
     }),
-    LoggerModule.forRoot({
-      pinoHttp: {
-        autoLogging: false,
-        level:
-          process.env.LOG_LEVEL ??
-          (process.env.NODE_ENV === 'production' ? 'info' : 'debug'),
-        base: {
-          service: 'hiresense-api',
-          environment: process.env.NODE_ENV ?? 'development',
-        },
-        genReqId: (request, response) => {
-          const requestId = resolveRequestId(request.headers['x-request-id']);
-          response.setHeader('x-request-id', requestId);
-          return requestId;
-        },
-        serializers: { req: serializeHttpRequest, res: serializeHttpResponse },
-        redact: {
-          paths: [...LOG_REDACTION_PATHS],
-          censor: LOG_REDACTION_CENSOR,
-        },
-      },
-    }),
+    ...(process.env.NODE_ENV === 'production'
+      ? [
+          LoggerModule.forRoot({
+            pinoHttp: {
+              autoLogging: false,
+              level: process.env.LOG_LEVEL ?? 'info',
+              base: { service: 'hiresense-api', environment: 'production' },
+              genReqId: (request, response) => {
+                const requestId = resolveRequestId(
+                  request.headers['x-request-id'],
+                );
+                response.setHeader('x-request-id', requestId);
+                return requestId;
+              },
+              serializers: {
+                req: serializeHttpRequest,
+                res: serializeHttpResponse,
+              },
+              redact: {
+                paths: [...LOG_REDACTION_PATHS],
+                censor: LOG_REDACTION_CENSOR,
+              },
+            },
+          }),
+        ]
+      : []),
     DatabaseModule,
     EmailModule,
     StorageModule,

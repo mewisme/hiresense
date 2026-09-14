@@ -1,6 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import type { ConfigService } from '@nestjs/config';
-import type { PinoLogger } from 'nestjs-pino';
 import { UnrecoverableError, type Job } from 'bullmq';
 import type { MetricsService } from '../infrastructure/metrics/metrics.service';
 import {
@@ -24,11 +23,6 @@ function createProcessor() {
     { processQueuedRun: processResume } as unknown as ResumeParsingService,
     { processQueuedRun: processJob } as unknown as JobIntelligenceService,
     { observeWorkerJob, observeWorkerRetry } as unknown as MetricsService,
-    {
-      setContext: jest.fn(),
-      info: jest.fn(),
-      warn: jest.fn(),
-    } as unknown as PinoLogger,
   );
   return {
     processor,

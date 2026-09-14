@@ -55,6 +55,8 @@ class JsonLogFormatter(logging.Formatter):
 
 
 def configure_logging() -> None:
+    if os.getenv("NODE_ENV", "development").lower() != "production":
+        return
     level_name = os.getenv("LOG_LEVEL", "INFO").upper()
     level = getattr(logging, level_name, logging.INFO)
     handler = logging.StreamHandler(sys.stdout)

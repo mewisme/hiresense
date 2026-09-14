@@ -64,6 +64,7 @@ services:
         AI_TORCH_EXTRA: cpu
     image: hiresense-ai:local
     environment:
+      NODE_ENV: production
       HF_HOME: /models/huggingface
       HUGGINGFACE_HUB_CACHE: /models/huggingface/hub
       EMBEDDING_ENABLED: ${EMBEDDING_ENABLED:-false}

@@ -1,6 +1,10 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PinoLogger } from 'nestjs-pino';
 import { Job, UnrecoverableError, Worker } from 'bullmq';
 import { resolveRequestId, runWithRequestId } from '../common/request-context';
 import { MetricsService } from '../infrastructure/metrics/metrics.service';
@@ -18,6 +22,7 @@ import { ResumeParsingService } from '../modules/resume-parsing/resume-parsing.s
 
 @Injectable()
 export class AiJobProcessor implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(AiJobProcessor.name);
   private worker?: Worker<AiJobPayloadV1, void, AiJobName>;
 
   constructor(
@@ -25,10 +30,7 @@ export class AiJobProcessor implements OnModuleInit, OnModuleDestroy {
     private readonly resumeParsing: ResumeParsingService,
     private readonly jobIntelligence: JobIntelligenceService,
     private readonly metrics: MetricsService,
-    private readonly logger: PinoLogger,
-  ) {
-    this.logger.setContext(AiJobProcessor.name);
-  }
+  ) {}
 
   onModuleInit() {
     this.worker = new Worker<AiJobPayloadV1, void, AiJobName>(
@@ -56,19 +58,17 @@ export class AiJobProcessor implements OnModuleInit, OnModuleDestroy {
     const finalAttempt = job.attemptsMade + 1 >= attempts;
 
     return runWithRequestId(requestId, async () => {
-      this.logger.info(
-        {
-          event: 'worker_job_started',
-          queue: AI_JOB_QUEUE,
-          jobId: job.id,
-          jobType: job.name,
-          runId: payload.runId,
-          requestId,
-          attempt: job.attemptsMade + 1,
-          attempts,
-        },
-        'Worker job started',
-      );
+      this.logger.log({
+        event: 'worker_job_started',
+        queue: AI_JOB_QUEUE,
+        jobId: job.id,
+        jobType: job.name,
+        runId: payload.runId,
+        requestId,
+        attempt: job.attemptsMade + 1,
+        attempts,
+        message: 'Worker job started',
+      });
       try {
         if (job.name === RESUME_PARSE_JOB)
           await this.resumeParsing.processQueuedRun(payload.runId, {
@@ -88,18 +88,16 @@ export class AiJobProcessor implements OnModuleInit, OnModuleDestroy {
           'succeeded',
           durationSeconds,
         );
-        this.logger.info(
-          {
-            event: 'worker_job_succeeded',
-            queue: AI_JOB_QUEUE,
-            jobId: job.id,
-            jobType: job.name,
-            runId: payload.runId,
-            requestId,
-            durationMs: Math.round(durationSeconds * 100000) / 100,
-          },
-          'Worker job succeeded',
-        );
+        this.logger.log({
+          event: 'worker_job_succeeded',
+          queue: AI_JOB_QUEUE,
+          jobId: job.id,
+          jobType: job.name,
+          runId: payload.runId,
+          requestId,
+          durationMs: Math.round(durationSeconds * 100000) / 100,
+          message: 'Worker job succeeded',
+        });
       } catch (error) {
         const durationSeconds = (performance.now() - startedAt) / 1000;
         if (error instanceof QueuedWorkloadError) {
@@ -119,20 +117,18 @@ export class AiJobProcessor implements OnModuleInit, OnModuleDestroy {
               durationSeconds,
             );
           }
-          this.logger.warn(
-            {
-              event: 'worker_job_failed',
-              queue: AI_JOB_QUEUE,
-              jobId: job.id,
-              jobType: job.name,
-              runId: payload.runId,
-              requestId,
-              code: error.code,
-              retryable: error.retryable && !finalAttempt,
-              durationMs: Math.round(durationSeconds * 100000) / 100,
-            },
-            error.message,
-          );
+          this.logger.warn({
+            event: 'worker_job_failed',
+            queue: AI_JOB_QUEUE,
+            jobId: job.id,
+            jobType: job.name,
+            runId: payload.runId,
+            requestId,
+            code: error.code,
+            retryable: error.retryable && !finalAttempt,
+            durationMs: Math.round(durationSeconds * 100000) / 100,
+            message: error.message,
+          });
           if (!error.retryable) throw new UnrecoverableError(error.message);
         }
         throw error;
