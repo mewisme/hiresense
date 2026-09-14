@@ -104,6 +104,57 @@ describe('AuthService registration', () => {
   });
 });
 
+describe('AuthService email verification', () => {
+  it('treats a concurrent verification that already completed as success', async () => {
+    const tx = {};
+    const token = 'verification-token';
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const user = { id: 1n, emailVerifiedAt: new Date() };
+    const authToken = {
+      id: 2n,
+      userId: user.id,
+      tokenHash,
+      consumedAt: null,
+      user,
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: object) => unknown) =>
+        callback(tx),
+      ),
+    };
+    const usersService = { markEmailVerified: jest.fn(async () => undefined) };
+    const authTokensRepository = {
+      findUsable: jest.fn(async () => authToken),
+      consume: jest.fn(async () => ({ count: 0 })),
+      findByHash: jest.fn(async () => ({
+        ...authToken,
+        consumedAt: new Date(),
+      })),
+    };
+    const service = new AuthService(
+      prisma as never,
+      usersService as never,
+      {} as never,
+      authTokensRepository as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    await expect(service.verifyEmail(token)).resolves.toEqual({
+      verified: true,
+    });
+    expect(authTokensRepository.findByHash).toHaveBeenCalledWith(
+      'EMAIL_VERIFICATION',
+      tokenHash,
+      tx,
+    );
+    expect(usersService.markEmailVerified).not.toHaveBeenCalled();
+  });
+});
+
 describe('AuthService logout', () => {
   it('revokes the current session and prevents refresh reuse', async () => {
     const sessionsRepository = {

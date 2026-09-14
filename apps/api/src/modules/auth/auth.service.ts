@@ -148,10 +148,17 @@ export class AuthService {
         now,
         tx,
       );
-      if (consumed.count !== 1)
+      if (consumed.count !== 1) {
+        const existing = await this.authTokensRepository.findByHash(
+          EMAIL_VERIFICATION_TOKEN_TYPE,
+          tokenHash,
+          tx,
+        );
+        if (existing?.consumedAt && existing.user.emailVerifiedAt) return;
         throw new BadRequestException(
           'Email verification token has already been used',
         );
+      }
       await this.usersService.markEmailVerified(authToken.userId, tx);
     });
     return { verified: true as const };

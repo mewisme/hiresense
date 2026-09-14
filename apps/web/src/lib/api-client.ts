@@ -39,6 +39,7 @@ const authListeners = new Set<() => void>();
 let cachedAuthRaw: string | null | undefined;
 let cachedAuthSession: AuthSession | null = null;
 let refreshPromise: Promise<AuthSession | null> | null = null;
+const emailVerificationRequests = new Map<string, Promise<void>>();
 
 export class ApiError extends Error {
   constructor(
@@ -183,13 +184,21 @@ export async function register(email: string, password: string) {
   return response.json() as Promise<RegistrationResponse>;
 }
 
-export async function verifyEmail(token: string) {
-  const response = await fetch(`${API_BASE_URL}/api/auth/verify-email`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token }),
+export function verifyEmail(token: string) {
+  const existing = emailVerificationRequests.get(token);
+  if (existing) return existing;
+  const request = (async () => {
+    const response = await fetch(`${API_BASE_URL}/api/auth/verify-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    if (!response.ok) throw await parseError(response);
+  })().finally(() => {
+    if (emailVerificationRequests.get(token) === request) emailVerificationRequests.delete(token);
   });
-  if (!response.ok) throw await parseError(response);
+  emailVerificationRequests.set(token, request);
+  return request;
 }
 
 export async function resendEmailVerification(email: string) {

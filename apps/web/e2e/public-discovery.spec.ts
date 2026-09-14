@@ -308,7 +308,9 @@ test('public registration creates a candidate account pending email verification
   await expect(page.getByText(`Verify ${email} before signing in.`)).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('hiresense.auth'))).toBeNull();
 
+  let verificationRequests = 0;
   await page.route('**/api/auth/verify-email', async (route) => {
+    verificationRequests += 1;
     expect(route.request().postDataJSON()).toEqual({
       token: 'verification-token-value-long-enough',
     });
@@ -321,6 +323,7 @@ test('public registration creates a candidate account pending email verification
   await expect(
     page.getByText('Your candidate account is active. You can sign in now.'),
   ).toBeVisible();
+  expect(verificationRequests).toBe(1);
 });
 
 test('admin can approve a recruiter request with explicit confirmation', async ({ page }) => {
