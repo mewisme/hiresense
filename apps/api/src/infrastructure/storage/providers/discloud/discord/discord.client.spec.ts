@@ -190,6 +190,26 @@ describe('DiscordClient', () => {
     ]);
   });
 
+  it('tries another bot when one bot cannot read the message', async () => {
+    const fetchMock = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response('missing permission', { status: 403 }),
+      )
+      .mockResolvedValueOnce(new Response('not visible', { status: 404 }))
+      .mockResolvedValueOnce(uploadResponse('message-1', 'attachment-1'));
+    const { client } = createClient(3);
+
+    await expect(
+      client.getAttachmentUrl('message-1', 'attachment-1'),
+    ).resolves.toBe('https://cdn.test/attachment-1');
+    expect([0, 1, 2].map((index) => authorization(fetchMock, index))).toEqual([
+      'Bot token-a',
+      'Bot token-b',
+      'Bot token-c',
+    ]);
+  });
+
   it('throws when the requested attachment no longer exists', async () => {
     jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(JSON.stringify({ id: 'message-1', attachments: [] }), {

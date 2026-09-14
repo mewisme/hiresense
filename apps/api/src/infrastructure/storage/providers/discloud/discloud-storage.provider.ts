@@ -28,6 +28,7 @@ type StoredChunk = Awaited<
 type FileParts = Awaited<
   ReturnType<DiscordFilePartsRepository['findByFileObjectId']>
 >;
+type ResolvedFilePart = { part: FileParts[number]; url: string };
 
 @Injectable()
 export class DisCloudStorageProvider implements StorageProvider {
@@ -171,8 +172,12 @@ export class DisCloudStorageProvider implements StorageProvider {
         `No DisCloud parts found for file object ${reference.fileObjectId}`,
       );
 
+    const resolvedParts: ResolvedFilePart[] = [];
+    for (const part of parts)
+      resolvedParts.push(await this.resolveReadablePart(part));
+
     return {
-      stream: Readable.from(this.readParts(parts)),
+      stream: Readable.from(this.readParts(resolvedParts)),
       contentType: reference.contentType ?? 'application/octet-stream',
       sizeBytes: parts.reduce(
         (total, part) => total + part.chunk.sizeBytes,
@@ -406,31 +411,46 @@ export class DisCloudStorageProvider implements StorageProvider {
     return Buffer.concat(chunks);
   }
 
-  private async *readParts(parts: FileParts): AsyncGenerator<Buffer> {
-    for (const part of parts) {
-      const chunk = part.chunk;
-
+  private async resolveReadablePart(
+    part: FileParts[number],
+  ): Promise<ResolvedFilePart> {
+    const chunk = part.chunk;
+    const recoverableMissing =
+      chunk.status === 'MISSING' &&
+      chunk.messageId != null &&
+      chunk.attachmentId != null &&
+      chunk.attachmentFilename != null;
+    if (
+      (chunk.status !== 'ACTIVE' && !recoverableMissing) ||
+      !chunk.messageId ||
+      !chunk.attachmentId
+    )
+      throw new DiscloudChunkUnavailableError(chunk.sha256);
+    try {
+      const url = await this.discordClient.getAttachmentUrl(
+        chunk.messageId,
+        chunk.attachmentId,
+      );
+      if (recoverableMissing)
+        await this.chunksRepository.markActive(chunk.id, {
+          messageId: chunk.messageId,
+          attachmentId: chunk.attachmentId,
+          attachmentFilename: chunk.attachmentFilename!,
+        });
+      return { part, url };
+    } catch (error) {
       if (
-        chunk.status !== 'ACTIVE' ||
-        !chunk.messageId ||
-        !chunk.attachmentId
-      ) {
-        throw new DiscloudChunkUnavailableError(chunk.sha256);
-      }
+        error instanceof DiscordAttachmentGoneError &&
+        chunk.status === 'ACTIVE'
+      )
+        await this.chunksRepository.markMissing(chunk.id);
+      throw error;
+    }
+  }
 
-      let url: string;
-
-      try {
-        url = await this.discordClient.getAttachmentUrl(
-          chunk.messageId,
-          chunk.attachmentId,
-        );
-      } catch (error) {
-        if (error instanceof DiscordAttachmentGoneError)
-          await this.chunksRepository.markMissing(chunk.id);
-        throw error;
-      }
-
+  private async *readParts(parts: ResolvedFilePart[]): AsyncGenerator<Buffer> {
+    for (const { part, url } of parts) {
+      const chunk = part.chunk;
       const response = await fetch(url);
       if (!response.ok)
         throw new Error(

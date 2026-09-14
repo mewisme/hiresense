@@ -110,33 +110,60 @@ export class DiscordClient {
     messageId: string,
     attachmentId: string,
   ): Promise<string> {
-    try {
-      const response = await this.executeAcrossBots(
-        (bot) =>
-          this.fetchWithTimeout(
-            `${this.baseUrl}/channels/${this.channelId}/messages/${messageId}`,
-            {
-              method: 'GET',
-              headers: { Authorization: `Bot ${bot.token}` },
-            },
-          ),
-        `Failed to read Discord message ${messageId}`,
-        [404],
-      );
+    let lastProviderError: unknown;
+    let missing = false;
 
-      if (response.status === 404)
-        throw new DiscordAttachmentGoneError(messageId);
-
-      const message = await this.readMessage(response);
-      const attachment = message.attachments.find(
-        (item) => item.id === attachmentId,
-      );
-      if (!attachment) throw new DiscordAttachmentGoneError(messageId);
-      return attachment.url;
-    } catch (error) {
-      this.recordFailure('get_attachment_url', error);
-      throw error;
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+      const bot = this.nextBot();
+      try {
+        await this.waitForBot(bot);
+        const response = await this.fetchWithTimeout(
+          `${this.baseUrl}/channels/${this.channelId}/messages/${messageId}`,
+          { method: 'GET', headers: { Authorization: `Bot ${bot.token}` } },
+        );
+        if (response.status === 429) {
+          const retryAfterMs = await this.parseRetryAfterMs(response);
+          this.backoff(bot, retryAfterMs);
+          lastProviderError = new DiscordApiError(
+            429,
+            `Discord bot ${bot.id} rate limited for ${retryAfterMs}ms`,
+          );
+          continue;
+        }
+        this.updateRateLimitState(bot, response);
+        if (response.status === 404) {
+          missing = true;
+          continue;
+        }
+        if (!response.ok) {
+          lastProviderError = await this.createApiError(
+            response,
+            `Failed to read Discord message ${messageId} using bot ${bot.id}`,
+          );
+          continue;
+        }
+        const message = await this.readMessage(response);
+        const attachment = message.attachments.find(
+          (item) => item.id === attachmentId,
+        );
+        if (!attachment) throw new DiscordAttachmentGoneError(messageId);
+        return attachment.url;
+      } catch (error) {
+        if (error instanceof DiscordAttachmentGoneError) {
+          this.recordFailure('get_attachment_url', error);
+          throw error;
+        }
+        lastProviderError = error;
+      }
     }
+
+    const error =
+      lastProviderError ??
+      (missing
+        ? new DiscordAttachmentGoneError(messageId)
+        : new Error(`Failed to read Discord message ${messageId}`));
+    this.recordFailure('get_attachment_url', error);
+    throw error;
   }
 
   async deleteMessage(messageId: string): Promise<void> {

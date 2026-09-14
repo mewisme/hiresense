@@ -576,6 +576,41 @@ describe('DisCloudStorageProvider', () => {
     );
   });
 
+  it('recovers a MISSING chunk when its Discord attachment is readable again', async () => {
+    const { provider, mocks } = createUploadMocks();
+    const content = Buffer.from('abc');
+    const missing = activeChunk(content, { id: 'chunk-1', status: 'MISSING' });
+    const active = { ...missing, status: 'ACTIVE' };
+    mocks.findByFileObjectId.mockResolvedValue([
+      { ordinal: 0, chunk: missing },
+    ]);
+    mocks.getAttachmentUrl.mockResolvedValue('https://cdn.test/recovered');
+    mocks.markActive.mockResolvedValue(active);
+    jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response(Uint8Array.from(content), { status: 200 }),
+      );
+
+    const stored = await provider.get({
+      fileObjectId: '0198c8e8-8abc-7000-8000-000000000016',
+      provider: 'DISCLOUD',
+      bucket: 'resumes',
+      objectKey: 'users/user-1/resumes/recovered.pdf',
+      contentType: 'application/pdf',
+    });
+    const buffers: Buffer[] = [];
+    for await (const value of stored.stream)
+      buffers.push(Buffer.isBuffer(value) ? value : Buffer.from(value));
+
+    expect(Buffer.concat(buffers)).toEqual(content);
+    expect(mocks.markActive).toHaveBeenCalledWith('chunk-1', {
+      messageId: 'message-1',
+      attachmentId: 'attachment-1',
+      attachmentFilename: 'chunk.bin',
+    });
+  });
+
   it('rejects a downloaded chunk whose bytes do not match its SHA-256', async () => {
     const { provider, mocks } = createUploadMocks();
 

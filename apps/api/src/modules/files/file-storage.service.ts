@@ -1,7 +1,15 @@
 import type { Readable } from 'node:stream';
-import { GoneException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  GoneException,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { StorageService } from '../../infrastructure/storage/storage.service';
-import { DiscordAttachmentGoneError } from '../../infrastructure/storage/providers/discloud/discord/discord.errors';
+import {
+  DiscordApiError,
+  DiscordAttachmentGoneError,
+} from '../../infrastructure/storage/providers/discloud/discord/discord.errors';
 import { DiscloudChunkUnavailableError } from '../../infrastructure/storage/providers/discloud/discloud-storage.errors';
 import { FileObjectsRepository } from './repositories/file-objects.repository';
 
@@ -109,6 +117,10 @@ export class FileStorageService {
           'Stored file is no longer available in object storage. Re-upload the resume.',
         );
       }
+      if (error instanceof DiscordApiError)
+        throw new ServiceUnavailableException(
+          'Stored file is temporarily unavailable from object storage.',
+        );
       throw error;
     }
   }
