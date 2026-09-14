@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
@@ -13,6 +14,7 @@ import {
 } from '@hiresense/ui/components/card';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
+import { LocaleSwitcher } from '@/components/locale-switcher';
 import { PageEmptyState } from '@/components/page/page-empty-state';
 import {
   CompanyProfileFields,
@@ -47,6 +49,8 @@ interface AccountSettings {
 }
 
 export function SettingsView() {
+  const t = useTranslations('settings');
+  const common = useTranslations('common');
   const [account, setAccount] = useState<AccountSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [requesting, setRequesting] = useState(false);
@@ -65,8 +69,7 @@ export function SettingsView() {
         }
         if (active) setAccount(value);
       } catch (reason) {
-        if (active)
-          setError(reason instanceof Error ? reason.message : 'Unable to load account settings.');
+        if (active) setError(reason instanceof Error ? reason.message : t('loadFailed'));
       } finally {
         if (active) setLoading(false);
       }
@@ -75,12 +78,12 @@ export function SettingsView() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [t]);
 
   async function requestRecruiter(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (companyProfile.industries.length === 0) {
-      setError('Add at least one company industry.');
+      setError(t('industryRequired'));
       return;
     }
     setRequesting(true);
@@ -92,7 +95,7 @@ export function SettingsView() {
       );
       setAccount((current) => (current ? { ...current, recruiterRequest } : current));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to request recruiter access.');
+      setError(reason instanceof Error ? reason.message : t('requestFailed'));
     } finally {
       setRequesting(false);
     }
@@ -106,12 +109,7 @@ export function SettingsView() {
       </div>
     );
   if (!account)
-    return (
-      <PageEmptyState
-        title="Settings unavailable"
-        description={error ?? 'Unable to load account settings.'}
-      />
-    );
+    return <PageEmptyState title={t('unavailable')} description={error ?? t('loadFailed')} />;
 
   const recruiter = account.roles.includes('RECRUITER');
   const pendingRecruiter = account.recruiterRequest?.status === 'PENDING';
@@ -120,56 +118,60 @@ export function SettingsView() {
   return (
     <div className="grid gap-4">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-muted-foreground">Manage account identity and access.</p>
+        <h1 className="text-2xl font-semibold tracking-tight">{t('title')}</h1>
+        <p className="text-sm text-muted-foreground">{t('description')}</p>
       </div>
       {error ? (
         <Alert variant="destructive">
-          <AlertTitle>Unable to save settings</AlertTitle>
+          <AlertTitle>{t('saveFailed')}</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
       <Card>
         <CardHeader>
-          <CardTitle>Account</CardTitle>
-          <CardDescription>Account identity and email verification status.</CardDescription>
+          <CardTitle>{t('account')}</CardTitle>
+          <CardDescription>{t('accountDescription')}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-2 text-sm">
           <span className="font-medium">{account.email}</span>
           <Badge variant={account.emailVerified ? 'secondary' : 'outline'}>
-            {account.emailVerified ? 'Email verified' : 'Email unverified'}
+            {account.emailVerified ? t('emailVerified') : t('emailUnverified')}
           </Badge>
         </CardContent>
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>Recruiter access</CardTitle>
-          <CardDescription>
-            Candidate is the default account type. Request recruiter access when you need hiring
-            tools.
-          </CardDescription>
+          <CardTitle>{t('language')}</CardTitle>
+          <CardDescription>{t('languageDescription')}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <LocaleSwitcher />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('recruiterAccess')}</CardTitle>
+          <CardDescription>{t('recruiterDescription')}</CardDescription>
         </CardHeader>
         <CardContent>
           {recruiter ? (
             <div className="grid gap-3 text-sm">
               <div className="flex items-center justify-between gap-3">
-                <span>Recruiter access is active.</span>
-                <Badge>Recruiter</Badge>
+                <span>{t('recruiterActive')}</span>
+                <Badge>{t('recruiterBadge')}</Badge>
               </div>
               {account.recruiterRequest?.approvedCompany ? (
                 <div className="rounded-lg border p-4">
                   <div className="font-medium">{account.recruiterRequest.approvedCompany.name}</div>
-                  <div className="text-muted-foreground">
-                    Recruiter workspace access was approved for this company.
-                  </div>
+                  <div className="text-muted-foreground">{t('recruiterWorkspaceApproved')}</div>
                 </div>
               ) : null}
             </div>
           ) : pendingRecruiter ? (
             <div className="grid gap-4">
               <div className="flex items-center justify-between gap-3 text-sm">
-                <span>Recruiter access request is pending.</span>
-                <Badge variant="secondary">Pending</Badge>
+                <span>{t('requestPending')}</span>
+                <Badge variant="secondary">{t('pending')}</Badge>
               </div>
               {account.recruiterRequest?.company ? (
                 <div className="grid gap-2 rounded-lg border p-4 text-sm">
@@ -181,7 +183,7 @@ export function SettingsView() {
                   <div>{account.recruiterRequest.company.headquartersAddress}</div>
                   <div>
                     {account.recruiterRequest.company.companySizeMin}–
-                    {account.recruiterRequest.company.companySizeMax} employees
+                    {account.recruiterRequest.company.companySizeMax} {t('employees')}
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {account.recruiterRequest.company.industries.map((industry) => (
@@ -194,21 +196,21 @@ export function SettingsView() {
               ) : null}
               <div>
                 <Button type="button" variant="outline" onClick={() => window.location.reload()}>
-                  Refresh request status
+                  {t('refreshStatus')}
                 </Button>
               </div>
             </div>
           ) : rejectedRecruiter && !showRecruiterForm ? (
             <div className="grid gap-4">
               <Alert variant="destructive">
-                <AlertTitle>Recruiter access request was rejected</AlertTitle>
+                <AlertTitle>{t('requestRejected')}</AlertTitle>
                 <AlertDescription>
-                  {account.recruiterRequest?.decisionReason ?? 'No review reason was provided.'}
+                  {account.recruiterRequest?.decisionReason ?? t('noReviewReason')}
                 </AlertDescription>
               </Alert>
               <div>
                 <Button type="button" onClick={() => setShowRecruiterForm(true)}>
-                  Request recruiter access again
+                  {t('requestAgain')}
                 </Button>
               </div>
             </div>
@@ -217,23 +219,23 @@ export function SettingsView() {
               <CompanyProfileFields value={companyProfile} onChange={setCompanyProfile} required />
               <div className="flex justify-end gap-2 border-t pt-4">
                 <Button type="button" variant="outline" onClick={() => setShowRecruiterForm(false)}>
-                  Cancel
+                  {common('cancel')}
                 </Button>
                 <Button type="submit" disabled={requesting}>
                   {requesting ? (
                     <>
                       <Spinner />
-                      Requesting
+                      {t('requesting')}
                     </>
                   ) : (
-                    'Submit recruiter request'
+                    t('submitRequest')
                   )}
                 </Button>
               </div>
             </form>
           ) : (
             <Button type="button" onClick={() => setShowRecruiterForm(true)}>
-              Request recruiter access
+              {t('requestAccess')}
             </Button>
           )}
         </CardContent>

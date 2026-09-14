@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
 import type { LucideIcon } from 'lucide-react';
@@ -59,37 +60,39 @@ import {
   SidebarTrigger,
 } from '@hiresense/ui/components/sidebar';
 import { logout, useAuthSession } from '@/lib/api-client';
+import type { AppMessages } from '@/i18n/messages';
 
 type AppRole = 'candidate' | 'recruiter' | 'admin';
+type AppShellMessageKey = keyof AppMessages['appShell'];
 
-type NavigationItem = { href: string; label: string; icon: LucideIcon };
+type NavigationItem = { href: string; labelKey: AppShellMessageKey; icon: LucideIcon };
 
 const candidateNavigation: NavigationItem[] = [
-  { href: '/candidate', label: 'Overview', icon: Home },
-  { href: '/jobs', label: 'Jobs', icon: BriefcaseBusiness },
-  { href: '/candidate/recommendations', label: 'Recommendations', icon: BarChart3 },
-  { href: '/candidate/saved-jobs', label: 'Saved jobs', icon: Bookmark },
-  { href: '/candidate/applications', label: 'Applications', icon: FileCheck2 },
-  { href: '/candidate/resumes', label: 'Resumes', icon: Files },
-  { href: '/candidate/profile', label: 'Profile', icon: UserRound },
-  { href: '/candidate/settings', label: 'Settings', icon: Settings },
+  { href: '/candidate', labelKey: 'overview', icon: Home },
+  { href: '/jobs', labelKey: 'jobs', icon: BriefcaseBusiness },
+  { href: '/candidate/recommendations', labelKey: 'recommendations', icon: BarChart3 },
+  { href: '/candidate/saved-jobs', labelKey: 'savedJobs', icon: Bookmark },
+  { href: '/candidate/applications', labelKey: 'applications', icon: FileCheck2 },
+  { href: '/candidate/resumes', labelKey: 'resumes', icon: Files },
+  { href: '/candidate/profile', labelKey: 'profile', icon: UserRound },
+  { href: '/candidate/settings', labelKey: 'settings', icon: Settings },
 ];
 
 const recruiterNavigation: NavigationItem[] = [
-  { href: '/recruiter', label: 'Overview', icon: Home },
-  { href: '/recruiter/companies', label: 'Companies', icon: Building2 },
-  { href: '/recruiter/profile', label: 'Profile', icon: UserRound },
+  { href: '/recruiter', labelKey: 'overview', icon: Home },
+  { href: '/recruiter/companies', labelKey: 'companies', icon: Building2 },
+  { href: '/recruiter/profile', labelKey: 'profile', icon: UserRound },
 ];
 
 const adminNavigation: NavigationItem[] = [
-  { href: '/admin', label: 'Overview', icon: Home },
-  { href: '/admin/users', label: 'Users', icon: Users },
-  { href: '/admin/recruiter-requests', label: 'Recruiter requests', icon: ShieldCheck },
-  { href: '/admin/companies', label: 'Companies', icon: Building2 },
-  { href: '/admin/jobs', label: 'Jobs', icon: BriefcaseBusiness },
-  { href: '/admin/applications', label: 'Applications', icon: FileCheck2 },
-  { href: '/admin/ai-runs', label: 'AI runs', icon: Activity },
-  { href: '/admin/audit-events', label: 'Audit log', icon: ScrollText },
+  { href: '/admin', labelKey: 'overview', icon: Home },
+  { href: '/admin/users', labelKey: 'users', icon: Users },
+  { href: '/admin/recruiter-requests', labelKey: 'recruiterRequests', icon: ShieldCheck },
+  { href: '/admin/companies', labelKey: 'companies', icon: Building2 },
+  { href: '/admin/jobs', labelKey: 'jobs', icon: BriefcaseBusiness },
+  { href: '/admin/applications', labelKey: 'applications', icon: FileCheck2 },
+  { href: '/admin/ai-runs', labelKey: 'aiRuns', icon: Activity },
+  { href: '/admin/audit-events', labelKey: 'auditLog', icon: ScrollText },
 ];
 
 function isActivePath(pathname: string, href: string) {
@@ -102,51 +105,52 @@ function getCompanyId(pathname: string) {
   return pathname.match(/^\/recruiter\/companies\/([^/]+)/)?.[1] ?? null;
 }
 
-function getPageTitle(pathname: string, role: AppRole) {
+function getPageTitleKey(pathname: string, role: AppRole): AppShellMessageKey {
   if (role === 'candidate') {
-    if (pathname === '/candidate') return 'Overview';
-    if (pathname === '/candidate/profile') return 'Profile';
-    if (pathname === '/candidate/resumes') return 'Resumes';
-    if (pathname === '/candidate/recommendations') return 'Recommendations';
-    if (pathname === '/candidate/saved-jobs') return 'Saved jobs';
-    if (pathname === '/candidate/applications') return 'Applications';
-    if (pathname === '/candidate/settings') return 'Settings';
-    if (/^\/candidate\/applications\/[^/]+$/.test(pathname)) return 'Application details';
-    return 'Candidate';
+    if (pathname === '/candidate') return 'overview';
+    if (pathname === '/candidate/profile') return 'profile';
+    if (pathname === '/candidate/resumes') return 'resumes';
+    if (pathname === '/candidate/recommendations') return 'recommendations';
+    if (pathname === '/candidate/saved-jobs') return 'savedJobs';
+    if (pathname === '/candidate/applications') return 'applications';
+    if (pathname === '/candidate/settings') return 'settings';
+    if (/^\/candidate\/applications\/[^/]+$/.test(pathname)) return 'applicationDetails';
+    return 'candidate';
   }
 
   if (role === 'admin') {
-    if (pathname === '/admin') return 'Overview';
-    if (pathname === '/admin/users') return 'Users';
-    if (pathname === '/admin/recruiter-requests') return 'Recruiter requests';
-    if (pathname === '/admin/companies') return 'Companies';
-    if (/^\/admin\/companies\/[^/]+$/.test(pathname)) return 'Company';
-    if (pathname === '/admin/jobs') return 'Jobs';
-    if (pathname === '/admin/applications') return 'Applications';
-    if (pathname === '/admin/ai-runs') return 'AI runs';
-    if (pathname === '/admin/audit-events') return 'Audit log';
-    return 'Administration';
+    if (pathname === '/admin') return 'overview';
+    if (pathname === '/admin/users') return 'users';
+    if (pathname === '/admin/recruiter-requests') return 'recruiterRequests';
+    if (pathname === '/admin/companies') return 'companies';
+    if (/^\/admin\/companies\/[^/]+$/.test(pathname)) return 'company';
+    if (pathname === '/admin/jobs') return 'jobs';
+    if (pathname === '/admin/applications') return 'applications';
+    if (pathname === '/admin/ai-runs') return 'aiRuns';
+    if (pathname === '/admin/audit-events') return 'auditLog';
+    return 'administration';
   }
 
-  if (pathname === '/recruiter') return 'Overview';
-  if (pathname === '/recruiter/profile') return 'Profile';
-  if (pathname === '/recruiter/companies') return 'Companies';
-  if (/^\/recruiter\/companies\/[^/]+$/.test(pathname)) return 'Company';
-  if (/^\/recruiter\/companies\/[^/]+\/analytics$/.test(pathname)) return 'Analytics';
-  if (/^\/recruiter\/companies\/[^/]+\/jobs$/.test(pathname)) return 'Jobs';
-  if (/^\/recruiter\/companies\/[^/]+\/jobs\/new$/.test(pathname)) return 'Create job';
+  if (pathname === '/recruiter') return 'overview';
+  if (pathname === '/recruiter/profile') return 'profile';
+  if (pathname === '/recruiter/companies') return 'companies';
+  if (/^\/recruiter\/companies\/[^/]+$/.test(pathname)) return 'company';
+  if (/^\/recruiter\/companies\/[^/]+\/analytics$/.test(pathname)) return 'analytics';
+  if (/^\/recruiter\/companies\/[^/]+\/jobs$/.test(pathname)) return 'jobs';
+  if (/^\/recruiter\/companies\/[^/]+\/jobs\/new$/.test(pathname)) return 'createJob';
   if (/^\/recruiter\/companies\/[^/]+\/jobs\/[^/]+\/applications$/.test(pathname))
-    return 'Applicants';
+    return 'applicants';
   if (/^\/recruiter\/companies\/[^/]+\/applications\/[^/]+$/.test(pathname))
-    return 'Applicant review';
-  if (/^\/recruiter\/companies\/[^/]+\/jobs\/[^/]+$/.test(pathname)) return 'Job details';
-  return 'Recruiter';
+    return 'applicantReview';
+  if (/^\/recruiter\/companies\/[^/]+\/jobs\/[^/]+$/.test(pathname)) return 'jobDetails';
+  return 'recruiter';
 }
 
 function AppNavigation({ items, pathname }: { items: NavigationItem[]; pathname: string }) {
+  const t = useTranslations('appShell');
   return (
     <SidebarGroup>
-      <SidebarGroupLabel>Workspace</SidebarGroupLabel>
+      <SidebarGroupLabel>{t('workspace')}</SidebarGroupLabel>
       <SidebarMenu>
         {items.map((item) => {
           const Icon = item.icon;
@@ -155,10 +159,10 @@ function AppNavigation({ items, pathname }: { items: NavigationItem[]; pathname:
               <SidebarMenuButton
                 render={<Link href={item.href} />}
                 isActive={isActivePath(pathname, item.href)}
-                tooltip={item.label}
+                tooltip={t(item.labelKey)}
               >
                 <Icon />
-                <span>{item.label}</span>
+                <span>{t(item.labelKey)}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           );
@@ -169,16 +173,17 @@ function AppNavigation({ items, pathname }: { items: NavigationItem[]; pathname:
 }
 
 function RecruiterCompanyNavigation({ pathname }: { pathname: string }) {
+  const t = useTranslations('appShell');
   const companyId = getCompanyId(pathname);
   if (!companyId) return null;
   const items: NavigationItem[] = [
-    { href: `/recruiter/companies/${companyId}`, label: 'Company overview', icon: Building2 },
-    { href: `/recruiter/companies/${companyId}/analytics`, label: 'Analytics', icon: BarChart3 },
-    { href: `/recruiter/companies/${companyId}/jobs`, label: 'Jobs', icon: BriefcaseBusiness },
+    { href: `/recruiter/companies/${companyId}`, labelKey: 'companyOverview', icon: Building2 },
+    { href: `/recruiter/companies/${companyId}/analytics`, labelKey: 'analytics', icon: BarChart3 },
+    { href: `/recruiter/companies/${companyId}/jobs`, labelKey: 'jobs', icon: BriefcaseBusiness },
   ];
   return (
     <SidebarGroup>
-      <SidebarGroupLabel>Company</SidebarGroupLabel>
+      <SidebarGroupLabel>{t('company')}</SidebarGroupLabel>
       <SidebarMenu>
         {items.map((item) => {
           const Icon = item.icon;
@@ -187,10 +192,10 @@ function RecruiterCompanyNavigation({ pathname }: { pathname: string }) {
               <SidebarMenuButton
                 render={<Link href={item.href} />}
                 isActive={isActivePath(pathname, item.href)}
-                tooltip={item.label}
+                tooltip={t(item.labelKey)}
               >
                 <Icon />
-                <span>{item.label}</span>
+                <span>{t(item.labelKey)}</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           );
@@ -201,11 +206,11 @@ function RecruiterCompanyNavigation({ pathname }: { pathname: string }) {
 }
 
 function AccountMenu({ role }: { role: AppRole }) {
+  const t = useTranslations('appShell');
   const router = useRouter();
   const session = useAuthSession();
   const { resolvedTheme, setTheme } = useTheme();
-  const roleLabel =
-    role === 'candidate' ? 'Candidate' : role === 'recruiter' ? 'Recruiter' : 'Admin';
+  const roleLabel = t(role);
   const email = session?.user.email ?? roleLabel;
   const initials = email.slice(0, 2).toUpperCase();
 
@@ -215,8 +220,8 @@ function AccountMenu({ role }: { role: AppRole }) {
     } catch (error) {
       toast.add({
         type: 'error',
-        title: 'Server session could not be revoked',
-        description: error instanceof Error ? error.message : 'You were signed out on this device.',
+        title: t('sessionRevokeFailed'),
+        description: error instanceof Error ? error.message : t('signedOutLocally'),
       });
     } finally {
       router.push('/login');
@@ -232,13 +237,13 @@ function AccountMenu({ role }: { role: AppRole }) {
               <SidebarMenuButton
                 size="lg"
                 className="aria-expanded:bg-muted"
-                aria-label="Open account menu"
+                aria-label={t('openAccountMenu')}
               />
             }
           >
             <Avatar size="sm">
               {session?.user.avatarUrl ? (
-                <AvatarImage src={session.user.avatarUrl} alt="Account avatar" />
+                <AvatarImage src={session.user.avatarUrl} alt={t('accountAvatar')} />
               ) : null}
               <AvatarFallback>{initials}</AvatarFallback>
             </Avatar>
@@ -254,26 +259,26 @@ function AccountMenu({ role }: { role: AppRole }) {
               {role !== 'admin' ? (
                 <DropdownMenuItem render={<Link href={`/${role}/profile`} />}>
                   <CircleUserRound />
-                  Profile
+                  {t('profile')}
                 </DropdownMenuItem>
               ) : null}
               {role === 'candidate' ? (
                 <DropdownMenuItem render={<Link href="/candidate/settings" />}>
                   <Settings />
-                  Settings
+                  {t('settings')}
                 </DropdownMenuItem>
               ) : null}
               <DropdownMenuItem
                 onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
               >
                 {resolvedTheme === 'dark' ? <Sun /> : <Moon />}
-                {resolvedTheme === 'dark' ? 'Light theme' : 'Dark theme'}
+                {resolvedTheme === 'dark' ? t('lightTheme') : t('darkTheme')}
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onClick={() => void signOut()}>
               <LogOut />
-              Sign out
+              {t('signOut')}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -283,6 +288,7 @@ function AccountMenu({ role }: { role: AppRole }) {
 }
 
 export function AppShell({ role, children }: { role: AppRole; children: React.ReactNode }) {
+  const t = useTranslations('appShell');
   const pathname = usePathname();
   const navigation =
     role === 'candidate'
@@ -292,9 +298,8 @@ export function AppShell({ role, children }: { role: AppRole; children: React.Re
         : adminNavigation;
   const homeHref =
     role === 'candidate' ? '/candidate' : role === 'recruiter' ? '/recruiter' : '/admin';
-  const title = getPageTitle(pathname, role);
-  const roleLabel =
-    role === 'candidate' ? 'Candidate' : role === 'recruiter' ? 'Recruiter' : 'Admin';
+  const title = t(getPageTitleKey(pathname, role));
+  const roleLabel = t(role);
 
   return (
     <SidebarProvider>
@@ -313,7 +318,7 @@ export function AppShell({ role, children }: { role: AppRole; children: React.Re
                 <div className="grid min-w-0 flex-1 text-left leading-tight">
                   <span className="truncate text-sm font-semibold">HireSense</span>
                   <span className="truncate text-[0.625rem] text-muted-foreground">
-                    {roleLabel} workspace
+                    {t('workspaceLabel', { role: roleLabel })}
                   </span>
                 </div>
               </SidebarMenuButton>
