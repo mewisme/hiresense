@@ -16,6 +16,7 @@ interface MockChunk {
   messageId: string | null;
   attachmentId: string | null;
   attachmentFilename: string | null;
+  attachmentUrl: string | null;
   createdAt: Date;
   updatedAt: Date;
   deletedAt: Date | null;
@@ -30,7 +31,7 @@ interface MockDiscordUploadResult {
   messageId: string;
   attachmentId: string;
   filename: string;
-  url?: string;
+  url: string;
 }
 
 interface CreateChunkInput {
@@ -43,6 +44,7 @@ interface MarkChunkActiveInput {
   messageId: string;
   attachmentId: string;
   attachmentFilename: string;
+  attachmentUrl: string;
 }
 
 interface CreatePartInput {
@@ -86,6 +88,7 @@ function uploadingChunk(
     messageId: null,
     attachmentId: null,
     attachmentFilename: null,
+    attachmentUrl: null,
     createdAt: new Date('2026-08-16T00:00:00.000Z'),
     updatedAt: new Date('2026-08-16T00:00:00.000Z'),
     deletedAt: null,
@@ -212,6 +215,7 @@ describe('DisCloudStorageProvider', () => {
         messageId: 'message-1',
         attachmentId: 'attachment-1',
         filename: 'chunk.bin',
+        url: 'https://cdn.test/chunk.bin',
       };
     });
     mocks.markActive.mockImplementation(async () => active);
@@ -256,6 +260,7 @@ describe('DisCloudStorageProvider', () => {
     const uploading = uploadingChunk(content);
     const active = activeChunk(content, {
       attachmentFilename: 'resume.pdf',
+      attachmentUrl: 'https://cdn.test/resume.pdf',
     });
     mocks.existsForFileObject.mockResolvedValue(false);
     mocks.findByHash.mockResolvedValue(null);
@@ -296,6 +301,7 @@ describe('DisCloudStorageProvider', () => {
       messageId: 'avatar-message',
       attachmentId: 'avatar-attachment',
       attachmentFilename: 'avatar.webp',
+      attachmentUrl: 'https://cdn.discordapp.com/avatar.webp',
     });
 
     mocks.existsForFileObject.mockResolvedValue(false);
@@ -334,7 +340,7 @@ describe('DisCloudStorageProvider', () => {
     expect(result.sizeBytes).toBe(BigInt(content.length));
   });
 
-  it('refreshes the CDN URL when a direct upload reuses an existing active chunk', async () => {
+  it('reuploads a legacy active chunk that has no persisted CDN URL', async () => {
     const { provider, mocks } = createUploadMocks();
     const content = Buffer.from('ab');
     const existing = activeChunk(content, {
@@ -343,13 +349,25 @@ describe('DisCloudStorageProvider', () => {
       attachmentId: 'existing-attachment',
       attachmentFilename: 'avatar.webp',
     });
+    const repaired = activeChunk(content, {
+      id: 'chunk-existing',
+      messageId: 'replacement-message',
+      attachmentId: 'replacement-attachment',
+      attachmentFilename: 'avatar.webp',
+      attachmentUrl: 'https://cdn.discordapp.com/replacement-avatar.webp',
+    });
 
     mocks.existsForFileObject.mockResolvedValue(false);
     mocks.findByHash.mockResolvedValue(existing);
+    mocks.reclaim.mockResolvedValue({ ...existing, status: 'UPLOADING' });
+    mocks.uploadChunk.mockResolvedValue({
+      messageId: 'replacement-message',
+      attachmentId: 'replacement-attachment',
+      filename: 'avatar.webp',
+      url: 'https://cdn.discordapp.com/replacement-avatar.webp',
+    });
+    mocks.markActive.mockResolvedValue(repaired);
     mocks.createPart.mockResolvedValue(undefined);
-    mocks.getAttachmentUrl.mockResolvedValue(
-      'https://cdn.discordapp.com/existing-avatar.webp',
-    );
 
     const result = await provider.put({
       fileObjectId: '0198c8e8-8abc-7000-8000-000000000100',
@@ -360,17 +378,20 @@ describe('DisCloudStorageProvider', () => {
       sizeBytes: BigInt(content.length),
     });
 
-    expect(mocks.uploadChunk).not.toHaveBeenCalled();
-    expect(mocks.getAttachmentUrl).toHaveBeenCalledWith(
-      'existing-message',
-      'existing-attachment',
+    expect(mocks.reclaim).toHaveBeenCalledWith('chunk-existing', 2n);
+    expect(mocks.uploadChunk).toHaveBeenCalledTimes(1);
+    expect(mocks.getAttachmentUrl).not.toHaveBeenCalled();
+    expect(result.url).toBe(
+      'https://cdn.discordapp.com/replacement-avatar.webp',
     );
-    expect(result.url).toBe('https://cdn.discordapp.com/existing-avatar.webp');
   });
 
   it('reuses an existing ACTIVE chunk without uploading to Discord', async () => {
     const { provider, mocks } = createUploadMocks();
-    const existing = activeChunk('abc', { id: 'chunk-existing' });
+    const existing = activeChunk('abc', {
+      id: 'chunk-existing',
+      attachmentUrl: 'https://cdn.test/existing',
+    });
 
     mocks.existsForFileObject.mockImplementation(async () => false);
     mocks.findByHash.mockImplementation(async () => existing);
@@ -444,6 +465,7 @@ describe('DisCloudStorageProvider', () => {
       messageId: 'message-1',
       attachmentId: 'attachment-1',
       filename: 'chunk.bin',
+      url: 'https://cdn.test/chunk.bin',
     }));
     mocks.markActive.mockImplementation(async () => activeChunk());
     mocks.createPart.mockImplementation(async () => undefined);
@@ -516,6 +538,7 @@ describe('DisCloudStorageProvider', () => {
       messageId: 'message-2',
       attachmentId: 'attachment-2',
       filename: 'chunk.bin',
+      url: 'https://cdn.test/chunk.bin',
     }));
     mocks.markActive.mockImplementation(async () => active);
     mocks.createPart.mockImplementation(async () => undefined);
@@ -612,6 +635,39 @@ describe('DisCloudStorageProvider', () => {
     );
   });
 
+  it('downloads from the persisted upload URL without reading the Discord message again', async () => {
+    const { provider, mocks } = createUploadMocks();
+    const content = Buffer.from('abc');
+    mocks.findByFileObjectId.mockResolvedValue([
+      {
+        ordinal: 0,
+        chunk: activeChunk(content, {
+          id: 'chunk-1',
+          attachmentUrl: 'https://cdn.test/persisted',
+        }),
+      },
+    ]);
+    jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response(Uint8Array.from(content), { status: 200 }),
+      );
+
+    const stored = await provider.get({
+      fileObjectId: '0198c8e8-8abc-7000-8000-000000000017',
+      provider: 'DISCLOUD',
+      bucket: 'resumes',
+      objectKey: 'users/user-1/resumes/persisted.pdf',
+      contentType: 'application/pdf',
+    });
+    const buffers: Buffer[] = [];
+    for await (const value of stored.stream)
+      buffers.push(Buffer.isBuffer(value) ? value : Buffer.from(value));
+
+    expect(Buffer.concat(buffers)).toEqual(content);
+    expect(mocks.getAttachmentUrl).not.toHaveBeenCalled();
+  });
+
   it('recovers a MISSING chunk when its Discord attachment is readable again', async () => {
     const { provider, mocks } = createUploadMocks();
     const content = Buffer.from('abc');
@@ -644,6 +700,7 @@ describe('DisCloudStorageProvider', () => {
       messageId: 'message-1',
       attachmentId: 'attachment-1',
       attachmentFilename: 'chunk.bin',
+      attachmentUrl: 'https://cdn.test/recovered',
     });
   });
 

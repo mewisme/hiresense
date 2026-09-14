@@ -20,11 +20,7 @@ import { DiscordFilePartsRepository } from './repositories/discord-file-parts.re
 import { hashChunk } from './transfer/chunk-hash';
 import { chunkStream } from './transfer/chunk-stream';
 
-type StoredChunk = Awaited<
-  ReturnType<DiscordChunksRepository['markActive']>
-> & {
-  url?: string;
-};
+type StoredChunk = Awaited<ReturnType<DiscordChunksRepository['markActive']>>;
 type FileParts = Awaited<
   ReturnType<DiscordFilePartsRepository['findByFileObjectId']>
 >;
@@ -146,7 +142,7 @@ export class DisCloudStorageProvider implements StorageProvider {
     if (!chunk.messageId || !chunk.attachmentId)
       throw new DiscloudChunkUnavailableError(sha256);
     const url =
-      chunk.url ??
+      chunk.attachmentUrl ??
       (await this.discordClient.getAttachmentUrl(
         chunk.messageId,
         chunk.attachmentId,
@@ -290,8 +286,26 @@ export class DisCloudStorageProvider implements StorageProvider {
     );
 
     if (existing) {
-      if (existing.status === 'ACTIVE' && existing.deletedAt === null)
+      if (
+        existing.status === 'ACTIVE' &&
+        existing.deletedAt === null &&
+        existing.attachmentUrl
+      )
         return existing;
+      if (existing.status === 'ACTIVE' && existing.deletedAt === null) {
+        await this.chunksRepository.reclaim(
+          existing.id,
+          BigInt(content.length),
+        );
+        return this.uploadChunk(
+          existing.id,
+          sha256,
+          content,
+          ordinal,
+          filename,
+          contentType,
+        );
+      }
       if (existing.status === 'UPLOADING')
         throw new DiscloudUploadConflictError(sha256);
 
@@ -369,8 +383,9 @@ export class DisCloudStorageProvider implements StorageProvider {
         messageId: uploaded.messageId,
         attachmentId: uploaded.attachmentId,
         attachmentFilename: uploaded.filename,
+        attachmentUrl: uploaded.url,
       });
-      return { ...active, url: uploaded.url };
+      return active;
     } catch (error) {
       if (uploaded) {
         try {
@@ -425,17 +440,18 @@ export class DisCloudStorageProvider implements StorageProvider {
       !chunk.attachmentId
     )
       throw new DiscloudChunkUnavailableError(chunk.sha256);
+    if (chunk.attachmentUrl) return { part, url: chunk.attachmentUrl };
     try {
       const url = await this.discordClient.getAttachmentUrl(
         chunk.messageId,
         chunk.attachmentId,
       );
-      if (recoverableMissing)
-        await this.chunksRepository.markActive(chunk.id, {
-          messageId: chunk.messageId,
-          attachmentId: chunk.attachmentId,
-          attachmentFilename: chunk.attachmentFilename!,
-        });
+      await this.chunksRepository.markActive(chunk.id, {
+        messageId: chunk.messageId,
+        attachmentId: chunk.attachmentId,
+        attachmentFilename: chunk.attachmentFilename!,
+        attachmentUrl: url,
+      });
       return { part, url };
     } catch (error) {
       if (
@@ -461,6 +477,19 @@ export class DisCloudStorageProvider implements StorageProvider {
         throw new Error(
           `Discord chunk integrity check failed: ${chunk.sha256}`,
         );
+
+      if (
+        chunk.status === 'MISSING' &&
+        chunk.messageId &&
+        chunk.attachmentId &&
+        chunk.attachmentFilename
+      )
+        await this.chunksRepository.markActive(chunk.id, {
+          messageId: chunk.messageId,
+          attachmentId: chunk.attachmentId,
+          attachmentFilename: chunk.attachmentFilename,
+          attachmentUrl: url,
+        });
 
       yield content;
     }

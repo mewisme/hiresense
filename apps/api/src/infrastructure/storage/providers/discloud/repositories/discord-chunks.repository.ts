@@ -14,6 +14,7 @@ export interface ActivateChunkInput {
   messageId: string;
   attachmentId: string;
   attachmentFilename: string;
+  attachmentUrl: string;
 }
 
 @Injectable()
@@ -66,6 +67,7 @@ export class DiscordChunksRepository {
         messageId: input.messageId,
         attachmentId: input.attachmentId,
         attachmentFilename: input.attachmentFilename,
+        attachmentUrl: input.attachmentUrl,
         deletedAt: null,
       },
     });
@@ -101,6 +103,7 @@ export class DiscordChunksRepository {
         messageId: null,
         attachmentId: null,
         attachmentFilename: null,
+        attachmentUrl: null,
         deletedAt: null,
       },
     });
