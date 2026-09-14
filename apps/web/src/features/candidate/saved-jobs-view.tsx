@@ -3,8 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { Bookmark, BriefcaseBusiness, MapPin } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
+import { Bookmark, BriefcaseBusiness, CircleAlert, MapPin } from 'lucide-react';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
@@ -69,10 +68,15 @@ export function SavedJobsView() {
         }
       />
       {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load saved jobs</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
+        <Empty className="min-h-72 border bg-card">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <CircleAlert />
+            </EmptyMedia>
+            <EmptyTitle>Unable to load saved jobs</EmptyTitle>
+            <EmptyDescription>{error}</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       ) : null}
       {loading ? (
         <div className="space-y-3">

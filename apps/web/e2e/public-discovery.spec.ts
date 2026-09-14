@@ -603,6 +603,24 @@ test('candidate login returns to the canonical public job with private apply con
   expect(issues).toEqual([]);
 });
 
+test('saved jobs renders API errors with the shadcn empty state', async ({ page }) => {
+  await seedAuthSession(page, ['CANDIDATE']);
+  await page.route('**/api/candidates/me/saved-jobs', (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: 'application/json',
+      body: JSON.stringify({ message: 'Candidate profile not found' }),
+    }),
+  );
+
+  await page.goto('/candidate/saved-jobs');
+  const empty = page.locator('[data-slot="empty"]');
+  await expect(empty).toBeVisible();
+  await expect(empty.getByText('Unable to load saved jobs')).toBeVisible();
+  await expect(empty.getByText('Candidate profile not found')).toBeVisible();
+  await expect(page.locator('[data-slot="alert"]')).toHaveCount(0);
+});
+
 test('candidate can withdraw an active application with confirmation', async ({ page }) => {
   await page.goto('/login');
   await loginCandidate(page);
