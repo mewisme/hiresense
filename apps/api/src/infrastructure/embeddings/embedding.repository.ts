@@ -62,6 +62,7 @@ export class EmbeddingRepository {
       const persisted = await this.prisma.$transaction(
         async (tx) => {
           const batchResult: EmbeddingRecordRef[] = [];
+          await this.lockOwners(tx, batch);
           for (const { owner, item } of batch) {
             const ownerFilter =
               owner.sourceType === 'JOB_VERSION'
@@ -107,6 +108,40 @@ export class EmbeddingRepository {
       result.push(...persisted);
     }
     return result;
+  }
+
+  private async lockOwners(
+    tx: Prisma.TransactionClient,
+    entries: readonly PersistEmbeddingWithOwnerInput[],
+  ) {
+    const resumeParseRunIds = [
+      ...new Set(
+        entries.flatMap(({ owner }) =>
+          owner.sourceType === 'RESUME_PARSE_RUN'
+            ? [owner.resumeParseRunId]
+            : [],
+        ),
+      ),
+    ].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+    const jobVersionIds = [
+      ...new Set(
+        entries.flatMap(({ owner }) =>
+          owner.sourceType === 'JOB_VERSION' ? [owner.jobVersionId] : [],
+        ),
+      ),
+    ].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+    if (resumeParseRunIds.length > 0)
+      await tx.$queryRaw(Prisma.sql`
+        SELECT id FROM resume_parse_runs
+        WHERE id IN (${Prisma.join(resumeParseRunIds)})
+        ORDER BY id FOR UPDATE
+      `);
+    if (jobVersionIds.length > 0)
+      await tx.$queryRaw(Prisma.sql`
+        SELECT id FROM job_versions
+        WHERE id IN (${Prisma.join(jobVersionIds)})
+        ORDER BY id FOR UPDATE
+      `);
   }
 
   async findBestCosineMatches(
