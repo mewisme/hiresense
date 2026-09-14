@@ -74,7 +74,7 @@ model RoleRequest {
   reviewedBy       User?     @relation("RoleRequestReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "role_requests_reviewed_by_user_id_fk")
   company          Company?  @relation(fields: [companyId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "role_requests_company_id_fk")
 
-  @@unique([userId, roleCode], map: "role_requests_pending_role_uq", where: raw("status = 'PENDING'"))
+  @@unique([userId, roleCode], map: "role_requests_pending_role_uq", where: raw("((status)::text = 'PENDING'::text)"))
   @@index([userId, status], map: "role_requests_user_status_idx")
   @@index([roleCode, status, createdAt(sort: Desc)], map: "role_requests_role_status_created_idx")
   @@index([reviewedByUserId, reviewedAt(sort: Desc)], map: "role_requests_reviewer_reviewed_idx")
