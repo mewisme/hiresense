@@ -14,7 +14,6 @@ export interface ActivateChunkInput {
   messageId: string;
   attachmentId: string;
   attachmentFilename: string;
-  attachmentUrl: string;
 }
 
 @Injectable()
@@ -23,22 +22,6 @@ export class DiscordChunksRepository {
 
   findById(id: bigint, db: DbClient = this.prisma) {
     return db.discordStorageChunk.findUnique({ where: { id } });
-  }
-
-  findByHash(channelId: string, sha256: string, db: DbClient = this.prisma) {
-    return db.discordStorageChunk.findUnique({
-      where: { channelId_sha256: { channelId, sha256 } },
-    });
-  }
-
-  findActiveByHash(
-    channelId: string,
-    sha256: string,
-    db: DbClient = this.prisma,
-  ) {
-    return db.discordStorageChunk.findFirst({
-      where: { channelId, sha256, status: 'ACTIVE', deletedAt: null },
-    });
   }
 
   createUploading(
@@ -67,7 +50,6 @@ export class DiscordChunksRepository {
         messageId: input.messageId,
         attachmentId: input.attachmentId,
         attachmentFilename: input.attachmentFilename,
-        attachmentUrl: input.attachmentUrl,
         deletedAt: null,
       },
     });
@@ -91,21 +73,6 @@ export class DiscordChunksRepository {
     return db.discordStorageChunk.update({
       where: { id },
       data: { status: 'DELETED', deletedAt: new Date() },
-    });
-  }
-
-  reclaim(id: bigint, sizeBytes: bigint, db: DbClient = this.prisma) {
-    return db.discordStorageChunk.update({
-      where: { id },
-      data: {
-        sizeBytes,
-        status: 'UPLOADING',
-        messageId: null,
-        attachmentId: null,
-        attachmentFilename: null,
-        attachmentUrl: null,
-        deletedAt: null,
-      },
     });
   }
 }
