@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState, useSyncExternalStore } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
@@ -30,6 +31,7 @@ function getDefaultMode(value: string | null): AuthMode {
 }
 
 export function LoginForm() {
+  const t = useTranslations('auth');
   const router = useRouter();
   const searchParams = useSearchParams();
   const mounted = useSyncExternalStore(
@@ -75,7 +77,7 @@ export function LoginForm() {
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (mode === 'register' && password !== confirmPassword) {
-      setError('Passwords do not match.');
+      setError(t('passwordsDoNotMatch'));
       return;
     }
     setSubmitting(true);
@@ -89,7 +91,7 @@ export function LoginForm() {
       }
       redirectAfterAuth(await login(email, password));
     } catch (authError) {
-      setError(authError instanceof Error ? authError.message : 'Unable to continue.');
+      setError(authError instanceof Error ? authError.message : t('unableContinue'));
     } finally {
       setSubmitting(false);
     }
@@ -103,9 +105,7 @@ export function LoginForm() {
       await resendEmailVerification(pendingEmail);
       setResent(true);
     } catch (sendError) {
-      setError(
-        sendError instanceof Error ? sendError.message : 'Unable to resend verification email.',
-      );
+      setError(sendError instanceof Error ? sendError.message : t('unableResendVerification'));
     } finally {
       setResending(false);
     }
@@ -116,40 +116,38 @@ export function LoginForm() {
       <Card>
         <CardHeader className="text-center">
           <CardTitle className="text-xl">
-            <h1>Check your email</h1>
+            <h1>{t('checkEmail')}</h1>
           </CardTitle>
-          <CardDescription>Verify {pendingEmail} before signing in.</CardDescription>
+          <CardDescription>{t('verifyBeforeSignIn', { email: pendingEmail })}</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3">
           {!registrationEmailSent ? (
             <Alert variant="destructive">
-              <AlertTitle>Verification email was not delivered</AlertTitle>
-              <AlertDescription>
-                Use resend after email delivery is configured or available again.
-              </AlertDescription>
+              <AlertTitle>{t('verificationNotDelivered')}</AlertTitle>
+              <AlertDescription>{t('verificationNotDeliveredDescription')}</AlertDescription>
             </Alert>
           ) : null}
           {resent ? (
             <Alert>
-              <AlertTitle>Verification email sent</AlertTitle>
-              <AlertDescription>Check your inbox for a new verification link.</AlertDescription>
+              <AlertTitle>{t('verificationSent')}</AlertTitle>
+              <AlertDescription>{t('verificationSentDescription')}</AlertDescription>
             </Alert>
           ) : null}
           {error ? (
             <Alert variant="destructive">
-              <AlertTitle>Unable to resend</AlertTitle>
+              <AlertTitle>{t('unableResend')}</AlertTitle>
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}
-          <Button onClick={() => changeMode('login')}>Back to sign in</Button>
+          <Button onClick={() => changeMode('login')}>{t('backToSignIn')}</Button>
           <Button variant="outline" onClick={resend} disabled={resending}>
             {resending ? (
               <>
                 <Spinner />
-                Sending
+                {t('sending')}
               </>
             ) : (
-              'Resend verification email'
+              t('resendVerification')
             )}
           </Button>
         </CardContent>
@@ -161,33 +159,33 @@ export function LoginForm() {
     <Card>
       <CardHeader className="text-center">
         <CardTitle className="text-xl">
-          <h1>Open HireSense</h1>
+          <h1>{t('openHireSense')}</h1>
         </CardTitle>
-        <CardDescription>Sign in or create a candidate account.</CardDescription>
+        <CardDescription>{t('description')}</CardDescription>
       </CardHeader>
       <CardContent>
         <Tabs value={mode} onValueChange={changeMode}>
           <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="login">Sign in</TabsTrigger>
-            <TabsTrigger value="register">Create account</TabsTrigger>
+            <TabsTrigger value="login">{t('signIn')}</TabsTrigger>
+            <TabsTrigger value="register">{t('createAccount')}</TabsTrigger>
           </TabsList>
           <TabsContent value={mode} className="pt-4">
             <form onSubmit={onSubmit}>
               <FieldGroup>
                 <Field>
-                  <FieldLabel htmlFor="email">Email</FieldLabel>
+                  <FieldLabel htmlFor="email">{t('email')}</FieldLabel>
                   <Input
                     id="email"
                     type="email"
                     autoComplete="email"
-                    placeholder="you@example.com"
+                    placeholder={t('emailPlaceholder')}
                     required
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
                   />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="password">Password</FieldLabel>
+                  <FieldLabel htmlFor="password">{t('password')}</FieldLabel>
                   <Input
                     id="password"
                     type="password"
@@ -200,7 +198,7 @@ export function LoginForm() {
                 </Field>
                 {mode === 'register' ? (
                   <Field>
-                    <FieldLabel htmlFor="confirm-password">Confirm password</FieldLabel>
+                    <FieldLabel htmlFor="confirm-password">{t('confirmPassword')}</FieldLabel>
                     <Input
                       id="confirm-password"
                       type="password"
@@ -215,7 +213,7 @@ export function LoginForm() {
                 {error ? (
                   <Alert variant="destructive">
                     <AlertTitle>
-                      {mode === 'register' ? 'Unable to create account' : 'Unable to sign in'}
+                      {mode === 'register' ? t('unableCreateAccount') : t('unableSignIn')}
                     </AlertTitle>
                     <AlertDescription>{error}</AlertDescription>
                   </Alert>
@@ -225,12 +223,12 @@ export function LoginForm() {
                     {submitting ? (
                       <>
                         <Spinner />
-                        {mode === 'register' ? 'Creating account' : 'Signing in'}
+                        {mode === 'register' ? t('creatingAccount') : t('signingIn')}
                       </>
                     ) : mode === 'register' ? (
-                      'Create account'
+                      t('createAccount')
                     ) : (
-                      'Sign in'
+                      t('signIn')
                     )}
                   </Button>
                 </Field>

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 import { usePathname } from 'next/navigation';
 import {
   Bookmark,
@@ -30,12 +31,13 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@hiresense/ui/components/sheet';
+import { LocaleDropdown, LocaleMenuSub, LocaleSwitcher } from '@/components/locale-switcher';
 import { hasRole, useAuthSession } from '@/lib/api-client';
 
 const navigation = [
-  { href: '/jobs', label: 'Jobs', icon: Search },
-  { href: '/companies', label: 'Companies', icon: Building2 },
-];
+  { href: '/jobs', labelKey: 'jobs', icon: Search },
+  { href: '/companies', labelKey: 'companies', icon: Building2 },
+] as const;
 
 function getDashboardHref(roles: string[]) {
   if (roles.includes('ADMIN')) return '/admin';
@@ -45,6 +47,7 @@ function getDashboardHref(roles: string[]) {
 }
 
 function PublicNavigation({ mobile = false }: { mobile?: boolean }) {
+  const t = useTranslations('public.shell');
   const pathname = usePathname();
   return (
     <nav className={mobile ? 'flex flex-col gap-1' : 'hidden items-center gap-1 md:flex'}>
@@ -60,7 +63,7 @@ function PublicNavigation({ mobile = false }: { mobile?: boolean }) {
             render={<Link href={item.href} />}
           >
             {mobile ? <Icon /> : null}
-            {item.label}
+            {t(item.labelKey)}
           </Button>
         );
       })}
@@ -69,6 +72,7 @@ function PublicNavigation({ mobile = false }: { mobile?: boolean }) {
 }
 
 function AccountActions({ mobile = false }: { mobile?: boolean }) {
+  const t = useTranslations('public.shell');
   const pathname = usePathname();
   const session = useAuthSession();
   if (!session) {
@@ -78,7 +82,7 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
           nativeButton={false}
           render={<Link href={{ pathname: '/login', query: { returnTo: pathname } }} />}
         >
-          Open HireSense
+          {t('openHireSense')}
         </Button>
       </div>
     );
@@ -86,10 +90,10 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
   const dashboardHref = getDashboardHref(session.user.roles);
   const candidate = hasRole(session, 'CANDIDATE');
   const dashboardLabel = candidate
-    ? 'Candidate workspace'
+    ? t('candidateWorkspace')
     : hasRole(session, 'RECRUITER')
-      ? 'Recruiter workspace'
-      : 'Admin workspace';
+      ? t('recruiterWorkspace')
+      : t('adminWorkspace');
   if (mobile) {
     return (
       <div className="grid gap-2 border-t pt-4">
@@ -102,7 +106,7 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
               render={<Link href="/candidate/recommendations" />}
             >
               <Sparkles />
-              Recommendations
+              {t('recommendations')}
             </Button>
             <Button
               nativeButton={false}
@@ -111,7 +115,7 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
               render={<Link href="/candidate/saved-jobs" />}
             >
               <Bookmark />
-              Saved jobs
+              {t('savedJobs')}
             </Button>
           </>
         ) : null}
@@ -133,13 +137,13 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
             render={<Link href="/candidate/recommendations" />}
           >
             <Sparkles />
-            For you
+            {t('forYou')}
           </Button>
           <Button
             nativeButton={false}
             variant="ghost"
             size="icon-sm"
-            aria-label="Saved jobs"
+            aria-label={t('savedJobs')}
             render={<Link href="/candidate/saved-jobs" />}
           >
             <Bookmark />
@@ -148,11 +152,11 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
       ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={<Button variant="ghost" size="icon" aria-label="Open account menu" />}
+          render={<Button variant="ghost" size="icon" aria-label={t('openAccountMenu')} />}
         >
           <Avatar size="sm">
             {session.user.avatarUrl ? (
-              <AvatarImage src={session.user.avatarUrl} alt="Account avatar" />
+              <AvatarImage src={session.user.avatarUrl} alt={t('accountAvatar')} />
             ) : null}
             <AvatarFallback>{initials}</AvatarFallback>
           </Avatar>
@@ -171,18 +175,19 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
               <>
                 <DropdownMenuItem render={<Link href="/candidate/recommendations" />}>
                   <Sparkles />
-                  Recommendations
+                  {t('recommendations')}
                 </DropdownMenuItem>
                 <DropdownMenuItem render={<Link href="/candidate/saved-jobs" />}>
                   <Bookmark />
-                  Saved jobs
+                  {t('savedJobs')}
                 </DropdownMenuItem>
                 <DropdownMenuItem render={<Link href="/candidate/settings" />}>
                   <Settings />
-                  Settings
+                  {t('settings')}
                 </DropdownMenuItem>
               </>
             ) : null}
+            <LocaleMenuSub />
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -191,6 +196,7 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
 }
 
 export function PublicSiteShell({ children }: { children: React.ReactNode }) {
+  const t = useTranslations('public.shell');
   return (
     <div className="flex min-h-svh flex-col bg-muted/20">
       <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85">
@@ -202,7 +208,10 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
             HireSense
           </Link>
           <PublicNavigation />
-          <div className="ml-auto flex items-center">
+          <div className="ml-auto flex items-center gap-1">
+            <div className="hidden md:block">
+              <LocaleDropdown />
+            </div>
             <AccountActions />
           </div>
           <Sheet>
@@ -212,7 +221,7 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
                   variant="ghost"
                   size="icon"
                   className="md:hidden"
-                  aria-label="Open navigation"
+                  aria-label={t('openNavigation')}
                 />
               }
             >
@@ -221,12 +230,14 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
             <SheetContent side="right">
               <SheetHeader>
                 <SheetTitle>HireSense</SheetTitle>
-                <SheetDescription>
-                  Browse jobs and companies, then sign in when you need personal actions.
-                </SheetDescription>
+                <SheetDescription>{t('navigationDescription')}</SheetDescription>
               </SheetHeader>
               <div className="grid gap-6 px-4">
                 <PublicNavigation mobile />
+                <div className="grid gap-2 border-t pt-4">
+                  <span className="text-sm font-medium">{t('language')}</span>
+                  <LocaleSwitcher />
+                </div>
                 <AccountActions mobile />
               </div>
             </SheetContent>

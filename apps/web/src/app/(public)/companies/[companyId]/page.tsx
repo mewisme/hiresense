@@ -1,14 +1,11 @@
 import type { Metadata } from 'next';
+import { getTranslations } from 'next-intl/server';
 import { CompanyDetailView } from '@/features/public/company-detail-view';
 import type { PublicCompany, PublicJobsResponse } from '@/features/public/types';
 import { publicApiServerRequest, publicCanonicalUrl, safeJsonLd } from '@/lib/public-api-server';
 
-function descriptionFor(company: PublicCompany) {
-  return (
-    company.description ??
-    company.headquartersAddress ??
-    `View active jobs at ${company.name}.`
-  )
+function descriptionFor(company: PublicCompany, fallback: string) {
+  return (company.description ?? company.headquartersAddress ?? fallback)
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 180);
@@ -26,17 +23,21 @@ export async function generateMetadata({
   params: Promise<{ companyId: string }>;
 }): Promise<Metadata> {
   const { companyId } = await params;
+  const t = await getTranslations('metadata.companyDetail');
   const company = await loadCompany(companyId);
-  if (!company) return { title: 'Company', alternates: { canonical: `/companies/${companyId}` } };
+  if (!company)
+    return { title: t('fallbackTitle'), alternates: { canonical: `/companies/${companyId}` } };
+  const title = t('title', { company: company.name });
+  const description = descriptionFor(company, t('fallbackDescription', { company: company.name }));
   return {
-    title: `${company.name} jobs`,
-    description: descriptionFor(company),
+    title,
+    description,
     alternates: { canonical: `/companies/${company.id}` },
     openGraph: {
       type: 'website',
       url: publicCanonicalUrl(`/companies/${company.id}`),
-      title: `${company.name} jobs`,
-      description: descriptionFor(company),
+      title,
+      description,
     },
   };
 }

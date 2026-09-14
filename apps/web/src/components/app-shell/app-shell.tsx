@@ -59,6 +59,7 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from '@hiresense/ui/components/sidebar';
+import { LocaleMenuSub } from '@/components/locale-switcher';
 import { logout, useAuthSession } from '@/lib/api-client';
 import type { AppMessages } from '@/i18n/messages';
 
@@ -274,6 +275,7 @@ function AccountMenu({ role }: { role: AppRole }) {
                 {resolvedTheme === 'dark' ? <Sun /> : <Moon />}
                 {resolvedTheme === 'dark' ? t('lightTheme') : t('darkTheme')}
               </DropdownMenuItem>
+              <LocaleMenuSub />
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onClick={() => void signOut()}>

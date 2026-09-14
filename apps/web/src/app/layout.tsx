@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { Geist_Mono, Inter } from 'next/font/google';
-import { getLocale, getMessages } from 'next-intl/server';
+import { getLocale, getMessages, getTranslations } from 'next-intl/server';
 import { I18nProvider } from '@/components/i18n-provider';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Toaster } from '@hiresense/ui/components/toast';
@@ -18,12 +18,15 @@ const fontMono = Geist_Mono({
   variable: '--font-mono',
 });
 
-export const metadata: Metadata = {
-  metadataBase: new URL('https://hiresense.life'),
-  title: { default: 'HireSense', template: '%s | HireSense' },
-  description: 'AI-assisted recruitment and explainable CV-job matching.',
-  alternates: { canonical: '/' },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations('metadata.root');
+  return {
+    metadataBase: new URL('https://hiresense.life'),
+    title: { default: 'HireSense', template: '%s | HireSense' },
+    description: t('description'),
+    alternates: { canonical: '/' },
+  };
+}
 
 export default async function RootLayout({ children }: LayoutProps<'/'>) {
   const [locale, messages] = await Promise.all([getLocale(), getMessages()]);

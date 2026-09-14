@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
@@ -16,11 +17,12 @@ import { Spinner } from '@hiresense/ui/components/spinner';
 import { verifyEmail } from '@/lib/api-client';
 
 export function VerifyEmailView() {
+  const t = useTranslations('auth');
   const token = useSearchParams().get('token');
   const [status, setStatus] = useState<'verifying' | 'verified' | 'error'>(
     token ? 'verifying' : 'error',
   );
-  const [error, setError] = useState(token ? '' : 'Verification token is missing.');
+  const [error, setError] = useState(token ? '' : t('verificationTokenMissing'));
 
   useEffect(() => {
     if (!token) return;
@@ -29,47 +31,45 @@ export function VerifyEmailView() {
       () => active && setStatus('verified'),
       (reason) => {
         if (!active) return;
-        setError(reason instanceof Error ? reason.message : 'Unable to verify email.');
+        setError(reason instanceof Error ? reason.message : t('unableVerifyEmail'));
         setStatus('error');
       },
     );
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [t, token]);
 
   return (
     <Card>
       <CardHeader className="text-center">
         <CardTitle className="text-xl">
-          <h1>Email verification</h1>
+          <h1>{t('verificationTitle')}</h1>
         </CardTitle>
-        <CardDescription>Activate your HireSense account.</CardDescription>
+        <CardDescription>{t('verificationDescription')}</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">
         {status === 'verifying' ? (
           <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
             <Spinner />
-            Verifying email
+            {t('verifyingEmail')}
           </div>
         ) : null}
         {status === 'verified' ? (
           <Alert>
-            <AlertTitle>Email verified</AlertTitle>
-            <AlertDescription>
-              Your candidate account is active. You can sign in now.
-            </AlertDescription>
+            <AlertTitle>{t('emailVerified')}</AlertTitle>
+            <AlertDescription>{t('emailVerifiedDescription')}</AlertDescription>
           </Alert>
         ) : null}
         {status === 'error' ? (
           <Alert variant="destructive">
-            <AlertTitle>Verification failed</AlertTitle>
+            <AlertTitle>{t('verificationFailed')}</AlertTitle>
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
         {status !== 'verifying' ? (
           <Button nativeButton={false} render={<Link href="/login" />}>
-            Sign in
+            {t('signIn')}
           </Button>
         ) : null}
       </CardContent>

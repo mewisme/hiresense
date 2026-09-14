@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { NextIntlClientProvider, type Locale, type Messages } from 'next-intl';
+import { defaultTimeZone } from '@/i18n/config';
 
 export function I18nProvider({
   children,
@@ -13,7 +14,7 @@ export function I18nProvider({
   messages: Messages;
 }) {
   return (
-    <NextIntlClientProvider locale={locale} messages={messages}>
+    <NextIntlClientProvider locale={locale} messages={messages} timeZone={defaultTimeZone}>
       {children}
     </NextIntlClientProvider>
   );

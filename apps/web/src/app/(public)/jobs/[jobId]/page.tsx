@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { getTranslations } from 'next-intl/server';
 import { JobDetailView } from '@/features/public/job-detail-view';
 import type { PublicJobListItem } from '@/features/public/types';
 import { publicApiServerRequest, publicCanonicalUrl, safeJsonLd } from '@/lib/public-api-server';
@@ -17,16 +18,18 @@ export async function generateMetadata({
   params: Promise<{ jobId: string }>;
 }): Promise<Metadata> {
   const { jobId } = await params;
+  const t = await getTranslations('metadata.jobDetail');
   const job = await loadJob(jobId);
-  if (!job) return { title: 'Job', alternates: { canonical: `/jobs/${jobId}` } };
+  if (!job) return { title: t('fallbackTitle'), alternates: { canonical: `/jobs/${jobId}` } };
+  const title = t('title', { job: job.version.title, company: job.company.name });
   return {
-    title: `${job.version.title} at ${job.company.name}`,
+    title,
     description: descriptionFor(job),
     alternates: { canonical: `/jobs/${job.id}` },
     openGraph: {
       type: 'website',
       url: publicCanonicalUrl(`/jobs/${job.id}`),
-      title: `${job.version.title} at ${job.company.name}`,
+      title,
       description: descriptionFor(job),
     },
   };

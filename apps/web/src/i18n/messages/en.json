@@ -5,6 +5,86 @@
     "english": "English",
     "cancel": "Cancel"
   },
+  "public": {
+    "shell": {
+      "jobs": "Jobs",
+      "companies": "Companies",
+      "openHireSense": "Open HireSense",
+      "candidateWorkspace": "Candidate workspace",
+      "recruiterWorkspace": "Recruiter workspace",
+      "adminWorkspace": "Admin workspace",
+      "recommendations": "Recommendations",
+      "savedJobs": "Saved jobs",
+      "forYou": "For you",
+      "settings": "Settings",
+      "openAccountMenu": "Open account menu",
+      "accountAvatar": "Account avatar",
+      "openNavigation": "Open navigation",
+      "navigationDescription": "Browse jobs and companies, then sign in when you need personal actions.",
+      "language": "Language"
+    }
+  },
+  "auth": {
+    "passwordsDoNotMatch": "Passwords do not match.",
+    "unableContinue": "Unable to continue.",
+    "unableResendVerification": "Unable to resend verification email.",
+    "checkEmail": "Check your email",
+    "verifyBeforeSignIn": "Verify {email} before signing in.",
+    "verificationNotDelivered": "Verification email was not delivered",
+    "verificationNotDeliveredDescription": "Use resend after email delivery is configured or available again.",
+    "verificationSent": "Verification email sent",
+    "verificationSentDescription": "Check your inbox for a new verification link.",
+    "unableResend": "Unable to resend",
+    "backToSignIn": "Back to sign in",
+    "sending": "Sending",
+    "resendVerification": "Resend verification email",
+    "openHireSense": "Open HireSense",
+    "description": "Sign in or create a candidate account.",
+    "signIn": "Sign in",
+    "createAccount": "Create account",
+    "email": "Email",
+    "password": "Password",
+    "confirmPassword": "Confirm password",
+    "emailPlaceholder": "you@example.com",
+    "unableCreateAccount": "Unable to create account",
+    "unableSignIn": "Unable to sign in",
+    "creatingAccount": "Creating account",
+    "signingIn": "Signing in",
+    "verificationTokenMissing": "Verification token is missing.",
+    "unableVerifyEmail": "Unable to verify email.",
+    "verificationTitle": "Email verification",
+    "verificationDescription": "Activate your HireSense account.",
+    "verifyingEmail": "Verifying email",
+    "emailVerified": "Email verified",
+    "emailVerifiedDescription": "Your candidate account is active. You can sign in now.",
+    "verificationFailed": "Verification failed"
+  },
+  "metadata": {
+    "root": {
+      "description": "AI-assisted recruitment and explainable CV-job matching."
+    },
+    "home": {
+      "title": "Jobs and companies",
+      "description": "Discover current jobs and companies hiring on HireSense."
+    },
+    "jobs": {
+      "title": "Jobs",
+      "description": "Search current jobs by keyword, location, industry, workplace type, and skill."
+    },
+    "jobDetail": {
+      "fallbackTitle": "Job",
+      "title": "{job} at {company}"
+    },
+    "companies": {
+      "title": "Companies",
+      "description": "Browse companies with active jobs on HireSense."
+    },
+    "companyDetail": {
+      "fallbackTitle": "Company",
+      "title": "{company} jobs",
+      "fallbackDescription": "View active jobs at {company}."
+    }
+  },
   "appShell": {
     "workspace": "Workspace",
     "company": "Company",

@@ -5,6 +5,86 @@
     "english": "English",
     "cancel": "Hủy"
   },
+  "public": {
+    "shell": {
+      "jobs": "Việc làm",
+      "companies": "Công ty",
+      "openHireSense": "Vào HireSense",
+      "candidateWorkspace": "Không gian ứng viên",
+      "recruiterWorkspace": "Không gian nhà tuyển dụng",
+      "adminWorkspace": "Không gian quản trị",
+      "recommendations": "Gợi ý",
+      "savedJobs": "Việc làm đã lưu",
+      "forYou": "Dành cho bạn",
+      "settings": "Cài đặt",
+      "openAccountMenu": "Mở menu tài khoản",
+      "accountAvatar": "Ảnh đại diện tài khoản",
+      "openNavigation": "Mở điều hướng",
+      "navigationDescription": "Khám phá việc làm và công ty, sau đó đăng nhập khi bạn cần các thao tác cá nhân.",
+      "language": "Ngôn ngữ"
+    }
+  },
+  "auth": {
+    "passwordsDoNotMatch": "Mật khẩu xác nhận không khớp.",
+    "unableContinue": "Không thể tiếp tục.",
+    "unableResendVerification": "Không thể gửi lại email xác minh.",
+    "checkEmail": "Kiểm tra email của bạn",
+    "verifyBeforeSignIn": "Xác minh {email} trước khi đăng nhập.",
+    "verificationNotDelivered": "Email xác minh chưa được gửi",
+    "verificationNotDeliveredDescription": "Hãy thử gửi lại khi dịch vụ email đã được cấu hình hoặc hoạt động trở lại.",
+    "verificationSent": "Đã gửi email xác minh",
+    "verificationSentDescription": "Kiểm tra hộp thư đến để lấy liên kết xác minh mới.",
+    "unableResend": "Không thể gửi lại",
+    "backToSignIn": "Quay lại đăng nhập",
+    "sending": "Đang gửi",
+    "resendVerification": "Gửi lại email xác minh",
+    "openHireSense": "Vào HireSense",
+    "description": "Đăng nhập hoặc tạo tài khoản ứng viên.",
+    "signIn": "Đăng nhập",
+    "createAccount": "Tạo tài khoản",
+    "email": "Email",
+    "password": "Mật khẩu",
+    "confirmPassword": "Xác nhận mật khẩu",
+    "emailPlaceholder": "you@example.com",
+    "unableCreateAccount": "Không thể tạo tài khoản",
+    "unableSignIn": "Không thể đăng nhập",
+    "creatingAccount": "Đang tạo tài khoản",
+    "signingIn": "Đang đăng nhập",
+    "verificationTokenMissing": "Thiếu mã xác minh.",
+    "unableVerifyEmail": "Không thể xác minh email.",
+    "verificationTitle": "Xác minh email",
+    "verificationDescription": "Kích hoạt tài khoản HireSense của bạn.",
+    "verifyingEmail": "Đang xác minh email",
+    "emailVerified": "Email đã được xác minh",
+    "emailVerifiedDescription": "Tài khoản ứng viên của bạn đã hoạt động. Bạn có thể đăng nhập ngay.",
+    "verificationFailed": "Xác minh thất bại"
+  },
+  "metadata": {
+    "root": {
+      "description": "Tuyển dụng hỗ trợ bởi AI với khả năng đối sánh CV–việc làm có thể giải thích."
+    },
+    "home": {
+      "title": "Việc làm và công ty",
+      "description": "Khám phá việc làm hiện tại và các công ty đang tuyển dụng trên HireSense."
+    },
+    "jobs": {
+      "title": "Việc làm",
+      "description": "Tìm kiếm việc làm theo từ khóa, địa điểm, ngành nghề, hình thức làm việc và kỹ năng."
+    },
+    "jobDetail": {
+      "fallbackTitle": "Việc làm",
+      "title": "{job} tại {company}"
+    },
+    "companies": {
+      "title": "Công ty",
+      "description": "Khám phá các công ty đang có vị trí tuyển dụng trên HireSense."
+    },
+    "companyDetail": {
+      "fallbackTitle": "Công ty",
+      "title": "Việc làm tại {company}",
+      "fallbackDescription": "Xem các vị trí đang tuyển tại {company}."
+    }
+  },
   "appShell": {
     "workspace": "Không gian làm việc",
     "company": "Công ty",

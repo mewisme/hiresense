@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { getTranslations } from 'next-intl/server';
 import { PublicHomeView } from '@/features/public/public-home-view';
 import type {
   JobFacets,
@@ -7,11 +8,10 @@ import type {
 } from '@/features/public/types';
 import { publicApiServerRequest } from '@/lib/public-api-server';
 
-export const metadata: Metadata = {
-  title: 'Jobs and companies',
-  description: 'Discover current jobs and companies hiring on HireSense.',
-  alternates: { canonical: '/' },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations('metadata.home');
+  return { title: t('title'), description: t('description'), alternates: { canonical: '/' } };
+}
 
 export default async function Home() {
   const [jobs, facets, companies] = await Promise.all([

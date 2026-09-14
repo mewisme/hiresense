@@ -1,15 +1,15 @@
 import type { Metadata } from 'next';
+import { getTranslations } from 'next-intl/server';
 import { Suspense } from 'react';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { JobsListView } from '@/features/public/jobs-list-view';
 import type { JobFacets, PublicJobsResponse } from '@/features/public/types';
 import { publicApiServerRequest } from '@/lib/public-api-server';
 
-export const metadata: Metadata = {
-  title: 'Jobs',
-  description: 'Search current jobs by keyword, location, industry, workplace type, and skill.',
-  alternates: { canonical: '/jobs' },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations('metadata.jobs');
+  return { title: t('title'), description: t('description'), alternates: { canonical: '/jobs' } };
+}
 
 const QUERY_KEYS = [
   'q',

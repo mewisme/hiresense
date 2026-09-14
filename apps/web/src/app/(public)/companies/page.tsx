@@ -1,14 +1,18 @@
 import type { Metadata } from 'next';
+import { getTranslations } from 'next-intl/server';
 import { Suspense } from 'react';
 import { CompaniesListView } from '@/features/public/companies-list-view';
 import type { JobFacets, PublicCompaniesResponse } from '@/features/public/types';
 import { publicApiServerRequest } from '@/lib/public-api-server';
 
-export const metadata: Metadata = {
-  title: 'Companies',
-  description: 'Browse companies with active jobs on HireSense.',
-  alternates: { canonical: '/companies' },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations('metadata.companies');
+  return {
+    title: t('title'),
+    description: t('description'),
+    alternates: { canonical: '/companies' },
+  };
+}
 
 function queryStringFrom(searchParams: Record<string, string | string[] | undefined>) {
   const params = new URLSearchParams();
