@@ -6,7 +6,7 @@
   "author": "Nguyễn Mậu Minh",
   "license": "Apache-2.0",
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/dev-server.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
