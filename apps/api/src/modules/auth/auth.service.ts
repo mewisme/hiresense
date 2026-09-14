@@ -216,10 +216,12 @@ export class AuthService {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
+    const nextExpiresAt = this.tokenService.getRefreshExpiresAt(now);
+
     const tokens = await this.tokenService.issueTokenPair(
       session.user.publicId,
       session.publicId,
-      session.expiresAt,
+      nextExpiresAt,
     );
 
     const nextHash = this.tokenService.hashRefreshToken(tokens.refreshToken);
@@ -232,6 +234,8 @@ export class AuthService {
       nextHash,
 
       usedAt: now,
+
+      expiresAt: nextExpiresAt,
     });
 
     if (!rotated) {

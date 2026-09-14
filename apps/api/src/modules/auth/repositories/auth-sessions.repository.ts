@@ -77,6 +77,7 @@ export class AuthSessionsRepository {
     expectedCurrentHash: string;
     nextHash: string;
     usedAt: Date;
+    expiresAt: Date;
   }): Promise<boolean> {
     const result = await this.prisma.authSession.updateMany({
       where: {
@@ -95,6 +96,8 @@ export class AuthSessionsRepository {
         refreshTokenHash: input.nextHash,
 
         lastUsedAt: input.usedAt,
+
+        expiresAt: input.expiresAt,
       },
     });
 

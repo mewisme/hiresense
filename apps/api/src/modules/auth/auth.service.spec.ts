@@ -156,3 +156,75 @@ describe('AuthService logout', () => {
     ).rejects.toThrow('Invalid or expired refresh token');
   });
 });
+
+describe('AuthService refresh', () => {
+  it('rotates the refresh token and extends the session expiry', async () => {
+    const now = new Date();
+    const nextExpiresAt = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
+    const sessionsRepository = {
+      findByPublicIdWithUser: jest.fn(async () => ({
+        id: 7n,
+        publicId: 'session-public',
+        refreshTokenHash: 'current-hash',
+        revokedAt: null,
+        expiresAt: new Date(now.getTime() + 60_000),
+        user: {
+          publicId: 'user-public',
+          email: 'candidate@example.com',
+          status: 'ACTIVE',
+          avatarUrl: null,
+          userRoles: [{ role: { code: 'CANDIDATE' } }],
+        },
+      })),
+      rotateRefreshToken: jest.fn(async () => true),
+    };
+    const tokenService = {
+      verifyRefreshToken: jest.fn(async () => ({
+        sub: 'user-public',
+        sid: 'session-public',
+      })),
+      refreshTokenMatches: jest.fn(() => true),
+      getRefreshExpiresAt: jest.fn(() => nextExpiresAt),
+      issueTokenPair: jest.fn(async () => ({
+        accessToken: 'access-next',
+        refreshToken: 'refresh-next',
+        accessTokenExpiresIn: 900,
+        refreshTokenExpiresIn: 365 * 24 * 60 * 60,
+      })),
+      hashRefreshToken: jest.fn(() => 'next-hash'),
+    };
+    const service = new AuthService(
+      {} as never,
+      {} as never,
+      sessionsRepository as never,
+      {} as never,
+      {} as never,
+      tokenService as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    await expect(
+      service.refresh({ refreshToken: 'refresh-current' }),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        accessToken: 'access-next',
+        refreshToken: 'refresh-next',
+      }),
+    );
+    expect(tokenService.issueTokenPair).toHaveBeenCalledWith(
+      'user-public',
+      'session-public',
+      nextExpiresAt,
+    );
+    expect(sessionsRepository.rotateRefreshToken).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 7n,
+        expectedCurrentHash: 'current-hash',
+        nextHash: 'next-hash',
+        expiresAt: nextExpiresAt,
+      }),
+    );
+  });
+});

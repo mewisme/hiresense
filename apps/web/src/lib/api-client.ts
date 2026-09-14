@@ -38,6 +38,7 @@ const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000'
 const authListeners = new Set<() => void>();
 let cachedAuthRaw: string | null | undefined;
 let cachedAuthSession: AuthSession | null = null;
+let refreshPromise: Promise<AuthSession | null> | null = null;
 
 export class ApiError extends Error {
   constructor(
@@ -131,19 +132,28 @@ async function parseError(response: Response) {
   return new ApiError(response.status, message);
 }
 
-async function refreshSession(session: AuthSession): Promise<AuthSession | null> {
+async function performRefresh(session: AuthSession): Promise<AuthSession | null> {
   const response = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ refreshToken: session.refreshToken }),
   });
   if (!response.ok) {
-    clearAuthSession();
+    if (getAuthSession()?.refreshToken === session.refreshToken) clearAuthSession();
     return null;
   }
   const next = (await response.json()) as AuthSession;
   saveAuthSession(next);
   return next;
+}
+
+function refreshSession(session: AuthSession): Promise<AuthSession | null> {
+  if (refreshPromise) return refreshPromise;
+  const pending = performRefresh(session).finally(() => {
+    if (refreshPromise === pending) refreshPromise = null;
+  });
+  refreshPromise = pending;
+  return pending;
 }
 
 export async function refreshAuthSession() {

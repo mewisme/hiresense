@@ -31,7 +31,9 @@ export function resolveAuthConfig(
       accessTokenSecret,
       refreshTokenSecret,
       accessTokenTtl: environment.JWT_ACCESS_TTL ?? '15m',
-      refreshTokenTtl: environment.JWT_REFRESH_TTL ?? '30d',
+      refreshTokenTtl:
+        environment.JWT_REFRESH_TTL ??
+        (environment.NODE_ENV === 'production' ? '30d' : '365d'),
     },
   };
 }

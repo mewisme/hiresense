@@ -16,9 +16,19 @@ describe('authConfig', () => {
         accessTokenSecret: ACCESS_SECRET,
         refreshTokenSecret: REFRESH_SECRET,
         accessTokenTtl: '15m',
-        refreshTokenTtl: '30d',
+        refreshTokenTtl: '365d',
       },
     });
+  });
+
+  it('keeps the production refresh default bounded', () => {
+    expect(
+      resolveAuthConfig({
+        NODE_ENV: 'production',
+        JWT_ACCESS_SECRET: ACCESS_SECRET,
+        JWT_REFRESH_SECRET: REFRESH_SECRET,
+      }).auth.refreshTokenTtl,
+    ).toBe('30d');
   });
 
   it.each([undefined, '', 'short', 'change-me'])(

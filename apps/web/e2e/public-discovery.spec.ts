@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page, type Route } from '@playwright/test';
 
 interface PublicJob {
   id: string;
@@ -601,6 +601,76 @@ test('candidate login returns to the canonical public job with private apply con
   expect(logoutCalled).toBe(true);
   expect(await page.evaluate(() => localStorage.getItem('hiresense.auth'))).toBeNull();
   expect(issues).toEqual([]);
+});
+
+test('concurrent expired requests share one refresh and keep the session signed in', async ({
+  page,
+}) => {
+  await seedAuthSession(page, ['CANDIDATE']);
+  let refreshCount = 0;
+  const profile = {
+    id: 'candidate-qa',
+    userId: 'user-qa',
+    fullName: 'Session QA',
+    phone: null,
+    headline: null,
+    summary: null,
+    city: null,
+    region: null,
+    countryCode: null,
+    timezone: 'Asia/Bangkok',
+    experienceMonthsDeclared: null,
+    portfolioUrl: null,
+    githubUrl: null,
+    linkedinUrl: null,
+  };
+  const authenticated = async (route: Route, body: unknown) => {
+    if (route.request().headers().authorization !== 'Bearer access-token-refreshed') {
+      await route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
+      return;
+    }
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
+  };
+  await page.route('**/api/auth/refresh', async (route) => {
+    refreshCount += 1;
+    if (refreshCount > 1) {
+      await route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        accessToken: 'access-token-refreshed',
+        refreshToken: 'refresh-token-refreshed',
+        tokenType: 'Bearer',
+        accessTokenExpiresIn: 900,
+        refreshTokenExpiresIn: 365 * 24 * 60 * 60,
+        user: {
+          id: 'user-qa',
+          email: CANDIDATE_EMAIL,
+          avatarUrl: null,
+          roles: ['CANDIDATE'],
+        },
+      }),
+    });
+  });
+  await page.route('**/api/candidates/me', (route) => authenticated(route, profile));
+  await page.route('**/api/candidates/me/applications', (route) => authenticated(route, []));
+  await page.route('**/api/resumes', (route) => authenticated(route, []));
+  await page.route('**/api/candidates/me/saved-jobs', (route) => authenticated(route, []));
+
+  await page.goto('/candidate');
+  await expect(page.getByRole('heading', { name: 'Welcome, Session QA' })).toBeVisible();
+  expect(refreshCount).toBe(1);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const raw = localStorage.getItem('hiresense.auth');
+        return raw ? (JSON.parse(raw) as { refreshToken?: string }).refreshToken : null;
+      }),
+    )
+    .toBe('refresh-token-refreshed');
 });
 
 test('saved jobs renders API errors with the shadcn empty state', async ({ page }) => {
