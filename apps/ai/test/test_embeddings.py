@@ -268,9 +268,14 @@ class SentenceTransformersProviderTests(TestCase):
         model = MagicMock()
         model.encode.return_value = [[0.1, 0.2, 0.3, 0.4]]
 
-        with patch(
-            "sentence_transformers.SentenceTransformer", return_value=model
-        ) as factory:
+        with (
+            patch(
+                "huggingface_hub.snapshot_download", return_value="snapshot-path"
+            ) as snapshot,
+            patch(
+                "sentence_transformers.SentenceTransformer", return_value=model
+            ) as factory,
+        ):
             provider = SentenceTransformersEmbeddingProvider(profile)
             provider.load()
             result = provider.encode(
@@ -282,11 +287,17 @@ class SentenceTransformersProviderTests(TestCase):
                 normalize=True,
             )
 
+        snapshot.assert_called_once_with(
+            repo_id="acme/custom-model",
+            revision="rev-123",
+            cache_dir=profile.model_cache_dir,
+            local_files_only=True,
+        )
         factory.assert_called_once()
         kwargs = factory.call_args.kwargs
-        self.assertEqual(factory.call_args.args, ("acme/custom-model",))
+        self.assertEqual(factory.call_args.args, ("snapshot-path",))
         self.assertEqual(kwargs["device"], "cpu")
-        self.assertEqual(kwargs["revision"], "rev-123")
+        self.assertTrue(kwargs["local_files_only"])
         self.assertEqual(kwargs["truncate_dim"], 4)
         self.assertEqual(kwargs["model_kwargs"]["dtype"].__str__(), "torch.float32")
         self.assertEqual(model.max_seq_length, 128)
@@ -300,6 +311,51 @@ class SentenceTransformersProviderTests(TestCase):
             truncate_dim=4,
         )
         self.assertEqual(result.vectors, [[0.1, 0.2, 0.3, 0.4]])
+
+    def test_load_downloads_only_when_local_cache_is_missing(self):
+        profile = resolve_embedding_profile(
+            EmbeddingSettings(
+                enabled=True,
+                provider="sentence-transformers",
+                model="acme/custom-model",
+                revision="rev-123",
+                device="cpu",
+                max_length=256,
+                output_dimension=4,
+            )
+        )
+        model = MagicMock()
+
+        from huggingface_hub.errors import LocalEntryNotFoundError
+
+        with (
+            patch(
+                "huggingface_hub.snapshot_download",
+                side_effect=[
+                    LocalEntryNotFoundError("model is not cached"),
+                    "snapshot-path",
+                ],
+            ) as snapshot,
+            patch(
+                "sentence_transformers.SentenceTransformer", return_value=model
+            ) as factory,
+        ):
+            provider = SentenceTransformersEmbeddingProvider(profile)
+            provider.load()
+
+        self.assertEqual(snapshot.call_count, 2)
+        self.assertTrue(snapshot.call_args_list[0].kwargs["local_files_only"])
+        self.assertFalse(snapshot.call_args_list[1].kwargs["local_files_only"])
+        factory.assert_called_once_with(
+            "snapshot-path",
+            device="cpu",
+            cache_folder=profile.model_cache_dir,
+            trust_remote_code=False,
+            local_files_only=True,
+            model_kwargs=None,
+            truncate_dim=4,
+        )
+        self.assertIs(provider.model, model)
 
     def test_jina_retrieval_task_uses_task_adapter_and_prompt(self):
         profile = resolve_embedding_profile(

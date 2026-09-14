@@ -57,6 +57,6 @@ pnpm test:embedding:real
 pnpm profile:embedding -- --repeats 3 --batch-items 8
 ```
 
-The Hugging Face cache is mounted at `/models` in production Compose so container recreation does not require re-downloading model weights.
+The embedding runtime resolves the pinned model revision from local Hugging Face cache first. Only a missing snapshot is downloaded; later starts load that local snapshot without contacting the Hub. The Hugging Face cache is mounted at `/models` in production Compose so container recreation does not require re-downloading model weights.
 
 Every AI result is produced by a versioned pipeline (see `ai_pipeline_versions` in [`../../docs/DATABASE.md`](../../docs/DATABASE.md)) so outputs stay reproducible per CV version, JD version, and pipeline version.

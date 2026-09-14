@@ -12,6 +12,8 @@ class SentenceTransformersEmbeddingProvider:
 
     def load(self) -> None:
         import torch
+        from huggingface_hub import snapshot_download
+        from huggingface_hub.errors import LocalEntryNotFoundError
         from sentence_transformers import SentenceTransformer
 
         device = self._resolve_device(torch)
@@ -20,12 +22,22 @@ class SentenceTransformersEmbeddingProvider:
         if dtype is not None:
             model_kwargs["dtype"] = dtype
 
+        snapshot_kwargs = {
+            "repo_id": self.profile.model,
+            "revision": self.profile.revision,
+            "cache_dir": self.profile.model_cache_dir,
+        }
+        try:
+            snapshot_path = snapshot_download(local_files_only=True, **snapshot_kwargs)
+        except LocalEntryNotFoundError:
+            snapshot_path = snapshot_download(local_files_only=False, **snapshot_kwargs)
+
         self.model = SentenceTransformer(
-            self.profile.model,
+            snapshot_path,
             device=device,
             cache_folder=self.profile.model_cache_dir,
             trust_remote_code=self.profile.trust_remote_code,
-            revision=self.profile.revision,
+            local_files_only=True,
             model_kwargs=model_kwargs or None,
             truncate_dim=self.profile.output_dimension,
         )
