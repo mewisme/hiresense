@@ -23,7 +23,10 @@ import { CandidatesService } from '../candidates/candidates.service';
 import { CreateResumeDto } from './dto/create-resume.dto';
 import { toResumeVersionResponse } from './mappers/resume-response.mapper';
 import { ResumesService } from './resumes.service';
-import { createAttachmentDisposition } from './utils/content-disposition.util';
+import {
+  createAttachmentDisposition,
+  createInlineDisposition,
+} from './utils/content-disposition.util';
 import {
   createResumeObjectKey,
   RESUME_STORAGE_BUCKET,
@@ -221,6 +224,31 @@ export class ResumesController {
     response.setHeader(
       'Content-Disposition',
       createAttachmentDisposition(result.fileObject.originalFilename),
+    );
+
+    return new StreamableFile(result.stream, {
+      type: result.contentType,
+      length: result.sizeBytes ? Number(result.sizeBytes) : undefined,
+    });
+  }
+
+  @Get(':resumeId/versions/:versionId/preview')
+  async previewVersion(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
+    @Param('versionId', ParsePublicIdPipe) versionId: string,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<StreamableFile> {
+    const candidate = await this.requireCandidate(user.id);
+    const result = await this.resumesService.openVersion(
+      resumeId,
+      versionId,
+      candidate.id,
+    );
+
+    response.setHeader(
+      'Content-Disposition',
+      createInlineDisposition(result.fileObject.originalFilename),
     );
 
     return new StreamableFile(result.stream, {

@@ -194,7 +194,7 @@ export function ResumeManagerDialog({
     setPreviewLoadingId(version.id);
     setError(null);
     try {
-      const blob = await apiBlob(`/api/resumes/${resume.id}/versions/${version.id}/download`);
+      const blob = await apiBlob(`/api/resumes/${resume.id}/versions/${version.id}/preview`);
       setPreview({
         url: URL.createObjectURL(blob),
         fileName: version.file.originalFilename,

@@ -1,5 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
-import { createAttachmentDisposition } from './content-disposition.util';
+import {
+  createAttachmentDisposition,
+  createInlineDisposition,
+} from './content-disposition.util';
 
 describe('createAttachmentDisposition', () => {
   it('creates a disposition for an ASCII filename', () => {
@@ -26,5 +29,11 @@ describe('createAttachmentDisposition', () => {
 
   it('falls back to resume.pdf for an empty filename', () => {
     expect(createAttachmentDisposition('')).toContain('filename="resume.pdf"');
+  });
+
+  it('creates inline disposition for previews', () => {
+    expect(createInlineDisposition('resume.pdf')).toBe(
+      `inline; filename="resume.pdf"; filename*=UTF-8''resume.pdf`,
+    );
   });
 });

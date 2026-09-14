@@ -780,9 +780,7 @@ test('candidate can withdraw an active application with confirmation', async ({ 
 });
 
 test('candidate can manage resume lifecycle actions', async ({ page }) => {
-  await page.goto('/login');
-  await loginCandidate(page);
-  await expect(page).toHaveURL(/\/candidate$/);
+  await seedAuthSession(page, ['CANDIDATE']);
 
   const resumeId = 'resume-lifecycle-qa';
   let isDefault = false;
@@ -873,7 +871,7 @@ test('candidate can manage resume lifecycle actions', async ({ page }) => {
     },
   );
   await page.route(
-    `**/api/resumes/${resumeId}/versions/resume-version-2/download`,
+    `**/api/resumes/${resumeId}/versions/resume-version-2/preview`,
     async (route) => {
       previewCalled = true;
       await route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF' });
@@ -903,10 +901,15 @@ test('candidate can manage resume lifecycle actions', async ({ page }) => {
   await dialog.getByRole('button', { name: 'Upload version' }).click();
   await expect(dialog.getByText(/v2 · resume-v2\.pdf/)).toBeVisible();
 
+  let browserDownloads = 0;
+  page.on('download', () => {
+    browserDownloads += 1;
+  });
   await dialog.getByRole('button', { name: 'Preview version 2' }).click();
   await expect(dialog.getByText('Preview v2')).toBeVisible();
   await expect(dialog.locator('[data-slot="pdf-viewer"]')).toBeVisible();
   expect(previewCalled).toBe(true);
+  expect(browserDownloads).toBe(0);
   await dialog.getByRole('button', { name: 'Close PDF preview' }).click();
 
   await dialog.getByRole('button', { name: 'Download current' }).click();
