@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, BriefcaseBusiness, Clock3, Gauge, Users } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
@@ -31,6 +30,7 @@ import {
   TableHeader,
   TableRow,
 } from '@hiresense/ui/components/table';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
 import type { RecruiterAnalyticsResponse } from '@/features/recruiter/types';
 import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
@@ -175,12 +175,7 @@ export function RecruiterAnalyticsView({ companyId }: { companyId: string }) {
           </div>
         }
       />
-      {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load analytics</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error ? <PageEmptyState title="Unable to load analytics" description={error} /> : null}
       {loading ? (
         <div className="space-y-4">
           <div className="grid gap-4 lg:grid-cols-4">

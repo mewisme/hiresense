@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, BriefcaseBusiness, Building2, MapPin } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { Button } from '@hiresense/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@hiresense/ui/components/card';
 import {
@@ -118,12 +118,7 @@ export function PublicHomeView({
       </section>
 
       <div className="mx-auto w-full max-w-[1200px] space-y-10 px-4 py-8 sm:px-6 md:py-10">
-        {error ? (
-          <Alert variant="destructive">
-            <AlertTitle>Discovery data unavailable</AlertTitle>
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        ) : null}
+        {error ? <PageEmptyState title="Discovery data unavailable" description={error} /> : null}
 
         <section className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div>

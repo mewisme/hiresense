@@ -23,6 +23,7 @@ import {
   CardTitle,
 } from '@hiresense/ui/components/card';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
 import type {
   CandidateApplicationListItem,
@@ -115,12 +116,7 @@ export function CandidateHomeView() {
           </Button>
         }
       />
-      {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load workspace</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error ? <PageEmptyState title="Unable to load workspace" description={error} /> : null}
       {!profile ? (
         <Alert>
           <UserRound />

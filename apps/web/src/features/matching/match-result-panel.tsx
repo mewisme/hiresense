@@ -30,6 +30,7 @@ import {
   TableRow,
 } from '@hiresense/ui/components/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hiresense/ui/components/tooltip';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { StatusBadge } from '@/components/page/status-badge';
 
 interface MatchResultPanelProps {
@@ -460,16 +461,12 @@ export function MatchResultEmpty({
 
 export function MatchResultError({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <Alert variant="destructive">
-      <AlertTitle>Unable to load analysis</AlertTitle>
-      <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-        <span>{message}</span>
-        {onRetry ? (
-          <Button variant="outline" size="sm" className="w-full sm:w-auto" onClick={onRetry}>
-            Try again
-          </Button>
-        ) : null}
-      </AlertDescription>
-    </Alert>
+    <PageEmptyState title="Unable to load analysis" description={message} className="min-h-56">
+      {onRetry ? (
+        <Button variant="outline" size="sm" onClick={onRetry}>
+          Try again
+        </Button>
+      ) : null}
+    </PageEmptyState>
   );
 }

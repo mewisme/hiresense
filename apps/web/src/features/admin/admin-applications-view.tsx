@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { FileCheck2 } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
@@ -21,6 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from '@hiresense/ui/components/table';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
 import type { AdminApplicationItem, AdminPage } from '@/features/admin/types';
 import { apiRequest } from '@/lib/api-client';
@@ -63,12 +63,7 @@ export function AdminApplicationsView() {
         title="Applications"
         description="Inspect recruitment state and pipeline health without exposing resume content, evidence, or match scores."
       />
-      {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load applications</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error ? <PageEmptyState title="Unable to load applications" description={error} /> : null}
       {loading ? <Skeleton className="h-80" /> : null}
       {!loading && !error && items.length === 0 ? (
         <Empty className="min-h-64 border">

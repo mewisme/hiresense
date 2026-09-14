@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Users } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -41,6 +40,7 @@ import {
   TableHeader,
   TableRow,
 } from '@hiresense/ui/components/table';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
 import type { AdminCompanyDetail } from '@/features/admin/types';
 import { apiRequest } from '@/lib/api-client';
@@ -96,12 +96,7 @@ export function AdminCompanyDetailView({ companyId }: { companyId: string }) {
           </div>
         }
       />
-      {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load company</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error ? <PageEmptyState title="Unable to load company" description={error} /> : null}
       {company ? (
         <>
           <Card>

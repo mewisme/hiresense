@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,6 +39,7 @@ import {
   TableRow,
 } from '@hiresense/ui/components/table';
 import { Textarea } from '@hiresense/ui/components/textarea';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
 import type { AdminPage, AdminRecruiterRequestItem } from '@/features/admin/types';
 import { apiRequest } from '@/lib/api-client';
@@ -117,10 +117,7 @@ export function AdminRecruiterRequestsView() {
         }
       />
       {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load recruiter requests</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
+        <PageEmptyState title="Unable to load recruiter requests" description={error} />
       ) : null}
       {loading ? <Skeleton className="h-80" /> : null}
       {!loading && !error && items.length === 0 ? (

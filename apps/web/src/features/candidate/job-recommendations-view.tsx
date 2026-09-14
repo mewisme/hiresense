@@ -33,6 +33,7 @@ import {
 } from '@hiresense/ui/components/select';
 import { Separator } from '@hiresense/ui/components/separator';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
 import type {
   CandidateJobRecommendationItem,
@@ -466,20 +467,16 @@ export function JobRecommendationsView() {
       </Card>
 
       {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load recommendations</AlertTitle>
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <span>{error}</span>
-            <Button
-              nativeButton={false}
-              size="sm"
-              variant="outline"
-              render={<Link href="/candidate/resumes" />}
-            >
-              Manage resumes
-            </Button>
-          </AlertDescription>
-        </Alert>
+        <PageEmptyState title="Unable to load recommendations" description={error}>
+          <Button
+            nativeButton={false}
+            size="sm"
+            variant="outline"
+            render={<Link href="/candidate/resumes" />}
+          >
+            Manage resumes
+          </Button>
+        </PageEmptyState>
       ) : null}
       {response?.source.stale ? (
         <Alert>

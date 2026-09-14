@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { FileCheck2 } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
@@ -24,6 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from '@hiresense/ui/components/table';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
 import type { CandidateApplicationListItem } from '@/features/candidate/types';
 import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
@@ -71,12 +71,7 @@ export function ApplicationsListView() {
           </Button>
         }
       />
-      {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load applications</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error ? <PageEmptyState title="Unable to load applications" description={error} /> : null}
       {loading ? <Skeleton className="h-72" /> : null}
       {!loading && !error && items.length === 0 ? (
         <Empty className="min-h-64 border">

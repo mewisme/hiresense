@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { Activity, Building2, BriefcaseBusiness, FileCheck2, Users } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import {
   Card,
   CardAction,
@@ -11,6 +10,7 @@ import {
   CardTitle,
 } from '@hiresense/ui/components/card';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
 import type { AdminOverview } from '@/features/admin/types';
 import { apiRequest } from '@/lib/api-client';
@@ -52,12 +52,7 @@ export function AdminOverviewView() {
         title="Admin overview"
         description="Read-only operational visibility across accounts, companies, jobs, applications, and AI pipelines."
       />
-      {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load admin overview</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error ? <PageEmptyState title="Unable to load admin overview" description={error} /> : null}
       {!overview && !error ? (
         <div className="grid gap-4 lg:grid-cols-3">
           {Array.from({ length: 5 }, (_, index) => (

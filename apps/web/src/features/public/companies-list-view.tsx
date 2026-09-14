@@ -5,8 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Building2, MapPin, Search } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { Button } from '@hiresense/ui/components/button';
 import {
   Empty,
@@ -264,12 +264,7 @@ export function CompaniesListView({
           </Button>
         ) : null}
       </div>
-      {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load companies</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error ? <PageEmptyState title="Unable to load companies" description={error} /> : null}
       {loading ? (
         <div className="grid gap-3 md:grid-cols-2">
           <Skeleton className="h-40" />

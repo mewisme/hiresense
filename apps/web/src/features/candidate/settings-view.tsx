@@ -13,6 +13,7 @@ import {
 } from '@hiresense/ui/components/card';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import {
   CompanyProfileFields,
   createEmptyCompanyProfile,
@@ -106,10 +107,10 @@ export function SettingsView() {
     );
   if (!account)
     return (
-      <Alert variant="destructive">
-        <AlertTitle>Settings unavailable</AlertTitle>
-        <AlertDescription>{error ?? 'Unable to load account settings.'}</AlertDescription>
-      </Alert>
+      <PageEmptyState
+        title="Settings unavailable"
+        description={error ?? 'Unable to load account settings.'}
+      />
     );
 
   const recruiter = account.roles.includes('RECRUITER');

@@ -31,6 +31,7 @@ import {
   TableHeader,
   TableRow,
 } from '@hiresense/ui/components/table';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
 import type {
   RecruiterApplicationsResponse,
@@ -310,12 +311,7 @@ export function ApplicantsListView({ companyId, jobId }: { companyId: string; jo
           </AlertDescription>
         </Alert>
       ) : null}
-      {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load applicants</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error ? <PageEmptyState title="Unable to load applicants" description={error} /> : null}
       {loading ? <Skeleton className="h-80" /> : null}
       {!loading && !error && items.length === 0 ? (
         <Empty className="min-h-64 border">

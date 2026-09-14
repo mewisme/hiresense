@@ -35,6 +35,7 @@ import {
   TableRow,
 } from '@hiresense/ui/components/table';
 import { toast } from '@hiresense/ui/components/toast';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
 import {
   CompanyProfileFields,
@@ -129,10 +130,10 @@ export function CompanyHubView({ companyId }: { companyId: string }) {
 
   if (!company || !profile)
     return (
-      <Alert variant="destructive">
-        <AlertTitle>Unable to load company</AlertTitle>
-        <AlertDescription>{error ?? 'The company is unavailable.'}</AlertDescription>
-      </Alert>
+      <PageEmptyState
+        title="Unable to load company"
+        description={error ?? 'The company is unavailable.'}
+      />
     );
 
   const canEdit = membershipRole != null && EDIT_ROLES.has(membershipRole);

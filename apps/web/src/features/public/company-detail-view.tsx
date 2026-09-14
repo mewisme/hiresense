@@ -3,11 +3,11 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, BriefcaseBusiness, Building2, ExternalLink, MapPin, Users } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@hiresense/ui/components/card';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { apiRequest } from '@/lib/api-client';
 import type { PublicCompany, PublicJobsResponse } from './types';
 
@@ -73,19 +73,16 @@ export function CompanyDetailView({
   if (error)
     return (
       <div className="mx-auto w-full max-w-[1200px] px-4 py-8 sm:px-6">
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load company</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
+        <PageEmptyState title="Unable to load company" description={error} />
       </div>
     );
   if (!company)
     return (
       <div className="mx-auto w-full max-w-[1200px] px-4 py-8 sm:px-6">
-        <Alert>
-          <AlertTitle>Company not found</AlertTitle>
-          <AlertDescription>This public company profile is not available.</AlertDescription>
-        </Alert>
+        <PageEmptyState
+          title="Company not found"
+          description="This public company profile is not available."
+        />
       </div>
     );
 
@@ -209,9 +206,12 @@ export function CompanyDetailView({
             ))}
           </div>
         ) : (
-          <div className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">
-            No active jobs are currently available.
-          </div>
+          <PageEmptyState
+            title="No active jobs"
+            description="No active jobs are currently available."
+            icon={<BriefcaseBusiness />}
+            className="min-h-48"
+          />
         )}
       </section>
     </div>

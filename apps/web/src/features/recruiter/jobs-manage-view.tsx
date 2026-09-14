@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { BriefcaseBusiness, Plus } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
@@ -24,6 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from '@hiresense/ui/components/table';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
 import type { ManagedJobListItem } from '@/features/recruiter/types';
 import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
@@ -81,12 +81,7 @@ export function JobsManageView({ companyId }: { companyId: string }) {
           </Button>
         }
       />
-      {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load jobs</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error ? <PageEmptyState title="Unable to load jobs" description={error} /> : null}
       {!error && jobs.length === 0 ? (
         <Empty className="min-h-64 border">
           <EmptyHeader>

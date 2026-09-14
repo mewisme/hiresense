@@ -40,6 +40,7 @@ import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
 import { Textarea } from '@hiresense/ui/components/textarea';
 import { toast } from '@hiresense/ui/components/toast';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import type { ResumeListItem } from '@/features/candidate/types';
 import { ApiError, apiRequest, hasRole, useAuthSession } from '@/lib/api-client';
 import type { PublicJobListItem } from './types';
@@ -299,19 +300,16 @@ export function JobDetailView({
   if (error && !job)
     return (
       <div className="mx-auto w-full max-w-[1200px] px-4 py-8 sm:px-6">
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load job</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
+        <PageEmptyState title="Unable to load job" description={error} />
       </div>
     );
   if (!job)
     return (
       <div className="mx-auto w-full max-w-[1200px] px-4 py-8 sm:px-6">
-        <Alert>
-          <AlertTitle>Job not found</AlertTitle>
-          <AlertDescription>This published job is no longer available.</AlertDescription>
-        </Alert>
+        <PageEmptyState
+          title="Job not found"
+          description="This published job is no longer available."
+        />
       </div>
     );
 

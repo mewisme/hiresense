@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { Users } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,6 +39,7 @@ import {
   TableHeader,
   TableRow,
 } from '@hiresense/ui/components/table';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
 import type { AdminPage, AdminUserItem } from '@/features/admin/types';
 import { apiRequest, useAuthSession } from '@/lib/api-client';
@@ -110,12 +110,7 @@ export function AdminUsersView() {
           </Select>
         }
       />
-      {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load users</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error ? <PageEmptyState title="Unable to load users" description={error} /> : null}
       {loading ? <Skeleton className="h-80" /> : null}
       {!loading && !error && items.length === 0 ? (
         <Empty className="min-h-64 border">

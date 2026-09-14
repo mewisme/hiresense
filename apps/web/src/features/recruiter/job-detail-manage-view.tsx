@@ -44,6 +44,7 @@ import {
 import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
 import { toast } from '@hiresense/ui/components/toast';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { JobForm, jobFormFromVersion, toJobPayload } from './job-form';
 import { JobIntelligencePanel } from './job-intelligence-panel';
 import type {
@@ -319,20 +320,9 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
         <Skeleton className="h-96" />
       </div>
     );
-  if (error && !job)
-    return (
-      <Alert variant="destructive">
-        <AlertTitle>Unable to load job</AlertTitle>
-        <AlertDescription>{error}</AlertDescription>
-      </Alert>
-    );
+  if (error && !job) return <PageEmptyState title="Unable to load job" description={error} />;
   if (!job)
-    return (
-      <Alert>
-        <AlertTitle>Job not found</AlertTitle>
-        <AlertDescription>The requested job is unavailable.</AlertDescription>
-      </Alert>
-    );
+    return <PageEmptyState title="Job not found" description="The requested job is unavailable." />;
 
   const version = editableVersion(job);
   const lifecycleActions = canManage ? lifecycleActionsFor(job.status) : [];
@@ -470,10 +460,11 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
           </CardContent>
         </Card>
       ) : (
-        <Alert>
-          <AlertTitle>No job version available</AlertTitle>
-          <AlertDescription>This job has no editable or published version.</AlertDescription>
-        </Alert>
+        <PageEmptyState
+          title="No job version available"
+          description="This job has no editable or published version."
+          className="min-h-56"
+        />
       )}
       {job.versions.length > 0 ? <JobVersionHistory versions={job.versions} /> : null}
       <LifecycleConfirmation

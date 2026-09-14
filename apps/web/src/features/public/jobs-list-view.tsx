@@ -4,8 +4,8 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { BriefcaseBusiness, Filter, MapPin, X } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@hiresense/ui/components/badge';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { Button } from '@hiresense/ui/components/button';
 import {
   Empty,
@@ -566,12 +566,7 @@ export function JobsListView({
         </Select>
       </div>
 
-      {error ? (
-        <Alert variant="destructive">
-          <AlertTitle>Unable to load jobs</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
+      {error ? <PageEmptyState title="Unable to load jobs" description={error} /> : null}
       {loading ? (
         <div className="space-y-3">
           <Skeleton className="h-36" />

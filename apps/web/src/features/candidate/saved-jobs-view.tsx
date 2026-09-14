@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { Bookmark, BriefcaseBusiness, CircleAlert, MapPin } from 'lucide-react';
+import { Bookmark, BriefcaseBusiness, MapPin } from 'lucide-react';
 import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
@@ -22,6 +22,7 @@ import {
   ItemTitle,
 } from '@hiresense/ui/components/item';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
+import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
 import type { SavedJobListItem } from '@/features/candidate/types';
 import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
@@ -67,17 +68,7 @@ export function SavedJobsView() {
           </Button>
         }
       />
-      {error ? (
-        <Empty className="min-h-72 border bg-card">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <CircleAlert />
-            </EmptyMedia>
-            <EmptyTitle>Unable to load saved jobs</EmptyTitle>
-            <EmptyDescription>{error}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : null}
+      {error ? <PageEmptyState title="Unable to load saved jobs" description={error} /> : null}
       {loading ? (
         <div className="space-y-3">
           <Skeleton className="h-32" />
