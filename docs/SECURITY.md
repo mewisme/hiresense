@@ -17,16 +17,9 @@ Exceptions must be narrow, attributable to a specific advisory, and removed as s
 - Fix constraint: the patched package starts at `deepmerge-ts@8`, while the supported Prisma release pins major 7 exactly.
 - Handling: ignored by pnpm audit via `pnpm-workspace.yaml`; do not force the unsupported major override. Re-check whenever Prisma is upgraded.
 
-### `PYSEC-2026-139` — PyTorch 2.10
+### PyTorch security baseline
 
-- No fixed PyTorch release is currently declared by the advisory.
-- Handling: `uv audit --ignore-until-fixed` keeps the exception valid only while no fix exists. Once the advisory gains a fixed release, the audit fails again and requires review.
-
-### `GHSA-rrmf-rvhw-rf47` — PyTorch JIT
-
-- Exposure: the HireSense AI service does not use `torch.jit.script`/TorchScript on request-controlled models or inputs.
-- Fix constraint: the advisory is fixed in PyTorch 2.13, but the project CUDA deployment profile currently uses the official `cu128` channel, which does not provide PyTorch 2.13. Moving CUDA channels is a runtime/GPU compatibility change and must be validated separately.
-- Handling: explicitly ignored by the AI audit until the CUDA runtime profile can move to a fixed supported PyTorch build. Re-check on every PyTorch/CUDA profile upgrade.
+HireSense pins PyTorch 2.13.0 for both CPU and CUDA 13.2 builds. This removes the previous `PYSEC-2026-139` and `GHSA-rrmf-rvhw-rf47` exceptions because both advisories affect older PyTorch releases. Do not reintroduce audit ignores for these advisories.
 
 ## Dependency overrides
 

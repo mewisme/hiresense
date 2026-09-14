@@ -18,8 +18,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-cpu = ["torch==2.10.0"]
-cuda = ["torch==2.10.0"]
+cpu = ["torch==2.13.0"]
+cuda = ["torch==2.13.0"]
 
 [tool.uv]
 conflicts = [
@@ -32,7 +32,7 @@ conflicts = [
 [tool.uv.sources]
 torch = [
     { index = "pytorch-cpu", extra = "cpu" },
-    { index = "pytorch-cu128", extra = "cuda" },
+    { index = "pytorch-cu132", extra = "cuda" },
 ]
 
 [[tool.uv.index]]
@@ -41,6 +41,6 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [[tool.uv.index]]
-name = "pytorch-cu128"
-url = "https://download.pytorch.org/whl/cu128"
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
 explicit = true

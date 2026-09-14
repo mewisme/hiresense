@@ -45,7 +45,7 @@ EMBEDDING_MAX_LENGTH=8192
 EMBEDDING_OUTPUT_DIMENSION=1024
 ```
 
-Windows development resolves the CPU PyTorch wheel. Linux production resolves the CUDA 12.8 PyTorch wheel from the official PyTorch index; the same Linux image can still run with `EMBEDDING_DEVICE=cpu` as a degraded fallback. `compose.gpu.yaml` requests the NVIDIA GPU and defaults to eager CUDA/float16 loading.
+Windows development resolves the CPU PyTorch 2.13 wheel. Linux production resolves the CUDA 13.2 PyTorch 2.13 wheel from the official PyTorch index; the same Linux image can still run with `EMBEDDING_DEVICE=cpu` as a degraded fallback. `compose.gpu.yaml` requests the NVIDIA GPU and defaults to eager CUDA/float16 loading.
 
 Real-model integration is opt-in so ordinary CI never downloads model weights:
 

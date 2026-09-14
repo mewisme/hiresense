@@ -131,7 +131,7 @@ pnpm dev:ai                 # FastAPI AI on http://localhost:8000, CPU PyTorch b
 pnpm dev:web                # Next.js web on http://localhost:3000 (HMR)
 ```
 
-The AI dependency lock contains mutually exclusive CPU and CUDA PyTorch variants. Host development and the normal production image use the CPU variant; the GPU override selects the CUDA 12.8 variant without changing the lockfile:
+The AI dependency lock contains mutually exclusive CPU and CUDA PyTorch variants. Host development and the normal production image use the CPU variant; the GPU override selects the CUDA 13.2 variant without changing the lockfile:
 
 ```bash
 docker compose --profile prod up -d --build
