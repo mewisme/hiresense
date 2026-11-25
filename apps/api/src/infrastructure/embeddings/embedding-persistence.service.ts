@@ -1,6 +1,6 @@
 import type { EmbeddingProfileIdentity, EmbeddingTask } from '@hiresense/types';
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
-import { AiClientService } from '../ai/ai-client.service';
+import { AiInferenceService } from '../ai/ai-inference.service';
 import { EmbeddingRepository } from './embedding.repository';
 import {
   embeddingIdentityHash,
@@ -9,6 +9,7 @@ import {
   type EmbeddingRecordRef,
   type EmbeddingUnit,
   type PersistEmbeddingWithOwnerInput,
+  type RecommendationEmbeddingCandidate,
 } from './embedding.types';
 
 const EMBEDDING_REQUEST_BATCH_SIZE = 32;
@@ -21,12 +22,35 @@ export interface EmbeddingUnitWithOwner {
 @Injectable()
 export class EmbeddingPersistenceService {
   constructor(
-    private readonly aiClient: AiClientService,
+    private readonly aiClient: AiInferenceService,
     private readonly repository: EmbeddingRepository,
   ) {}
 
   async getProfile(): Promise<EmbeddingProfileIdentity> {
     return this.aiClient.getEmbeddingProfile();
+  }
+
+  async prepareProfile(): Promise<EmbeddingProfileIdentity> {
+    const profile = await this.aiClient.getEmbeddingProfile(undefined, true);
+    if (profile.outputDimension !== 1024)
+      throw new InternalServerErrorException(
+        'Recommendation embeddings require dimension 1024',
+      );
+    return profile;
+  }
+
+  findRecommendationNeighbors(
+    queryId: bigint,
+    candidates: readonly RecommendationEmbeddingCandidate[],
+    profile: EmbeddingProfileIdentity,
+    limit = 50,
+  ) {
+    return this.repository.findRecommendationNeighbors(
+      queryId,
+      candidates,
+      profile,
+      limit,
+    );
   }
 
   async ensure(

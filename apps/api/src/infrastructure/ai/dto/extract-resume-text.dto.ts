@@ -1,3 +1,5 @@
+import type { ResumeTextPageSpan } from '@hiresense/types';
+
 export interface ExtractResumeTextInput {
   file: Buffer;
   filename: string;
@@ -9,4 +11,6 @@ export interface ExtractResumeTextResponse {
   pageCount: number;
   textLength: number;
   warnings: string[];
+  pages: ResumeTextPageSpan[];
+  links: string[];
 }

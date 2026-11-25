@@ -74,6 +74,23 @@ class AiMetrics:
             "Whether the embedding model is currently loaded and warm.",
             registry=self.registry,
         )
+        self.llm_load_duration = Histogram(
+            "hiresense_ai_llm_load_duration_seconds",
+            "LLM cold-load latency in seconds.",
+            ("result",),
+            buckets=_LATENCY_BUCKETS_SECONDS,
+            registry=self.registry,
+        )
+        self.llm_runtime_ready = Gauge(
+            "hiresense_ai_llm_runtime_ready",
+            "Whether the LLM runtime can currently serve requests.",
+            registry=self.registry,
+        )
+        self.llm_model_loaded = Gauge(
+            "hiresense_ai_llm_model_loaded",
+            "Whether the LLM model is currently loaded and warm.",
+            registry=self.registry,
+        )
 
     @contextmanager
     def measure_parser(self, operation: str) -> Iterator[None]:
@@ -108,9 +125,15 @@ class AiMetrics:
         self.embedding_runtime_ready.set(1 if ready else 0)
         self.embedding_model_loaded.set(1 if model_loaded else 0)
 
+    def observe_llm_load(self, duration_seconds: float, result: str) -> None:
+        self.llm_load_duration.labels(result=result).observe(duration_seconds)
+
+    def set_llm_runtime_state(self, *, ready: bool, model_loaded: bool) -> None:
+        self.llm_runtime_ready.set(1 if ready else 0)
+        self.llm_model_loaded.set(1 if model_loaded else 0)
+
     def render(self) -> bytes:
         return generate_latest(self.registry)
 
 
-ai_metrics = AiMetrics()
 metrics_content_type = CONTENT_TYPE_LATEST

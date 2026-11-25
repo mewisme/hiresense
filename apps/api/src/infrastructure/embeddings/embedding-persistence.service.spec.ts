@@ -1,6 +1,6 @@
 import type { EmbeddingProfileIdentity } from '@hiresense/types';
 import { describe, expect, it, jest } from '@jest/globals';
-import { AiClientService } from '../ai/ai-client.service';
+import { AiInferenceService } from '../ai/ai-inference.service';
 import { EmbeddingPersistenceService } from './embedding-persistence.service';
 import { EmbeddingRepository } from './embedding.repository';
 import { embeddingIdentityHash, sha256 } from './embedding.types';
@@ -82,7 +82,7 @@ function createService(existing: ReturnType<typeof record>[] = []) {
     ) => entries.map(({ item }, index) => ({ id: `batch-${index}`, ...item })),
   );
   const service = new EmbeddingPersistenceService(
-    { embed, getEmbeddingProfile } as unknown as AiClientService,
+    { embed, getEmbeddingProfile } as unknown as AiInferenceService,
     {
       findCurrentByIdentityHashes,
       persist,
@@ -99,6 +99,52 @@ function createService(existing: ReturnType<typeof record>[] = []) {
 }
 
 describe('EmbeddingPersistenceService', () => {
+  it('prepares actual loaded identity without consulting metadata-only identity', async () => {
+    const actual = { ...profile, outputDimension: 1024, device: 'cuda' };
+    const getEmbeddingProfile = jest.fn(async () => actual);
+    const service = new EmbeddingPersistenceService(
+      {
+        getEmbeddingProfile,
+      } as unknown as AiInferenceService,
+      {} as EmbeddingRepository,
+    );
+    await expect(service.prepareProfile()).resolves.toBe(actual);
+    expect(getEmbeddingProfile).toHaveBeenCalledWith(undefined, true);
+  });
+
+  it('rejects a loaded profile incompatible with the fixed vector dimension', async () => {
+    const service = new EmbeddingPersistenceService(
+      {
+        getEmbeddingProfile: async () => profile,
+      } as unknown as AiInferenceService,
+      {} as EmbeddingRepository,
+    );
+    await expect(service.prepareProfile()).rejects.toThrow('dimension 1024');
+  });
+
+  it('keys vectors by all actual profile compatibility fields', () => {
+    const base = embeddingIdentityHash(
+      owner,
+      units[0]!,
+      'retrieval_query',
+      profile,
+    );
+    for (const change of [
+      { device: 'cuda' },
+      { dtype: 'float16' },
+      { maxLength: 512 },
+      { outputDimension: 1024 },
+      { normalized: false },
+    ]) {
+      expect(
+        embeddingIdentityHash(owner, units[0]!, 'retrieval_query', {
+          ...profile,
+          ...change,
+        }),
+      ).not.toBe(base);
+    }
+  });
+
   it('reuses current vectors without invoking the model', async () => {
     const { service, embed, persist } = createService([record(0), record(1)]);
     await expect(

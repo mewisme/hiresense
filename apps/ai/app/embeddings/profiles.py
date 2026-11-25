@@ -141,7 +141,9 @@ def resolve_embedding_profile(settings: EmbeddingSettings) -> ResolvedEmbeddingP
 
     profile = replace(known, revision=revision)
     return ResolvedEmbeddingProfile(
-        provider=settings.provider,
+        provider="sentence-transformers"
+        if settings.provider == "auto"
+        else settings.provider,
         model=profile.model,
         revision=revision,
         device=settings.device,

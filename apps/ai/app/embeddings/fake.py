@@ -8,6 +8,9 @@ class FakeEmbeddingProvider:
     def load(self) -> None:
         return None
 
+    def close(self) -> None:
+        return None
+
     def encode(
         self,
         texts: list[str],

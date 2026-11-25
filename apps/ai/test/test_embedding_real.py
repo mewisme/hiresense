@@ -7,19 +7,22 @@ from app.embeddings.runtime import EmbeddingRuntime
 
 
 @skipUnless(
-    os.getenv("HIRESENSE_REAL_MODEL_TESTS") == "1",
-    "set HIRESENSE_REAL_MODEL_TESTS=1 to run real embedding integration tests",
+    os.getenv("AI_TEST_REAL_MODELS") == "1",
+    "set AI_TEST_REAL_MODELS=1 to run real embedding integration tests",
 )
 class RealEmbeddingIntegrationTests(IsolatedAsyncioTestCase):
     async def test_configured_model_returns_normalized_multilingual_vectors(self):
         runtime = EmbeddingRuntime(EmbeddingSettings(enabled=True, eager_load=False))
-        result = await runtime.embed(
-            [
-                "Backend engineer experienced with PostgreSQL and distributed systems.",
-                "Kỹ sư backend có kinh nghiệm PostgreSQL và hệ thống phân tán.",
-            ],
-            "retrieval_document",
-        )
+        try:
+            result = await runtime.embed(
+                [
+                    "Backend engineer experienced with PostgreSQL and distributed systems.",
+                    "Kỹ sư backend có kinh nghiệm PostgreSQL và hệ thống phân tán.",
+                ],
+                "retrieval_document",
+            )
+        finally:
+            await runtime.aclose()
 
         self.assertEqual(len(result.vectors), 2)
         self.assertEqual(len(result.vectors[0]), result.profile.output_dimension)

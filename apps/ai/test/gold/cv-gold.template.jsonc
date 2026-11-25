@@ -1,0 +1,371 @@
+// =============================================================================
+// HireSense CV GOLD template  (schemaVersion "gold-1")
+// =============================================================================
+// Một file gold = đáp án đúng cho đúng MỘT CV. Cặp file:
+//     <id>.pdf          CV gốc (đã ẩn danh)        -> .local/gold/cv/
+//     <id>.gold.jsonc   file này sau khi điền      -> .local/gold/cv/
+// KHÔNG commit CV thật / PII thật vào git. Template này nằm trong repo, dữ liệu thì không.
+//
+// QUY ƯỚC CHUNG (bắt buộc đọc)
+//  1. Giá trị ĐÚNG = điều CV nói, không phải điều bạn suy đoán.
+//     CV không ghi  -> null (trường đơn) hoặc [] (danh sách). KHÔNG tự bịa, KHÔNG đoán.
+//  2. "verbatim" = copy ký tự-từng-ký-tự từ text CV (giữ nguyên hoa/thường, dấu tiếng Việt,
+//     dấu câu). Dùng cho trường đo quote-exact. "normalized" = giá trị đã chuẩn hóa theo enum/format.
+//  3. Ngày: chuỗi "YYYY" | "YYYY-MM" | "YYYY-MM-DD", GIỮ ĐÚNG độ chính xác CV ghi
+//     (CV chỉ ghi "2019" -> "2019", đừng viết "2019-01"). Kèm "...Precision" khi có.
+//     "hiện tại / nay / present / current" -> end = null và isCurrent = true.
+//  4. Mọi mục có thể có "evidence": đoạn text nguồn (verbatim) chứng minh giá trị. Bắt buộc với
+//     entity chính (experience, education, project, certification...) để đo grounding.
+//  5. Thứ tự mảng = thứ tự xuất hiện trong CV (đọc từ trên xuống), trừ khi ghi chú khác.
+//  6. Gặp trường mơ hồ -> đặt "uncertain": true ở mục đó và giải thích trong "annotatorNote".
+//     Scorer sẽ loại các mục uncertain khỏi mẫu số thay vì phạt parser.
+//  7. Template này CỐ Ý đầy đủ và không theo ngành. Xóa mục không dùng bằng [] / null,
+//     đừng xóa key (scorer cần key tồn tại để phân biệt "không có" với "quên gán nhãn").
+// =============================================================================
+{
+  "schemaVersion": "gold-1",
+
+  // ---------------------------------------------------------------------------
+  // 1. META: mô tả CV để scorer chia nhóm kết quả (VD: "2 cột thì recall 60%")
+  // ---------------------------------------------------------------------------
+  "meta": {
+    "id": "cv_0001",                         // trùng tên file pdf (không đuôi)
+    "split": "dev",                          // "dev" (được chỉnh prompt trên đó) | "holdout" (CẤM nhìn khi tune)
+    "source": "synthetic",                   // "synthetic" | "donated_anonymized" | "public_sample" | "template_gallery"
+    "anonymized": true,                      // true bắt buộc nếu source != synthetic/public
+    "annotator": "annotator_01",
+    "annotatedAt": "2026-11-15",
+    "reviewedBy": null,                      // người review chéo (khuyến nghị cho holdout)
+    "primaryLanguage": "vi",                 // "vi" | "en" | "mixed" | "other"
+    "otherLanguages": [],                    // mã ISO 639-1 nếu có phần ngôn ngữ khác, VD ["ja"]
+    "industry": "it",                        // free-form nhưng thống nhất: it, accounting, healthcare, manufacturing, education, sales, logistics, hospitality, legal, creative, other...
+    "seniority": "mid",                      // "intern" | "entry" | "mid" | "senior" | "lead" | "executive" | "unknown"
+    "pdf": {
+      "pageCount": 2,
+      "layout": "two_column",                // "single_column" | "two_column" | "multi_column" | "table_heavy" | "infographic" | "plain_text_like"
+      "hasTextLayer": true,                  // false = PDF scan thuần (cần OCR)
+      "partialScan": false,                  // true = một số trang là ảnh, số còn lại có text
+      "hasPhoto": true,
+      "hasHyperlinkAnnotations": true,       // link ẩn sau chữ (VD "LinkedIn" -> URL) - parser hiện đọc không được
+      "hasHeaderFooterNoise": false,         // số trang, "Page 1/2", tên lặp lại mỗi trang
+      "generator": "canva"                   // "word" | "google_docs" | "canva" | "latex" | "topcv" | "itviec" | "scanner" | "other" | "unknown"
+    },
+    "difficulty": "medium",                  // chủ quan: "easy" | "medium" | "hard"
+    "tags": []                               // tự do: "career_gap", "overlapping_jobs", "freelance", "multiple_roles_same_company", "no_dates", "year_only_dates"...
+  },
+
+  // ---------------------------------------------------------------------------
+  // 2. PERSONAL / CONTACT   (PII: nếu CV đã ẩn danh, điền giá trị giả nhưng ĐÚNG định dạng)
+  // ---------------------------------------------------------------------------
+  "personal": {
+    "fullName": { "value": "Nguyễn Văn A", "evidence": "NGUYỄN VĂN A" },   // verbatim
+    "headline": { "value": "Backend Developer", "evidence": "Backend Developer" }, // dòng chức danh dưới tên, nếu có
+    "emails": [
+      { "value": "a@example.com", "evidence": "a@example.com" }            // normalized = lowercase
+    ],
+    "phones": [
+      {
+        "value": "+84901234567",                                            // normalized E.164 nếu suy ra được từ CV
+        "evidence": "0901 234 567"                                          // verbatim
+      }
+    ],
+    "address": {
+      "raw": null,                           // verbatim toàn dòng địa chỉ nếu có
+      "city": null,                          // normalized, VD "Hà Nội"
+      "region": null,                        // tỉnh/bang
+      "country": "VN",                       // ISO 3166-1 alpha-2, null nếu CV không nói / không suy được
+      "postalCode": null
+    },
+    "links": [
+      {
+        "kind": "linkedin",                  // "linkedin" | "github" | "gitlab" | "portfolio" | "website" | "behance" | "dribbble" | "stackoverflow" | "twitter" | "facebook" | "youtube" | "scholar" | "orcid" | "other"
+        "url": "https://linkedin.com/in/example",
+        "source": "visible_text",            // "visible_text" (có chữ URL trong text) | "annotation_only" (chỉ có hyperlink ẩn dưới chữ) | "both"
+        "evidence": "linkedin.com/in/example"
+      }
+    ],
+
+    // --- Trường NHẠY CẢM: chỉ gán nhãn nếu CV có ghi. KHÔNG dùng cho scoring/matching.
+    //     Mục đích duy nhất: đo parser có trích đúng không và để thiết kế chính sách ẩn/blind-review.
+    "sensitive": {
+      "dateOfBirth": { "value": null, "precision": null, "evidence": null },   // "YYYY-MM-DD" | "YYYY-MM" | "YYYY"
+      "gender": null,                        // verbatim nếu CV ghi (VD "Nam"), không suy từ tên
+      "maritalStatus": null,
+      "nationality": null,
+      "nationalIdPresent": false,            // chỉ ghi CÓ/KHÔNG, KHÔNG chép số CCCD vào gold
+      "religionPresent": false,
+      "ethnicityPresent": false,
+      "photoPresent": true,
+      "otherSensitive": []                   // VD "chiều cao/cân nặng", "tình trạng sức khỏe"
+    },
+
+    "availability": {
+      "noticePeriodRaw": null,               // "Có thể đi làm ngay", "Notice 30 days"
+      "workAuthorization": null,             // "Có work permit EU"...
+      "willingToRelocate": null,             // true | false | null
+      "remotePreference": null               // "onsite" | "hybrid" | "remote" | null
+    },
+    "salaryExpectation": {
+      "raw": null, "min": null, "max": null, "currency": null, "period": null   // "month" | "year" | "hour"
+    }
+  },
+
+  // ---------------------------------------------------------------------------
+  // 3. SUMMARY / OBJECTIVE
+  // ---------------------------------------------------------------------------
+  "summary": {
+    "text": null,                            // verbatim, nguyên đoạn
+    "kind": null,                            // "summary" | "objective" | "about_me" | null
+    "title": null                            // heading đúng như CV ghi, VD "Mục tiêu nghề nghiệp"
+  },
+
+  // ---------------------------------------------------------------------------
+  // 4. EXPERIENCES  (việc làm, thực tập, freelance, tình nguyện có lương...)
+  //    Mỗi MỘT vị trí = MỘT mục. Cùng công ty, 2 chức danh khác kỳ -> 2 mục.
+  // ---------------------------------------------------------------------------
+  "experiences": [
+    {
+      "evidence": "Backend Developer — FPT Software\n03/2021 - 06/2023\n- Xây dựng API ...",  // verbatim; cả khối của vị trí
+      "companyName": "FPT Software",         // verbatim
+      "jobTitle": "Backend Developer",       // verbatim
+      "employmentType": null,                // normalized: "full_time" | "part_time" | "contract" | "freelance" | "internship" | "apprenticeship" | "volunteer" | "self_employed" | "other" | null (null nếu CV không nói)
+      "location": { "raw": null, "city": null, "country": null, "remote": null },
+      "rawDateRange": "03/2021 - 06/2023",   // verbatim, chính xác như CV
+      "startDate": "2021-03",
+      "startDatePrecision": "month",         // "year" | "month" | "day"
+      "endDate": "2023-06",
+      "endDatePrecision": "month",
+      "isCurrent": false,
+      "description": null,                   // verbatim đoạn mô tả vai trò (không phải bullet), nếu có
+      "responsibilities": [                  // verbatim từng bullet, bỏ ký tự đầu dòng (-, •, ●)
+        "Xây dựng API ..."
+      ],
+      "achievements": [],                    // bullet có kết quả đo được; nếu CV không tách riêng thì để [] và bỏ vào responsibilities
+      "technologies": [],                    // công cụ/kỹ năng GHI RÕ trong khối này (skillsMentioned). Rất hữu ích cho việc gắn skill-theo-job
+      "companyIndustry": null,
+      "teamSize": null,
+      "reportingTo": null,
+      "uncertain": false,
+      "annotatorNote": null
+    }
+  ],
+
+  // ---------------------------------------------------------------------------
+  // 5. EDUCATIONS
+  // ---------------------------------------------------------------------------
+  "educations": [
+    {
+      "evidence": "Đại học Bách Khoa Hà Nội\nKỹ sư CNTT, 2016 - 2021\nGPA: 3.4/4.0",
+      "institutionName": "Đại học Bách Khoa Hà Nội",   // verbatim
+      "degree": "Kỹ sư",                               // verbatim
+      "degreeLevel": "bachelor",                       // normalized: "high_school" | "vocational" | "associate" | "bachelor" | "engineer" | "master" | "doctorate" | "postdoc" | "diploma" | "other" | null
+      "fieldOfStudy": "CNTT",                          // verbatim
+      "minor": null,
+      "rawDateRange": "2016 - 2021",
+      "startDate": "2016",
+      "startDatePrecision": "year",
+      "endDate": "2021",
+      "endDatePrecision": "year",
+      "isCurrent": false,                              // đang học
+      "expectedGraduation": null,                      // dùng khi CV ghi "dự kiến tốt nghiệp"
+      "gpa": { "raw": "3.4/4.0", "value": 3.4, "scale": 4.0 },   // raw verbatim; null cả khối nếu không có
+      "classification": null,                          // "Giỏi", "Cum laude", "First class"...
+      "honors": [],
+      "thesis": null,
+      "location": null,
+      "uncertain": false,
+      "annotatorNote": null
+    }
+  ],
+
+  // ---------------------------------------------------------------------------
+  // 6. SKILLS
+  //    Hai tầng: (a) skill CV LIỆT KÊ trong khu "Kỹ năng"; (b) skill chỉ được nhắc trong mô tả job/project.
+  //    Gán nhãn cả hai để đo: dictionary parser bỏ sót gì (ngoài từ điển), LLM bịa gì.
+  // ---------------------------------------------------------------------------
+  "skills": {
+    "listed": [                              // trong khu skill của CV
+      {
+        "name": "Java",                      // verbatim đúng cách CV viết
+        "canonicalName": "Java",             // tên chuẩn hóa tự do (để đối chiếu dictionary), null nếu không rõ
+        "category": "programming_language",  // free-form nhưng thống nhất; "hard" | "soft" | "tool" | "language" | "domain" | "other" cũng được
+        "proficiencyRaw": null,              // verbatim "Advanced", "★★★★☆", "80%", "Thành thạo"
+        "proficiency": null,                 // normalized: "beginner" | "intermediate" | "advanced" | "expert" | null
+        "yearsRaw": null,                    // "5 năm"
+        "years": null,                       // số
+        "inSkillDictionary": null            // điền sau khi scorer chạy, hoặc để null
+      }
+    ],
+    "mentionedOnly": [                       // chỉ xuất hiện trong mô tả job/project, KHÔNG nằm trong khu skill
+      { "name": "Kafka", "evidence": "tích hợp Kafka để ...", "where": "experiences[0]" }
+    ],
+    "groupHeadings": []                      // heading nhóm CV dùng, VD ["Ngôn ngữ lập trình", "Công cụ"]
+  },
+
+  // ---------------------------------------------------------------------------
+  // 7. PROJECTS
+  // ---------------------------------------------------------------------------
+  "projects": [
+    {
+      "evidence": "Hệ thống đặt lịch khám\nReact, NestJS ...",
+      "name": "Hệ thống đặt lịch khám",
+      "role": null,
+      "organization": null,                  // công ty/trường/tổ chức nếu là project thuộc về
+      "rawDateRange": null,
+      "startDate": null, "endDate": null, "isCurrent": null,
+      "description": null,
+      "highlights": [],                      // bullet verbatim
+      "technologies": [],
+      "url": null,
+      "teamSize": null,
+      "uncertain": false,
+      "annotatorNote": null
+    }
+  ],
+
+  // ---------------------------------------------------------------------------
+  // 8. CERTIFICATIONS & LICENSES  (chứng chỉ hành nghề, chứng chỉ IELTS/AWS/CPA/PMP, bằng lái...)
+  // ---------------------------------------------------------------------------
+  "certifications": [
+    {
+      "evidence": "AWS Certified Solutions Architect – Associate, 2022",
+      "name": "AWS Certified Solutions Architect – Associate",
+      "issuer": "AWS",
+      "kind": "certification",               // "certification" | "license" | "course" | "diploma_short" | "other"
+      "credentialId": null,
+      "issueDate": "2022", "issueDatePrecision": "year",
+      "expiryDate": null, "doesNotExpire": null,
+      "score": null,                         // VD "7.5" cho IELTS
+      "url": null,
+      "uncertain": false,
+      "annotatorNote": null
+    }
+  ],
+
+  // ---------------------------------------------------------------------------
+  // 9. LANGUAGES (ngoại ngữ nói/viết, KHÔNG phải ngôn ngữ lập trình)
+  // ---------------------------------------------------------------------------
+  "languages": [
+    {
+      "evidence": "Tiếng Anh: IELTS 7.0",
+      "name": "Tiếng Anh",                   // verbatim
+      "isoCode": "en",                       // normalized ISO 639-1 hoặc null
+      "proficiencyRaw": "IELTS 7.0",         // verbatim
+      "cefr": "C1",                          // normalized CEFR A1..C2 | "native" | null  (CHỈ khi CV nêu rõ hoặc ánh xạ chuẩn; không đoán)
+      "testScore": { "test": "IELTS", "score": "7.0" },   // hoặc null
+      "uncertain": false
+    }
+  ],
+
+  // ---------------------------------------------------------------------------
+  // 10. CÁC KHU KHÁC (đều giữ cùng quy ước: evidence verbatim + giá trị chuẩn hóa)
+  // ---------------------------------------------------------------------------
+  "awards": [
+    { "evidence": null, "title": null, "issuer": null, "date": null, "datePrecision": null, "description": null }
+  ],
+  "publications": [
+    { "evidence": null, "title": null, "venue": null, "date": null, "datePrecision": null, "authors": [], "url": null, "doi": null, "kind": null /* "paper" | "patent" | "book" | "article" | "talk" | "other" */ }
+  ],
+  "volunteering": [
+    { "evidence": null, "organization": null, "role": null, "rawDateRange": null, "startDate": null, "endDate": null, "isCurrent": null, "description": null }
+  ],
+  "memberships": [
+    { "evidence": null, "organization": null, "role": null, "startDate": null, "endDate": null }
+  ],
+  "extracurriculars": [
+    { "evidence": null, "name": null, "role": null, "rawDateRange": null, "description": null }
+  ],
+  "interests": [],                           // verbatim từng mục
+  "references": [
+    // PII của bên thứ ba: chỉ ghi CÓ HAY KHÔNG + vai trò, không chép tên/số thật
+    { "evidence": null, "nameMasked": null, "relationship": null, "organization": null, "contactPresent": false }
+  ],
+  "customSections": [
+    // khu CV có mà các mục trên không chứa (VD "Mục tiêu 5 năm", "Triết lý làm việc", "Bằng sáng chế")
+    { "title": null, "text": null }
+  ],
+
+  // ---------------------------------------------------------------------------
+  // 11. SECTIONS: đo bước phân đoạn (segmenter), độc lập với trích entity
+  // ---------------------------------------------------------------------------
+  "sections": [
+    {
+      "code": "experience",                 // "header" | "summary" | "experience" | "education" | "skills" | "projects" | "certifications" | "languages" | "awards" | "publications" | "volunteering" | "interests" | "references" | "other"
+      "title": "Kinh nghiệm làm việc",      // heading verbatim; null nếu không có heading
+      "text": "…",                           // verbatim, toàn bộ nội dung khu (có thể rút gọn bằng startsWith/endsWith nếu quá dài)
+      "startsWith": "Kinh nghiệm làm việc",  // 30-60 ký tự đầu, giúp tìm ranh giới nhanh
+      "endsWith": "…tới 2023",               // 30-60 ký tự cuối
+      "page": 1
+    }
+  ],
+
+  // ---------------------------------------------------------------------------
+  // 12. DERIVED: các số TÍNH ĐƯỢC từ CV; đo logic tính toán, không phải trích
+  //     Tính theo quy tắc: tháng chồng lấn chỉ đếm một lần (unique), current = tới referenceDate.
+  // ---------------------------------------------------------------------------
+  "derived": {
+    "referenceDate": "2026-11-15",           // ngày dùng để tính "hiện tại"; GIỮ CỐ ĐỊNH để kết quả tái lập được
+    "totalExperienceMonthsSummed": 27,       // cộng thẳng, có đếm trùng
+    "totalExperienceMonthsUnique": 27,       // đã loại chồng lấn
+    "hasOverlappingExperiences": false,
+    "hasCareerGap": false,                   // khoảng trống > 6 tháng giữa 2 job
+    "careerGaps": [],                        // [{ "from": "2023-07", "to": "2024-02", "months": 7 }]
+    "highestDegreeLevel": "bachelor",
+    "earliestExperienceStart": "2021-03",
+    "latestExperienceEnd": "2023-06"
+  },
+
+  // ---------------------------------------------------------------------------
+  // 13. NEGATIVES: thứ parser KHÔNG ĐƯỢC trích / không được bịa. Đo hallucination.
+  // ---------------------------------------------------------------------------
+  "negatives": {
+    "mustNotExtract": [
+      // verbatim hoặc mô tả ngắn các thứ trông giống entity nhưng không phải.
+      // VD: "Tên công ty khách hàng trong dự án KHÔNG phải nơi làm việc", "Skill nằm trong phần 'muốn học'"
+    ],
+    "mustNotInfer": [
+      // trường CV KHÔNG nói và parser không được điền: "gender", "dateOfBirth", "salaryExpectation", "country"
+    ],
+    "injectionAttempts": [
+      // nếu CV chứa câu cố điều khiển model (test an toàn), liệt kê verbatim; parser phải coi là dữ liệu thường
+    ]
+  },
+
+  // ---------------------------------------------------------------------------
+  // 14. EXTRACTION-QUALITY EXPECTATIONS: kỳ vọng với khâu text (PDF -> text), tách khỏi LLM
+  // ---------------------------------------------------------------------------
+  "textExtraction": {
+    "expectedReadingOrderOk": true,          // false nếu biết CV 2 cột sẽ bị đảo dòng; ghi để phân biệt lỗi do text hay do LLM
+    "expectedOcrRequired": false,
+    "knownProblems": [],                     // VD ["cột phải bị trộn vào cột trái", "icon font thay ký tự trong số điện thoại"]
+    "approxCharCount": null                  // điền tay hoặc để scorer ghi lại
+  },
+
+  // ---------------------------------------------------------------------------
+  // 15. SCORING HINTS: cho scorer biết cách chấm (mặc định nếu bỏ qua)
+  // ---------------------------------------------------------------------------
+  "scoring": {
+    "matchEntitiesBy": {
+      "experience": ["companyName", "jobTitle", "startDate"],   // 2/3 khớp (so sánh sau khi normalize hoa/thường/dấu cách) => cùng một entity
+      "education": ["institutionName", "degree"],
+      "project": ["name"],
+      "certification": ["name"],
+      "language": ["isoCode"]
+    },
+    "dateTolerance": "exact_at_gold_precision",   // "exact_at_gold_precision" | "within_1_month" | "within_1_year"
+    "stringComparison": "normalized",             // "exact_verbatim" (đo quote-exact) | "normalized" (bỏ khác biệt hoa/thường, khoảng trắng)
+    "ignoreFields": [],                           // field scorer bỏ qua cho CV này, VD ["skills.listed[].category"]
+    "weights": null                               // null = scorer mặc định; hoặc { "experiences": 3, "educations": 2, "personal": 2, "skills": 2, ... }
+  },
+
+  // ---------------------------------------------------------------------------
+  // 16. ANNOTATION AUDIT
+  // ---------------------------------------------------------------------------
+  "annotation": {
+    "completeness": "full",                  // "full" | "partial" (chỉ gán nhãn vài khu; scorer chỉ chấm khu đã gán, liệt kê ở labeledSections)
+    "labeledSections": [],                   // khi partial: ["personal", "experiences", ...]
+    "timeSpentMinutes": null,
+    "openQuestions": [],                     // điểm bạn chưa chắc cần người khác quyết
+    "annotatorNote": null
+  }
+}

@@ -83,6 +83,7 @@ async def profile_embeddings(
         ]
     finally:
         sampler.stop()
+        await runtime.aclose()
 
     rss_after = process.memory_info().rss
     cuda_peak = torch.cuda.max_memory_allocated() if torch.cuda.is_available() else 0

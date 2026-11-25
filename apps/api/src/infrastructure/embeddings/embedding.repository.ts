@@ -4,10 +4,12 @@ import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import { MetricsService } from '../metrics/metrics.service';
 import type {
+  EmbeddingAnnNeighbor,
   EmbeddingDocumentSimilarity,
   EmbeddingOwner,
   EmbeddingRecordRef,
   EmbeddingSimilarityMatch,
+  RecommendationEmbeddingCandidate,
   PersistEmbeddingInput,
   PersistEmbeddingWithOwnerInput,
 } from './embedding.types';
@@ -84,14 +86,15 @@ export class EmbeddingRepository {
             const rows = await tx.$queryRaw<EmbeddingRecordRef[]>(Prisma.sql`
               INSERT INTO embedding_records (
                 identity_hash, source_type, resume_parse_run_id, job_version_id, source_key, granularity, source_hash,
-                task, provider, model, revision, device, dtype, dimension, max_length, normalized, config_hash, embedding
+                task, provider, model, revision, device, dtype, dimension, max_length, normalized, config_hash, embedding, pipeline_version_id
               ) VALUES (
                 ${item.identityHash}, ${owner.sourceType},
                 ${owner.resumeParseRunId ?? Prisma.sql`NULL`},
                 ${owner.jobVersionId ?? Prisma.sql`NULL`},
                 ${item.sourceKey}, ${item.granularity}, ${item.sourceHash}, ${task}, ${profile.provider}, ${profile.model},
                 ${profile.revision}, ${profile.device}, ${profile.dtype}, ${profile.outputDimension}, ${profile.maxLength},
-                ${profile.normalized}, ${profile.configHash}, CAST(${vector} AS vector)
+                ${profile.normalized}, ${profile.configHash}, CAST(${vector} AS vector),
+                ${item.pipelineVersionId ?? Prisma.sql`NULL`}
               )
               ON CONFLICT (identity_hash) DO UPDATE SET superseded_at = NULL
               RETURNING id, identity_hash AS "identityHash", source_key AS "sourceKey", source_hash AS "sourceHash"
@@ -219,6 +222,77 @@ export class EmbeddingRepository {
     } finally {
       this.metrics.observeDatabaseQuery(
         'candidate_job_recommendation_similarity',
+        (performance.now() - startedAt) / 1000,
+      );
+    }
+  }
+
+  async findRecommendationNeighbors(
+    queryId: bigint,
+    candidates: readonly RecommendationEmbeddingCandidate[],
+    profile: EmbeddingProfileIdentity,
+    limit = 50,
+  ): Promise<EmbeddingAnnNeighbor[]> {
+    if (profile.outputDimension !== 1024)
+      throw new Error('Recommendation embeddings require dimension 1024');
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50)
+      throw new RangeError(
+        'Recommendation neighbor limit must be between 1 and 50',
+      );
+    if (candidates.length === 0) return [];
+    const startedAt = performance.now();
+    try {
+      return await this.prisma.$queryRaw<EmbeddingAnnNeighbor[]>(Prisma.sql`
+        WITH eligible(job_version_id, source_hash) AS (
+          SELECT DISTINCT * FROM (VALUES ${Prisma.join(
+            candidates.map(
+              ({ jobVersionId, sourceHash }) =>
+                Prisma.sql`(${jobVersionId}::bigint, ${sourceHash}::text)`,
+            ),
+          )}) AS candidate(job_version_id, source_hash)
+        ), query AS MATERIALIZED (
+          SELECT embedding FROM embedding_records
+          WHERE id = ${queryId}
+            AND superseded_at IS NULL
+            AND source_type = 'RESUME_PARSE_RUN'
+            AND resume_parse_run_id IS NOT NULL AND job_version_id IS NULL
+            AND source_key = 'recommendation:resume-context:v2'
+            AND granularity = 'RECOMMENDATION_CONTEXT'
+            AND task = 'retrieval_query'
+            AND provider = ${profile.provider} AND model = ${profile.model}
+            AND revision = ${profile.revision} AND config_hash = ${profile.configHash}
+            AND device = ${profile.device} AND dtype = ${profile.dtype}
+            AND dimension = ${profile.outputDimension}
+            AND max_length = ${profile.maxLength} AND normalized = ${profile.normalized}
+        ), documents AS MATERIALIZED (
+          SELECT DISTINCT ON (d.job_version_id)
+            d.job_version_id, d.id, d.embedding, v.published_at
+          FROM eligible e
+          JOIN embedding_records d
+            ON d.job_version_id = e.job_version_id AND d.source_hash = e.source_hash
+          JOIN job_versions v ON v.id = d.job_version_id
+          WHERE d.superseded_at IS NULL
+            AND d.source_type = 'JOB_VERSION'
+            AND d.resume_parse_run_id IS NULL
+            AND d.source_key = 'recommendation:job-context:v2'
+            AND d.granularity = 'RECOMMENDATION_CONTEXT'
+            AND d.task = 'retrieval_document'
+            AND d.provider = ${profile.provider} AND d.model = ${profile.model}
+            AND d.revision = ${profile.revision} AND d.config_hash = ${profile.configHash}
+            AND d.device = ${profile.device} AND d.dtype = ${profile.dtype}
+            AND d.dimension = ${profile.outputDimension}
+            AND d.max_length = ${profile.maxLength} AND d.normalized = ${profile.normalized}
+          ORDER BY d.job_version_id, d.id DESC
+        )
+        SELECT d.job_version_id AS "jobVersionId", d.id AS "documentId",
+          GREATEST(-1.0, LEAST(1.0, 1.0 - (q.embedding <=> d.embedding)))::double precision AS similarity
+        FROM documents d CROSS JOIN query q
+        ORDER BY q.embedding <=> d.embedding, d.published_at DESC NULLS LAST, d.job_version_id ASC
+        LIMIT ${limit}
+      `);
+    } finally {
+      this.metrics.observeDatabaseQuery(
+        'recommendation_exact_neighbors',
         (performance.now() - startedAt) / 1000,
       );
     }

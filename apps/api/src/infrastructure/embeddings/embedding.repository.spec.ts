@@ -17,6 +17,27 @@ const profile: EmbeddingProfileIdentity = {
 };
 
 describe('EmbeddingRepository', () => {
+  it('avoids storage for empty eligibility and rejects incompatible requests', async () => {
+    const queryRaw = jest.fn();
+    const repository = new EmbeddingRepository(
+      { $queryRaw: queryRaw } as unknown as PrismaService,
+      {} as MetricsService,
+    );
+    const actual = { ...profile, outputDimension: 1024 };
+    await expect(
+      repository.findRecommendationNeighbors(1n, [], actual),
+    ).resolves.toEqual([]);
+    await expect(
+      repository.findRecommendationNeighbors(1n, [], profile),
+    ).rejects.toThrow('dimension 1024');
+    for (const limit of [0, -1, 51, 1.5, Number.NaN]) {
+      await expect(
+        repository.findRecommendationNeighbors(1n, [], actual, limit),
+      ).rejects.toThrow('limit must be between 1 and 50');
+    }
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
   it('locks the embedding owner before replacing the current record', async () => {
     const record = {
       id: 10n,

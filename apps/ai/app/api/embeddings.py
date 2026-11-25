@@ -2,11 +2,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.embeddings.runtime import (
-    EmbeddingRuntime,
-    EmbeddingRuntimeError,
-    get_embedding_runtime,
-)
+from app.api.dependencies import get_embedding_runtime
+from app.embeddings.runtime import EmbeddingRuntime, EmbeddingRuntimeError
 from app.schemas.embedding import (
     EmbeddingItem,
     EmbeddingProfileIdentity,
@@ -35,13 +32,23 @@ def _profile_identity(runtime: EmbeddingRuntime) -> EmbeddingProfileIdentity:
 @router.get("/profile", response_model=EmbeddingProfileIdentity)
 async def get_embedding_profile(
     runtime: Annotated[EmbeddingRuntime, Depends(get_embedding_runtime)],
+    initialize: bool = False,
 ) -> EmbeddingProfileIdentity:
     try:
+        if initialize:
+            await runtime.initialize()
         return _profile_identity(runtime)
     except EmbeddingRuntimeError as error:
         raise HTTPException(
             status_code=_status_for_error(error.code),
-            detail={"code": error.code, "message": error.message},
+            detail={
+                "code": error.code,
+                "message": (
+                    "Embedding model failed to load"
+                    if error.code == "EMBEDDING_MODEL_LOAD_FAILED"
+                    else error.message
+                ),
+            },
         ) from error
 
 
@@ -85,5 +92,5 @@ def _status_for_error(code: str) -> int:
         "EMBEDDING_CONFIG_INVALID",
         "EMBEDDING_INVALID_OUTPUT",
     }:
-        return status.HTTP_422_UNPROCESSABLE_ENTITY
+        return status.HTTP_422_UNPROCESSABLE_CONTENT
     return status.HTTP_503_SERVICE_UNAVAILABLE

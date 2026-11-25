@@ -28,6 +28,7 @@ export interface PersistEmbeddingInput {
   sourceHash: string;
   granularity: string;
   vector: number[];
+  pipelineVersionId?: bigint | null;
 }
 
 export interface PersistEmbeddingWithOwnerInput {
@@ -45,6 +46,17 @@ export interface EmbeddingDocumentSimilarity {
   documentId: bigint;
   documentSourceKey: string;
   similarity: number;
+}
+
+export interface EmbeddingAnnNeighbor {
+  jobVersionId: bigint;
+  documentId: bigint;
+  similarity: number;
+}
+
+export interface RecommendationEmbeddingCandidate {
+  jobVersionId: bigint;
+  sourceHash: string;
 }
 
 export function sha256(value: string): string {
@@ -71,6 +83,9 @@ export function embeddingIdentityHash(
       profile.provider,
       profile.model,
       profile.revision,
+      profile.device,
+      profile.dtype,
+      profile.maxLength,
       profile.outputDimension,
       profile.normalized ? '1' : '0',
       profile.configHash,
