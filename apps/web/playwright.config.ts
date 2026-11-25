@@ -18,13 +18,19 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: 'pnpm --filter @hiresense/api dev',
+      command: 'pnpm -w dev:api',
       url: 'http://localhost:4000/api/health',
       reuseExistingServer: true,
       timeout: 120_000,
     },
     {
-      command: 'pnpm --filter @hiresense/web dev',
+      command: 'pnpm -w dev:worker',
+      url: 'http://localhost:4100/health',
+      reuseExistingServer: true,
+      timeout: 120_000,
+    },
+    {
+      command: 'pnpm -w dev:web',
       url: 'http://localhost:3000/login',
       reuseExistingServer: true,
       timeout: 120_000,

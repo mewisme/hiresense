@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page, type Route } from '@playwright/test';
+import type { AppWorkspace } from '@hiresense/types';
 
 interface PublicJob {
   id: string;
@@ -21,30 +22,40 @@ interface PublicCompaniesResponse {
 }
 
 interface JobFacets {
-  locations: Array<{ name: string; count: number }>;
+  locations: Array<{ id: string; name: string; count: number }>;
 }
-
 const CANDIDATE_EMAIL = 'candidate@hiresense.life';
 const PASSWORD = 'Password123!';
 const VIEWPORT_WIDTHS = [360, 390, 430, 768, 1024, 1280, 1440, 1600, 1920] as const;
 
-async function seedAuthSession(page: Page, roles: string[], email = CANDIDATE_EMAIL) {
-  await page.addInitScript(
-    ({ sessionEmail, sessionRoles }) => {
-      localStorage.setItem(
-        'hiresense.auth',
-        JSON.stringify({
-          accessToken: 'access-token',
-          refreshToken: 'refresh-token',
-          tokenType: 'Bearer',
-          accessTokenExpiresIn: 900,
-          refreshTokenExpiresIn: 2592000,
-          user: { id: 'user-qa', email: sessionEmail, avatarUrl: null, roles: sessionRoles },
-        }),
-      );
+test.beforeEach(async ({ context }) => {
+  await context.addCookies([
+    {
+      name: 'NEXT_LOCALE',
+      value: 'en',
+      domain: 'localhost',
+      path: '/',
     },
-    { sessionEmail: email, sessionRoles: roles },
-  );
+  ]);
+});
+async function seedAuthSession(
+  page: Page,
+  roles: string[],
+  workspaces: AppWorkspace[],
+  email = CANDIDATE_EMAIL,
+) {
+  await page.route('**/api/auth/me', async (route) => {
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 'user-qa',
+        email,
+        avatarUrl: null,
+        roles,
+        workspaces,
+      }),
+    });
+  });
 }
 
 function captureRuntimeIssues(page: Page) {
@@ -54,7 +65,9 @@ function captureRuntimeIssues(page: Page) {
     const text = message.text();
     if (
       message.type() === 'error' &&
-      !text.includes('Failed to load resource: the server responded with a status of 404')
+      !text.includes('Failed to load resource: the server responded with a status of 404') &&
+      !text.includes('Failed to load resource: the server responded with a status of 401') &&
+      !text.includes('Failed to load resource: the server responded with a status of 429')
     )
       issues.push(`console error: ${text}`);
     if (message.type() === 'warning' && /Base UI:|native\s+<button>|expected a native/i.test(text))
@@ -112,7 +125,7 @@ async function publicFixture(request: APIRequestContext) {
   expect(jobs.items.length).toBeGreaterThan(0);
   expect(companies.items.length).toBeGreaterThan(0);
   expect(facets.locations.length).toBeGreaterThan(0);
-  return { job: jobs.items[0]!, company: companies.items[0]!, location: facets.locations[0]!.name };
+  return { job: jobs.items[0]!, company: companies.items[0]!, location: facets.locations[0]! };
 }
 
 test('public discovery works anonymously on desktop without Base UI warnings', async ({
@@ -142,10 +155,10 @@ test('public discovery works anonymously on desktop without Base UI warnings', a
   await expect(page.getByLabel('Account type')).toHaveCount(0);
   await expect(page.getByLabel('Confirm password')).toBeVisible();
 
-  await page.goto(`/jobs?location=${encodeURIComponent(fixture.location)}`);
+  await page.goto(`/jobs?locationId=${encodeURIComponent(fixture.location.id)}`);
   await expect(page.getByRole('heading', { name: 'Find your next opportunity' })).toBeVisible();
   await expect(page.getByText(/published jobs/)).toBeVisible();
-  await expect(page.getByLabel('Location')).toHaveValue(fixture.location);
+  await expect(page.getByRole('button', { name: 'Location' })).toContainText(fixture.location.name);
   await expectNoHorizontalOverflow(page);
 
   await page.goto(
@@ -183,17 +196,11 @@ test('public discovery works anonymously on desktop without Base UI warnings', a
   await expect(page.getByText(/companies with active jobs/)).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
-  if (fixture.company.headquartersAddress) {
-    const token = fixture.company.headquartersAddress
-      .split(/[ ,]+/)
-      .find((part) => part.length >= 4);
-    if (token) {
-      await page.goto(`/companies?location=${encodeURIComponent(token)}`);
-      await expect(page.getByLabel('Company location')).toHaveValue(token);
-      await expect(page.getByText(fixture.company.name).first()).toBeVisible();
-      await expectNoHorizontalOverflow(page);
-    }
-  }
+  await page.goto(`/companies?locationId=${encodeURIComponent(fixture.location.id)}`);
+  await expect(page.getByRole('button', { name: 'Company location' })).toContainText(
+    fixture.location.name,
+  );
+  await expectNoHorizontalOverflow(page);
 
   await page.goto(`/companies/${fixture.company.id}`);
   await expect(
@@ -328,7 +335,7 @@ test('public registration creates a candidate account pending email verification
 
 test('admin can approve a recruiter request with explicit confirmation', async ({ page }) => {
   const issues = captureRuntimeIssues(page);
-  await seedAuthSession(page, ['ADMIN'], 'admin@example.com');
+  await seedAuthSession(page, ['ADMIN'], ['candidate', 'recruiter', 'admin'], 'admin@example.com');
   let approved = false;
   const company = {
     name: 'Acme Hiring',
@@ -396,7 +403,7 @@ test('admin can approve a recruiter request with explicit confirmation', async (
   await expect(page.getByRole('heading', { name: 'Recruiter requests' })).toBeVisible();
   await expect(page.getByText(company.name)).toBeVisible();
   await expect(page.getByText(company.websiteUrl)).toBeVisible();
-  await page.getByRole('button', { name: 'Approve' }).click();
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Approve recruiter access for candidate@example.com?' }),
   ).toBeVisible();
@@ -410,8 +417,19 @@ test('admin can approve a recruiter request with explicit confirmation', async (
 test('candidate sees recruiter rejection and refreshes role after later approval', async ({
   page,
 }) => {
-  await seedAuthSession(page, ['CANDIDATE']);
   let approved = false;
+  await page.route('**/api/auth/me', async (route) => {
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 'user-qa',
+        email: CANDIDATE_EMAIL,
+        avatarUrl: null,
+        roles: approved ? ['CANDIDATE', 'RECRUITER'] : ['CANDIDATE'],
+        workspaces: approved ? ['candidate', 'recruiter'] : ['candidate'],
+      }),
+    });
+  });
   await page.route('**/api/account/me', async (route) => {
     await route.fulfill({
       contentType: 'application/json',
@@ -421,6 +439,7 @@ test('candidate sees recruiter rejection and refreshes role after later approval
         emailVerified: true,
         avatarUrl: null,
         roles: approved ? ['CANDIDATE', 'RECRUITER'] : ['CANDIDATE'],
+        workspaces: approved ? ['candidate', 'recruiter'] : ['candidate'],
         recruiterRequest: approved
           ? {
               id: 'request-approved',
@@ -459,25 +478,6 @@ test('candidate sees recruiter rejection and refreshes role after later approval
       }),
     });
   });
-  await page.route('**/api/auth/refresh', async (route) => {
-    expect(route.request().postDataJSON()).toEqual({ refreshToken: 'refresh-token' });
-    await route.fulfill({
-      contentType: 'application/json',
-      body: JSON.stringify({
-        accessToken: 'access-token-refreshed',
-        refreshToken: 'refresh-token-refreshed',
-        tokenType: 'Bearer',
-        accessTokenExpiresIn: 900,
-        refreshTokenExpiresIn: 2592000,
-        user: {
-          id: 'user-qa',
-          email: CANDIDATE_EMAIL,
-          avatarUrl: null,
-          roles: ['CANDIDATE', 'RECRUITER'],
-        },
-      }),
-    });
-  });
   await page.route('**/api/companies/me', (route) =>
     route.fulfill({ contentType: 'application/json', body: '[]' }),
   );
@@ -491,14 +491,6 @@ test('candidate sees recruiter rejection and refreshes role after later approval
   approved = true;
   await page.reload();
   await expect(page.getByText('Recruiter access is active.')).toBeVisible();
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const raw = localStorage.getItem('hiresense.auth');
-        return raw ? ((JSON.parse(raw) as { user?: { roles?: string[] } }).user?.roles ?? []) : [];
-      }),
-    )
-    .toContain('RECRUITER');
   await page.goto('/recruiter');
   await expect(page.getByText('Recruiter workspace')).toBeVisible();
 });
@@ -609,7 +601,7 @@ test('candidate login returns to the canonical public job with private apply con
 test('concurrent expired requests share one refresh and keep the session signed in', async ({
   page,
 }) => {
-  await seedAuthSession(page, ['CANDIDATE']);
+  await seedAuthSession(page, ['CANDIDATE'], ['candidate']);
   let refreshCount = 0;
   const profile = {
     id: 'candidate-qa',
@@ -627,8 +619,9 @@ test('concurrent expired requests share one refresh and keep the session signed 
     githubUrl: null,
     linkedinUrl: null,
   };
+  let refreshed = false;
   const authenticated = async (route: Route, body: unknown) => {
-    if (route.request().headers().authorization !== 'Bearer access-token-refreshed') {
+    if (!refreshed) {
       await route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
       return;
     }
@@ -640,20 +633,19 @@ test('concurrent expired requests share one refresh and keep the session signed 
       await route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const { promise, resolve } = Promise.withResolvers<void>();
+    setTimeout(resolve, 50);
+    await promise;
+    refreshed = true;
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        accessToken: 'access-token-refreshed',
-        refreshToken: 'refresh-token-refreshed',
-        tokenType: 'Bearer',
-        accessTokenExpiresIn: 900,
-        refreshTokenExpiresIn: 365 * 24 * 60 * 60,
         user: {
           id: 'user-qa',
           email: CANDIDATE_EMAIL,
           avatarUrl: null,
           roles: ['CANDIDATE'],
+          workspaces: ['candidate'],
         },
       }),
     });
@@ -666,23 +658,16 @@ test('concurrent expired requests share one refresh and keep the session signed 
   await page.goto('/candidate');
   await expect(page.getByRole('heading', { name: 'Welcome, Session QA' })).toBeVisible();
   expect(refreshCount).toBe(1);
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const raw = localStorage.getItem('hiresense.auth');
-        return raw ? (JSON.parse(raw) as { refreshToken?: string }).refreshToken : null;
-      }),
-    )
-    .toBe('refresh-token-refreshed');
 });
 
 test('saved jobs renders API errors with the shadcn empty state', async ({ page }) => {
-  await seedAuthSession(page, ['CANDIDATE']);
+  await seedAuthSession(page, ['CANDIDATE'], ['candidate']);
+  const sentinel = 'qa-profile-not-found-sentinel';
   await page.route('**/api/candidates/me/saved-jobs', (route) =>
     route.fulfill({
       status: 404,
       contentType: 'application/json',
-      body: JSON.stringify({ message: 'Candidate profile not found' }),
+      body: JSON.stringify({ message: 'Candidate profile not found', code: sentinel }),
     }),
   );
 
@@ -690,8 +675,11 @@ test('saved jobs renders API errors with the shadcn empty state', async ({ page 
   const empty = page.locator('[data-slot="empty"]');
   await expect(empty).toBeVisible();
   await expect(empty.getByText('Unable to load saved jobs')).toBeVisible();
-  await expect(empty.getByText('Candidate profile not found')).toBeVisible();
+  await expect(empty).not.toContainText(sentinel);
   await expect(page.locator('[data-slot="alert"]')).toHaveCount(0);
+  await expect(
+    empty.getByRole('link', { name: /Browse jobs|Khám phá việc làm|Jobs/i }),
+  ).toBeVisible();
 });
 
 test('candidate can withdraw an active application with confirmation', async ({ page }) => {
@@ -750,7 +738,22 @@ test('candidate can withdraw an active application with confirmation', async ({ 
     });
   });
   await page.route(`**/api/candidates/me/applications/${applicationId}/matching/current`, (route) =>
-    route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }),
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: null,
+        jobVersionId: 'job-version-1',
+        resumeVersionId: 'resume-version-1',
+        completedAt: null,
+        status: 'WAITING_FOR_CV',
+        strengths: [],
+        relatedStrengths: [],
+        clarifications: [],
+        coverage: 'COMPLETE',
+        notices: ['REFERENCE_ONLY'],
+        canRetry: false,
+      }),
+    }),
   );
   await page.route(`**/api/candidates/me/applications/${applicationId}/interviews`, (route) =>
     route.fulfill({ contentType: 'application/json', body: '[]' }),
@@ -780,7 +783,7 @@ test('candidate can withdraw an active application with confirmation', async ({ 
 });
 
 test('candidate can manage resume lifecycle actions', async ({ page }) => {
-  await seedAuthSession(page, ['CANDIDATE']);
+  await seedAuthSession(page, ['CANDIDATE'], ['candidate']);
 
   const resumeId = 'resume-lifecycle-qa';
   let isDefault = false;

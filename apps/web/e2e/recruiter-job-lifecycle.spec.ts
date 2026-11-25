@@ -7,25 +7,31 @@ const versionId = 'version-qa';
 type JobStatus = 'DRAFT' | 'PUBLISHED' | 'PAUSED' | 'CLOSED' | 'ARCHIVED';
 
 async function seedRecruiterSession(page: Page) {
-  await page.addInitScript(() => {
-    localStorage.setItem(
-      'hiresense.auth',
-      JSON.stringify({
-        accessToken: 'access-token',
-        refreshToken: 'refresh-token',
-        tokenType: 'Bearer',
-        accessTokenExpiresIn: 900,
-        refreshTokenExpiresIn: 2592000,
-        user: {
-          id: 'recruiter-qa',
-          email: 'recruiter@example.com',
-          avatarUrl: null,
-          roles: ['RECRUITER'],
-        },
+  await page.route('**/api/auth/me', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 'recruiter-qa',
+        email: 'recruiter@example.com',
+        avatarUrl: null,
+        roles: ['RECRUITER'],
+        workspaces: ['candidate', 'recruiter'],
       }),
-    );
+    });
   });
 }
+
+test.beforeEach(async ({ context }) => {
+  await context.addCookies([
+    {
+      name: 'NEXT_LOCALE',
+      value: 'en',
+      domain: 'localhost',
+      path: '/',
+    },
+  ]);
+});
 
 function captureRuntimeIssues(page: Page) {
   const issues: string[] = [];
@@ -101,6 +107,8 @@ test('recruiter job lifecycle only exposes valid transitions', async ({ page }) 
       body: JSON.stringify({
         company: { id: companyId, name: 'Acme', slug: 'acme', status: 'ACTIVE' },
         membership: { id: 'membership-qa', role: 'RECRUITER', status: 'ACTIVE', joinedAt: null },
+        accessScope: 'COMPANY_MEMBER',
+        permissions: { canManageCompany: true, canManageJobs: true },
       }),
     }),
   );
@@ -246,6 +254,8 @@ test('reviewer sees job detail without management lifecycle actions', async ({ p
       body: JSON.stringify({
         company: { id: companyId, name: 'Acme', slug: 'acme', status: 'ACTIVE' },
         membership: { id: 'membership-qa', role: 'REVIEWER', status: 'ACTIVE', joinedAt: null },
+        accessScope: 'COMPANY_MEMBER',
+        permissions: { canManageCompany: false, canManageJobs: false },
       }),
     }),
   );

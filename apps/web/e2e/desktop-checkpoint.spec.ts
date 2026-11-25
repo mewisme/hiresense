@@ -2,6 +2,12 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import {
+  installRecommendationFixture,
+  recommendationTitle,
+  resumeQuote,
+  jobQuote,
+} from './recommendation-fixture';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CANDIDATE_EMAIL = 'candidate@hiresense.life';
@@ -13,13 +19,26 @@ const DESKTOP_WIDTHS = [1024, 1280, 1440, 1600, 1920];
 
 test.describe.configure({ mode: 'serial' });
 
+test.beforeEach(async ({ context }) => {
+  await context.addCookies([
+    {
+      name: 'NEXT_LOCALE',
+      value: 'en',
+      domain: 'localhost',
+      path: '/',
+    },
+  ]);
+});
+
 function runApiPrismaScript(script: string) {
   const apiDir = path.resolve(__dirname, '../../api');
   const tsNodeBin = path.resolve(apiDir, 'node_modules/ts-node/dist/bin.js');
-  const result = spawnSync(process.execPath, [tsNodeBin, '--transpile-only', script], {
-    cwd: apiDir,
-    encoding: 'utf8',
-  });
+  const scopedEnvBin = path.resolve(apiDir, '../../scripts/run-scoped-env.mjs');
+  const result = spawnSync(
+    process.execPath,
+    [scopedEnvBin, 'ops', '--', process.execPath, tsNodeBin, '--transpile-only', script],
+    { cwd: apiDir, encoding: 'utf8' },
+  );
   if (result.status !== 0)
     throw new Error(`Prisma QA script ${script} failed.\n${result.stdout}\n${result.stderr}`);
 }
@@ -43,7 +62,7 @@ async function login(page: Page, email: string, expectedPath: string) {
   await page.goto('/login');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: /(Sign in|Đăng nhập)/i }).click();
   await page.waitForURL((url) => url.pathname === expectedPath);
 }
 
@@ -130,29 +149,28 @@ test('candidate happy path reaches seeded application before analysis', async ({
 test('candidate receives grounded job recommendations from a known resume context', async ({
   page,
 }) => {
-  runApiPrismaScript('prisma/qa-recommendations.ts');
+  await installRecommendationFixture(page);
   await login(page, CANDIDATE_EMAIL, '/candidate');
   await page.goto('/candidate/recommendations');
   await page.waitForURL('/candidate/recommendations');
   await expect(page.getByRole('heading', { name: 'Recommendations' })).toBeVisible();
-  const qaRecommendation = page
-    .getByText('QA Backend Platform Engineer')
+  const recommendation = page
+    .getByText(recommendationTitle, { exact: true })
     .locator('xpath=ancestor::*[@data-slot="card"][1]');
-  await expect(qaRecommendation).toBeVisible();
-  await expect(page.getByText('Full-stack Engineer', { exact: true })).toHaveCount(0);
-  await expect(qaRecommendation.getByLabel(/Recommendation score/)).toBeVisible();
-  await expect(qaRecommendation.getByText('Why it may be relevant')).toBeVisible();
-  await expect(qaRecommendation.getByText('TypeScript', { exact: true }).last()).toBeVisible();
-  await expect(qaRecommendation.getByText(/TypeScript: Synthetic demo CV evidence/)).toBeVisible();
-  await expect(
-    qaRecommendation.getByText(/not a guarantee of fit or employment outcome/),
-  ).toBeVisible();
-  await expect(qaRecommendation.getByRole('button', { name: 'Review job' })).toBeVisible();
-  await page.getByLabel('Location').fill('Hanoi');
+  await expect(recommendation).toBeVisible();
+  await expect(recommendation.getByText(resumeQuote, { exact: true }).first()).toBeVisible();
+  await expect(recommendation.getByText(jobQuote, { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Resume 2026 · v2')).toBeVisible();
+  await expect(recommendation.locator('a[href*="/jobs/"]')).toHaveAttribute(
+    'href',
+    '/jobs/job-rec-1',
+  );
+  await page.getByRole('button', { name: 'Location' }).click();
+  await page.getByRole('option', { name: /Hà Nội/ }).click();
   await page.getByRole('button', { name: 'Update' }).click();
-  await expect(page.getByText('No recommendations found')).toBeVisible();
+  await expect(page.getByText(recommendationTitle, { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Clear filters' }).click();
-  await expect(page.getByText('QA Backend Platform Engineer')).toBeVisible();
+  await expect(page.getByText(recommendationTitle, { exact: true })).toBeVisible();
   await expectDesktopLayout(page);
 });
 
@@ -305,7 +323,7 @@ test('recruiter analytics exposes company-scoped operational signals and actions
   await expect(page.getByRole('heading', { name: 'Recruiting analytics' })).toBeVisible();
   await expect(page.getByText('Active jobs', { exact: true })).toBeVisible();
   await expect(page.getByText('Applications received', { exact: true })).toBeVisible();
-  await expect(page.getByText('Pipeline stages', { exact: true })).toBeVisible();
+  await expect(page.getByText('Recruitment stages', { exact: true })).toBeVisible();
   await expect(page.getByText('Match analysis coverage', { exact: true })).toBeVisible();
   await expect(page.getByText('Common missing requirements', { exact: true })).toBeVisible();
   await expect(page.getByText('TypeScript', { exact: true })).toBeVisible();

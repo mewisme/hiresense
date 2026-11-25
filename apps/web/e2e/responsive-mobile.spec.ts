@@ -2,6 +2,12 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import {
+  installRecommendationFixture,
+  recommendationTitle,
+  resumeQuote,
+  jobQuote,
+} from './recommendation-fixture';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CANDIDATE_EMAIL = 'candidate@hiresense.life';
@@ -10,13 +16,25 @@ const ADMIN_EMAIL = 'admin@hiresense.life';
 const PASSWORD = 'Password123!';
 const MOBILE_WIDTHS = [360, 390, 430, 768] as const;
 
+test.beforeEach(async ({ context }) => {
+  await context.addCookies([
+    {
+      name: 'NEXT_LOCALE',
+      value: 'en',
+      domain: 'localhost',
+      path: '/',
+    },
+  ]);
+});
 function runApiPrismaScript(script: string) {
   const apiDir = path.resolve(__dirname, '../../api');
   const tsNodeBin = path.resolve(apiDir, 'node_modules/ts-node/dist/bin.js');
-  const result = spawnSync(process.execPath, [tsNodeBin, '--transpile-only', script], {
-    cwd: apiDir,
-    encoding: 'utf8',
-  });
+  const scopedEnvBin = path.resolve(apiDir, '../../scripts/run-scoped-env.mjs');
+  const result = spawnSync(
+    process.execPath,
+    [scopedEnvBin, 'ops', '--', process.execPath, tsNodeBin, '--transpile-only', script],
+    { cwd: apiDir, encoding: 'utf8' },
+  );
   if (result.status !== 0)
     throw new Error(`Prisma QA script ${script} failed.\n${result.stdout}\n${result.stderr}`);
 }
@@ -209,12 +227,12 @@ test('matching ranking and interview workflow stay usable on mobile', async ({ p
 });
 
 test('candidate explainability and recommendations stay usable on mobile', async ({ page }) => {
-  runApiPrismaScript('prisma/qa-recommendations.ts');
+  await installRecommendationFixture(page);
   const issues = captureRuntimeIssues(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page, CANDIDATE_EMAIL, '/candidate');
   await page.goto('/candidate/applications');
-  await page.getByRole('button', { name: 'View application' }).click();
+  await page.getByRole('button', { name: 'View application' }).first().click();
   await page.waitForURL(/\/candidate\/applications\/[^/]+$/);
   await expect(page.getByText('Overall match')).toBeVisible();
   await expect(page.getByText('Requirement evidence', { exact: true })).toBeVisible();
@@ -222,8 +240,9 @@ test('candidate explainability and recommendations stay usable on mobile', async
   await expect(page.getByText('Activity', { exact: true })).toBeVisible();
   await expectNoViewportOverflow(page, 'candidate application explainability');
   await page.goto('/candidate/recommendations');
-  await expect(page.getByLabel(/Recommendation score/).first()).toBeVisible();
-  await expect(page.getByText('Why it may be relevant').first()).toBeVisible();
+  await expect(page.getByText(recommendationTitle, { exact: true })).toBeVisible();
+  await expect(page.getByText(resumeQuote, { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(jobQuote, { exact: true }).first()).toBeVisible();
   await expectNoViewportOverflow(page, 'candidate recommendations');
   expect(issues).toEqual([]);
 });

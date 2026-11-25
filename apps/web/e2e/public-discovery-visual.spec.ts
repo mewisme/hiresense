@@ -26,6 +26,16 @@ async function readyForScreenshot(page: Page) {
   await page.waitForLoadState('networkidle');
   await page.evaluate(() => document.fonts.ready);
 }
+test.beforeEach(async ({ context }) => {
+  await context.addCookies([
+    {
+      name: 'NEXT_LOCALE',
+      value: 'en',
+      domain: 'localhost',
+      path: '/',
+    },
+  ]);
+});
 
 test('public discovery desktop visual checkpoint', async ({ page, request }) => {
   const { jobId, companyId } = await fixture(request);
