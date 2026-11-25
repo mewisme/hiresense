@@ -2,7 +2,7 @@ FROM node:24-bookworm-slim@sha256:2fe369e969550cde8e867afc3fe370b260140cab4a23d4
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN apt-get update && apt-get install -y --no-install-recommends g++ make openssl python3 && rm -rf /var/lib/apt/lists/* \
-  && corepack enable && corepack prepare pnpm@12.3.4 --activate
+  && corepack enable && corepack prepare pnpm@12.4.1 --activate
 WORKDIR /app
 
 FROM base AS deps
@@ -29,6 +29,7 @@ CMD ["pnpm", "--filter", "@hiresense/api", "prisma:migrate"]
 
 FROM node:24-bookworm-slim@sha256:2fe369e969550cde8e867afc3fe370b260140cab4a23d467074295b42163d553 AS runner
 ENV NODE_ENV=production
+ENV TZ=UTC
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 COPY --chown=node:node --from=builder /prod/api ./

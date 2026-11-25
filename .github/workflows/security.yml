@@ -35,8 +35,20 @@ jobs:
       - name: Install Node dependencies
         run: pnpm install --frozen-lockfile
       - name: Validate production image pins
+        env:
+          INFRA_POSTGRES_PASSWORD: ci-validation-only-password
+          API_CORS_ALLOWED_ORIGINS: https://hiresense.example
+          BACKEND_EMAIL_FROM: HireSense <noreply@hiresense.example>
+          BACKEND_EMAIL_WEB_PUBLIC_URL: https://hiresense.example
+          AI_SERVICE_API_KEY: ci-validation-only-ai-service-key-0000
         run: pnpm ops:validate:image-pins
       - name: Validate production Compose
+        env:
+          INFRA_POSTGRES_PASSWORD: ci-validation-only-password
+          API_CORS_ALLOWED_ORIGINS: https://hiresense.example
+          BACKEND_EMAIL_FROM: HireSense <noreply@hiresense.example>
+          BACKEND_EMAIL_WEB_PUBLIC_URL: https://hiresense.example
+          AI_SERVICE_API_KEY: ci-validation-only-ai-service-key-0000
         run: pnpm ops:validate:compose
       - name: Audit Node dependencies
         run: pnpm security:audit:node
@@ -67,7 +79,7 @@ jobs:
           - name: ai-cpu
             dockerfile: apps/ai/Dockerfile
             image: hiresense-ai:security-scan
-            build_args: '--build-arg AI_TORCH_EXTRA=cpu'
+            build_args: '--build-arg INFRA_AI_TORCH_EXTRA=cpu'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

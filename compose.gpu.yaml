@@ -2,11 +2,11 @@ services:
   ai:
     build:
       args:
-        AI_TORCH_EXTRA: cuda
+        INFRA_AI_TORCH_EXTRA: cuda
     image: hiresense-ai:cuda-local
     gpus: all
     environment:
-      EMBEDDING_ENABLED: ${EMBEDDING_ENABLED:-true}
-      EMBEDDING_EAGER_LOAD: ${EMBEDDING_EAGER_LOAD:-true}
-      EMBEDDING_DEVICE: ${EMBEDDING_DEVICE:-cuda}
-      EMBEDDING_DTYPE: ${EMBEDDING_DTYPE:-float16}
+      AI_EMBEDDING_ENABLED: ${AI_EMBEDDING_ENABLED:-true}
+      AI_EMBEDDING_EAGER_LOAD: ${AI_EMBEDDING_EAGER_LOAD:-true}
+      AI_EMBEDDING_DEVICE: ${AI_EMBEDDING_DEVICE:-cuda}
+      AI_EMBEDDING_DTYPE: ${AI_EMBEDDING_DTYPE:-float16}

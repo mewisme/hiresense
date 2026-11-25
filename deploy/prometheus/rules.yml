@@ -1,0 +1,38 @@
+groups:
+  - name: hiresense.alerts
+    rules:
+      - alert: HireSenseApiErrorRateHigh
+        expr: (sum(rate(hiresense_api_http_requests_total{status_code=~"5.."}[5m])) / sum(rate(hiresense_api_http_requests_total[5m]))) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'HireSense API 5xx error rate is above 5%'
+          description: 'API HTTP 5xx error rate is {{ $value | humanizePercentage }} over the last 5 minutes.'
+
+      - alert: HireSenseQueueOldestJobAge
+        expr: hiresense_queue_oldest_queued_job_age_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'HireSense oldest queued job age exceeded 5 minutes'
+          description: 'The oldest job in queue {{ $labels.queue }} has been waiting for {{ $value }} seconds.'
+
+      - alert: HireSenseWorkerDown
+        expr: up{job="hiresense-worker"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'HireSense background worker is down'
+          description: 'The background worker process is not responding to Prometheus scrapes.'
+
+      - alert: HireSenseApiDown
+        expr: up{job='hiresense-api'} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'HireSense API is down'
+          description: 'The API is not responding to Prometheus scrapes.'

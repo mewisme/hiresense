@@ -1,7 +1,16 @@
 services:
   postgres:
     ports:
-      - '${POSTGRES_PORT:-5432}:5432'
+      - '127.0.0.1:${INFRA_POSTGRES_PUBLISHED_PORT:-5432}:5432'
   valkey:
     ports:
-      - '${VALKEY_PORT:-6379}:6379'
+      - '127.0.0.1:${INFRA_VALKEY_PUBLISHED_PORT:-6379}:6379'
+  api:
+    environment:
+      BACKEND_EMAIL_FROM: ${BACKEND_EMAIL_FROM:-HireSense <onboarding@resend.dev>}
+      BACKEND_EMAIL_WEB_PUBLIC_URL: ${BACKEND_EMAIL_WEB_PUBLIC_URL:-http://localhost:3000}
+      API_CORS_ALLOWED_ORIGINS: ${API_CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+  worker:
+    environment:
+      BACKEND_EMAIL_FROM: ${BACKEND_EMAIL_FROM:-HireSense <onboarding@resend.dev>}
+      BACKEND_EMAIL_WEB_PUBLIC_URL: ${BACKEND_EMAIL_WEB_PUBLIC_URL:-http://localhost:3000}

@@ -1,0 +1,45 @@
+name: hiresense
+
+services:
+  postgres:
+    profiles: !override [local-data]
+
+  valkey:
+    profiles: !override [local-data]
+
+  migrate:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required for external data services}
+    depends_on: !reset {}
+
+  api:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required for external data services}
+      BACKEND_VALKEY_URL: ${BACKEND_VALKEY_URL:-}
+      BACKEND_VALKEY_HOST: ${BACKEND_VALKEY_HOST:-}
+      BACKEND_VALKEY_PORT: ${BACKEND_VALKEY_PORT:-6379}
+      BACKEND_VALKEY_USERNAME: ${BACKEND_VALKEY_USERNAME:-}
+      BACKEND_VALKEY_PASSWORD: ${BACKEND_VALKEY_PASSWORD:-}
+      BACKEND_VALKEY_DATABASE: ${BACKEND_VALKEY_DATABASE:-0}
+      BACKEND_VALKEY_TLS: ${BACKEND_VALKEY_TLS:-false}
+    depends_on: !override
+      ai:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required for external data services}
+      BACKEND_VALKEY_URL: ${BACKEND_VALKEY_URL:-}
+      BACKEND_VALKEY_HOST: ${BACKEND_VALKEY_HOST:-}
+      BACKEND_VALKEY_PORT: ${BACKEND_VALKEY_PORT:-6379}
+      BACKEND_VALKEY_USERNAME: ${BACKEND_VALKEY_USERNAME:-}
+      BACKEND_VALKEY_PASSWORD: ${BACKEND_VALKEY_PASSWORD:-}
+      BACKEND_VALKEY_DATABASE: ${BACKEND_VALKEY_DATABASE:-0}
+      BACKEND_VALKEY_TLS: ${BACKEND_VALKEY_TLS:-false}
+    depends_on: !override
+      ai:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully

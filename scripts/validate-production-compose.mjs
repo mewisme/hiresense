@@ -1,24 +1,171 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-function renderCompose(files = []) {
+function renderCompose(files = [], profiles = ['prod'], env = process.env) {
   const fileArgs = files.flatMap((file) => ['-f', file]);
+  const profileArgs = profiles.flatMap((p) => ['--profile', p]);
   return JSON.parse(
-    execFileSync(
-      'docker',
-      ['compose', ...fileArgs, '--profile', 'prod', 'config', '--format', 'json'],
-      { cwd: process.cwd(), encoding: 'utf8' },
-    ),
+    execFileSync('docker', ['compose', ...fileArgs, ...profileArgs, 'config', '--format', 'json'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      env,
+    }),
   );
 }
 
-const config = renderCompose();
-const gpuConfig = renderCompose(['compose.yaml', 'compose.gpu.yaml']);
+const config = renderCompose(['compose.yaml'], ['prod']);
+const gpuConfig = renderCompose(['compose.yaml', 'compose.gpu.yaml'], ['prod']);
+const webConfig = renderCompose(['compose.yaml'], ['prod', 'web']);
 const composeSource = readFileSync('compose.yaml', 'utf8');
-const requiredServices = ['postgres', 'valkey', 'ai', 'api', 'worker', 'web'];
+const requiredServices = ['postgres', 'valkey', 'ai', 'api', 'worker'];
 
-if (/POSTGRES_PASSWORD:\s*\$\{POSTGRES_PASSWORD:-[^}]+\}/.test(composeSource))
+if (/POSTGRES_PASSWORD:\s*\$\{INFRA_POSTGRES_PASSWORD:-[^}]+\}/.test(composeSource))
   throw new Error('Production Compose must not provide a default PostgreSQL password');
+if (/BACKEND_EMAIL_FROM:\s*\$\{BACKEND_EMAIL_FROM:-[^}]+\}/.test(composeSource))
+  throw new Error('Production Compose must not default BACKEND_EMAIL_FROM');
+if (/BACKEND_EMAIL_WEB_PUBLIC_URL:\s*\$\{BACKEND_EMAIL_WEB_PUBLIC_URL:-[^}]+\}/.test(composeSource))
+  throw new Error('Production Compose must not provide default BACKEND_EMAIL_WEB_PUBLIC_URL');
+
+// Rendered prod config must carry an explicit POSTGRES_PASSWORD (compose.yaml
+// intentionally has no default; dev uses INFRA_POSTGRES_PASSWORD=postgres from .env).
+const postgresPassword = config.services?.postgres?.environment?.POSTGRES_PASSWORD ?? '';
+if (!postgresPassword)
+  throw new Error('INFRA_POSTGRES_PASSWORD must be set for production Compose (no empty default)');
+
+export function validateApiEnvironment(apiEnv) {
+  const corsAllowedOrigins = apiEnv?.API_CORS_ALLOWED_ORIGINS ?? '';
+  if (!corsAllowedOrigins || !corsAllowedOrigins.trim()) {
+    throw new Error('API_CORS_ALLOWED_ORIGINS must be set and non-empty for production Compose');
+  }
+
+  const emailFrom = apiEnv?.BACKEND_EMAIL_FROM ?? '';
+  if (!emailFrom || !emailFrom.trim()) {
+    throw new Error('BACKEND_EMAIL_FROM must be set for production Compose (no empty default)');
+  }
+  if (/resend\.dev/i.test(emailFrom)) {
+    throw new Error(
+      'BACKEND_EMAIL_FROM must not use the resend.dev sandbox domain in production Compose',
+    );
+  }
+
+  const webPublicUrl = apiEnv?.BACKEND_EMAIL_WEB_PUBLIC_URL ?? '';
+  if (!webPublicUrl || !webPublicUrl.trim()) {
+    throw new Error(
+      'BACKEND_EMAIL_WEB_PUBLIC_URL must be set for production Compose (no empty default)',
+    );
+  }
+  if (/localhost|127\.0\.0\.1/i.test(webPublicUrl)) {
+    throw new Error(
+      'BACKEND_EMAIL_WEB_PUBLIC_URL must not point to localhost in production Compose',
+    );
+  }
+}
+
+// Verify that validation fails fast on unset or sandboxed values:
+for (const invalidEnv of [
+  { API_CORS_ALLOWED_ORIGINS: '' },
+  { BACKEND_EMAIL_FROM: '' },
+  { BACKEND_EMAIL_FROM: 'HireSense <onboarding@resend.dev>' },
+  { BACKEND_EMAIL_WEB_PUBLIC_URL: '' },
+  { BACKEND_EMAIL_WEB_PUBLIC_URL: 'http://localhost:3000' },
+]) {
+  let failed = false;
+  try {
+    validateApiEnvironment({
+      API_CORS_ALLOWED_ORIGINS: 'https://hiresense.example',
+      BACKEND_EMAIL_FROM: 'HireSense <noreply@hiresense.example>',
+      BACKEND_EMAIL_WEB_PUBLIC_URL: 'https://hiresense.example',
+      ...invalidEnv,
+    });
+  } catch {
+    failed = true;
+  }
+  if (!failed) {
+    throw new Error(
+      `Expected validator to fail fast for invalid env: ${JSON.stringify(invalidEnv)}`,
+    );
+  }
+}
+
+validateApiEnvironment(config.services?.api?.environment);
+validateApiEnvironment(gpuConfig.services?.api?.environment);
+
+for (const rendered of [config, gpuConfig, webConfig]) {
+  const apiEnvironment = rendered.services?.api?.environment ?? {};
+  const workerEnvironment = rendered.services?.worker?.environment ?? {};
+  for (const key of [
+    'BACKEND_EMAIL_RESEND_API_KEY',
+    'BACKEND_EMAIL_FROM',
+    'BACKEND_EMAIL_WEB_PUBLIC_URL',
+    'BACKEND_NOTIFICATIONS_ENABLED',
+    'BACKEND_NOTIFICATIONS_EMAIL_ENABLED',
+    'BACKEND_PUSH_ENABLED',
+    'BACKEND_PUSH_VAPID_PUBLIC_KEY',
+    'BACKEND_PUSH_VAPID_PRIVATE_KEY',
+    'BACKEND_PUSH_VAPID_SUBJECT',
+  ]) {
+    if (!Object.hasOwn(apiEnvironment, key) || workerEnvironment[key] !== apiEnvironment[key])
+      throw new Error(`API and worker must receive the same shared ${key}`);
+  }
+  for (const key of ['BACKEND_AI_API_KEY', 'BACKEND_AI_API_BASE_URL', 'BACKEND_AI_LLM_PROVIDER']) {
+    if (!Object.hasOwn(apiEnvironment, key) || workerEnvironment[key] !== apiEnvironment[key])
+      throw new Error(`API and worker must receive the same backend AI setting ${key}`);
+    if (rendered.services?.ai?.environment && Object.hasOwn(rendered.services.ai.environment, key))
+      throw new Error(`ai must not receive backend-owned ${key}`);
+  }
+  for (const key of [
+    'WORKER_NOTIFICATIONS_CONCURRENCY',
+    'WORKER_NOTIFICATIONS_RECONCILE_INTERVAL_MS',
+  ]) {
+    if (!workerEnvironment[key]) throw new Error(`Worker must receive ${key}`);
+  }
+  for (const serviceName of ['api', 'worker', 'ai', 'web']) {
+    const environment = rendered.services?.[serviceName]?.environment;
+    if (!environment) continue;
+    const allowed =
+      serviceName === 'api'
+        ? /^(API_|BACKEND_)/
+        : serviceName === 'worker'
+          ? /^(WORKER_|BACKEND_)/
+          : serviceName === 'ai'
+            ? /^AI_/
+            : /^(WEB_|NEXT_PUBLIC_)/;
+    const shared = new Set(['NODE_ENV']);
+    if (serviceName === 'api' || serviceName === 'worker') {
+      shared.add('DATABASE_URL');
+      shared.add('AI_SERVICE_API_KEY');
+    }
+    if (serviceName === 'ai') {
+      shared.add('HF_HOME');
+      shared.add('HUGGINGFACE_HUB_CACHE');
+      shared.add('API_DISABLE_DEV_ENDPOINTS');
+    }
+    if (serviceName === 'web') {
+      shared.add('PORT');
+      shared.add('HOSTNAME');
+    }
+    for (const key of Object.keys(environment)) {
+      if (!allowed.test(key) && !shared.has(key))
+        throw new Error(`${serviceName} must not receive out-of-scope environment key ${key}`);
+    }
+  }
+  for (const [serviceName, poolKey] of [
+    ['api', 'API_DATABASE_POOL_MAX'],
+    ['worker', 'WORKER_DATABASE_POOL_MAX'],
+  ]) {
+    if (!rendered.services?.[serviceName]?.environment?.[poolKey])
+      throw new Error(`${serviceName} must receive its own ${poolKey}`);
+  }
+  for (const serviceName of ['api', 'worker', 'ai', 'web', 'migrate']) {
+    const environment = rendered.services?.[serviceName]?.environment ?? {};
+    if (
+      Object.keys(environment).some(
+        (key) => key.startsWith('POSTGRES_') || key.startsWith('INFRA_'),
+      )
+    )
+      throw new Error(`${serviceName} must not receive container-native or deployment inputs`);
+  }
+}
 
 for (const name of requiredServices) {
   const service = config.services?.[name];
@@ -45,9 +192,9 @@ if ((config.services?.valkey?.ports ?? []).length > 0)
   throw new Error('Production Valkey must not publish a host port');
 if ((config.services?.worker?.ports ?? []).length > 0)
   throw new Error('Production worker must not publish a host port');
-if (config.services?.ai?.build?.args?.AI_TORCH_EXTRA !== 'cpu')
+if (config.services?.ai?.build?.args?.INFRA_AI_TORCH_EXTRA !== 'cpu')
   throw new Error('Default production AI image must use the CPU PyTorch extra');
-if (gpuConfig.services?.ai?.build?.args?.AI_TORCH_EXTRA !== 'cuda')
+if (gpuConfig.services?.ai?.build?.args?.INFRA_AI_TORCH_EXTRA !== 'cuda')
   throw new Error('GPU production override must use the CUDA PyTorch extra');
 if (gpuConfig.services?.ai?.image !== 'hiresense-ai:cuda-local')
   throw new Error('GPU production override must use a distinct CUDA image tag');
@@ -85,7 +232,7 @@ requireHealthyDependency('api', 'valkey');
 requireHealthyDependency('worker', 'postgres');
 requireHealthyDependency('worker', 'ai');
 requireHealthyDependency('worker', 'valkey');
-requireHealthyDependency('web', 'api');
+// Web is verified separately in web profile
 requireHealthyDependency('migrate', 'postgres');
 requireCompletedDependency('api', 'migrate');
 requireCompletedDependency('worker', 'migrate');
@@ -102,7 +249,128 @@ for (const required of [
   if (!valkeyCommand.includes(required)) throw new Error(`Valkey command must include ${required}`);
 if (config.services?.api?.depends_on?.worker)
   throw new Error('API lifecycle must not depend on the worker service');
-if (config.services?.web?.depends_on?.worker)
+
+// Invariants for web profile and loopback API binding
+if (config.services?.web) {
+  throw new Error('Web service must not be started in default prod profile');
+}
+const apiPorts = config.services?.api?.ports ?? [];
+const apiLoopbackBound = apiPorts.some((p) => {
+  if (typeof p === 'string') return p.includes('127.0.0.1');
+  return p.host === '127.0.0.1' || p.host_ip === '127.0.0.1';
+});
+if (!apiLoopbackBound) {
+  throw new Error('Production API must only bind to 127.0.0.1 on the host');
+}
+
+const webService = webConfig.services?.web;
+if (!webService) throw new Error('Missing web service in web profile');
+if (webService.restart !== 'unless-stopped')
+  throw new Error('web must use restart: unless-stopped');
+if (!webService.healthcheck) throw new Error('web must define a healthcheck');
+if (webService.depends_on?.api?.condition !== 'service_healthy')
+  throw new Error('web must wait for healthy api');
+if (webService.depends_on?.worker)
   throw new Error('Web lifecycle must not depend on the worker service');
+
+// External data services overlay validation
+const dummyExternalEnv = {
+  ...process.env,
+  DATABASE_URL:
+    'postgresql://remote-user:remote-pass@external-db.example.com:5432/hiresense_remote?sslmode=verify-full',
+  BACKEND_VALKEY_HOST: 'external-valkey.example.com',
+  BACKEND_VALKEY_PORT: '6379',
+  BACKEND_VALKEY_TLS: 'true',
+};
+const externalConfig = renderCompose(
+  ['compose.yaml', 'compose.external-data.yaml'],
+  ['prod'],
+  dummyExternalEnv,
+);
+
+if (externalConfig.services?.postgres) {
+  throw new Error('External mode must not activate local postgres service');
+}
+if (externalConfig.services?.valkey) {
+  throw new Error('External mode must not activate local valkey service');
+}
+if (externalConfig.services?.migrate?.depends_on?.postgres) {
+  throw new Error('External migrate must not depend on local postgres');
+}
+if (
+  externalConfig.services?.api?.depends_on?.postgres ||
+  externalConfig.services?.api?.depends_on?.valkey
+) {
+  throw new Error('External API must not depend on local postgres or valkey');
+}
+if (
+  externalConfig.services?.worker?.depends_on?.postgres ||
+  externalConfig.services?.worker?.depends_on?.valkey
+) {
+  throw new Error('External worker must not depend on local postgres or valkey');
+}
+if (externalConfig.services?.api?.environment?.DATABASE_URL !== dummyExternalEnv.DATABASE_URL) {
+  throw new Error('External API must receive exact external DATABASE_URL');
+}
+if (externalConfig.services?.api?.environment?.BACKEND_VALKEY_TLS !== 'true') {
+  throw new Error('External API must receive BACKEND_VALKEY_TLS');
+}
+if (externalConfig.services?.worker?.environment?.BACKEND_VALKEY_TLS !== 'true') {
+  throw new Error('External worker must receive BACKEND_VALKEY_TLS');
+}
+
+// Loopback-only host publishing for development infrastructure and the optional observability UIs.
+function requireLoopbackPorts(rendered, serviceName) {
+  const ports = rendered.services?.[serviceName]?.ports ?? [];
+  if (ports.length === 0) throw new Error(`${serviceName} must publish its host port`);
+  for (const port of ports) {
+    if (port.host_ip !== '127.0.0.1')
+      throw new Error(`${serviceName} must publish ${port.target} on 127.0.0.1 only`);
+  }
+}
+
+const devConfig = renderCompose(['compose.yaml', 'compose.dev.yaml'], ['dev']);
+requireLoopbackPorts(devConfig, 'postgres');
+requireLoopbackPorts(devConfig, 'valkey');
+
+const observabilityConfig = renderCompose(['compose.yaml'], ['prod', 'observability'], {
+  ...process.env,
+  // The AI scrape credential is a Compose secret sourced from this variable; the value is
+  // never rendered into the Compose model, so a placeholder is enough for validation.
+  AI_SERVICE_API_KEY: process.env.AI_SERVICE_API_KEY || 'validation-only-ai-service-api-key-0000',
+});
+requireLoopbackPorts(observabilityConfig, 'prometheus');
+requireLoopbackPorts(observabilityConfig, 'grafana');
+
+function requireBindMount(rendered, serviceName, target) {
+  const mounted = (rendered.services?.[serviceName]?.volumes ?? []).some(
+    (volume) => volume.type === 'bind' && volume.target === target && volume.read_only === true,
+  );
+  if (!mounted) throw new Error(`${serviceName} must mount ${target} read-only`);
+}
+
+const prometheus = observabilityConfig.services?.prometheus;
+if (!(prometheus?.command ?? []).includes('--config.file=/etc/prometheus/prometheus.yml'))
+  throw new Error('Prometheus must load /etc/prometheus/prometheus.yml');
+requireBindMount(observabilityConfig, 'prometheus', '/etc/prometheus/prometheus.yml');
+requireBindMount(observabilityConfig, 'prometheus', '/etc/prometheus/rules.yml');
+requireBindMount(observabilityConfig, 'grafana', '/etc/grafana/provisioning/datasources');
+requireBindMount(observabilityConfig, 'grafana', '/etc/grafana/provisioning/dashboards');
+requireBindMount(
+  observabilityConfig,
+  'grafana',
+  '/var/lib/grafana/dashboards/hiresense-dashboard.json',
+);
+for (const [serviceName, service] of Object.entries(observabilityConfig.services ?? {})) {
+  const hasSecret = (service.secrets ?? []).some(
+    (secret) => secret.source === 'ai_service_api_key',
+  );
+  if (hasSecret !== (serviceName === 'prometheus'))
+    throw new Error(
+      serviceName === 'prometheus'
+        ? 'Prometheus must receive the ai_service_api_key secret'
+        : `${serviceName} must not receive the ai_service_api_key secret`,
+    );
+}
 
 console.log('Production Compose restart, health, and persistence invariants are valid.');

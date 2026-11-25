@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint / typecheck / test / build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      # Disposable CI-only database server. Its `postgres` role is a throwaway superuser with
+      # CREATEDB, which the core stability suite needs to create nonce-owned coreqa_migration_*
+      # databases. Nothing here is a real credential or a real data store.
+      postgres:
+        image: pgvector/pgvector:pg18-trixie@sha256:78bf48b801e792f99e3ac62b5036fd3876e9be48afda16c1e331af1c75ceb2ff
+        env:
+          POSTGRES_DB: hiresense
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hiresense"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+        ports:
+          - 5432:5432
+      valkey:
+        image: valkey/valkey:9.1.2-alpine@sha256:a0dbf4c1d5708782907c10e2c72deff317518518b5288a58416981d9db95d30b
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+        ports:
+          - 6379:6379
+    env:
+      # `hiresense` is the application database. The e2e step below names every other
+      # database explicitly; no suite falls back to this URL for destructive work.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hiresense?schema=public
+      API_AUTH_JWT_ACCESS_SECRET: ci-test-access-secret-32-bytes-minimum-0000
+      API_AUTH_JWT_REFRESH_SECRET: ci-test-refresh-secret-32-bytes-minimum-000
+      BACKEND_AI_BASE_URL: http://localhost:8000
+      BACKEND_STORAGE_PROVIDER: seed
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+        with:
+          run_install: false
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Set up uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          version: '0.12.7'
+          enable-cache: true
+          cache-dependency-glob: apps/ai/uv.lock
+      - name: Install Node dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Generate Prisma client
+        run: pnpm prisma:generate
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      # Sync the AI CPU environment exactly once. The AI package's own scripts default to the
+      # CUDA extra, so CI never calls them: everything below runs with --no-sync.
+      - name: Install AI dependencies (CPU)
+        working-directory: apps/ai
+        run: uv sync --frozen --extra cpu
+      - name: Test (Node)
+        run: pnpm test:node
+      - name: Test (AI)
+        working-directory: apps/ai
+        run: uv run --frozen --no-sync python -m unittest discover -s test -p "test_*.py"
+      - name: Create disposable databases
+        env:
+          PGPASSWORD: postgres
+        run: |
+          set -euo pipefail
+          for database in coreqa_ci hiresense_authz_ci hiresense_notifications_ci; do
+            createdb -h localhost -U postgres "$database"
+          done
+      - name: Apply migrations to every disposable database
+        run: |
+          set -euo pipefail
+          for database in hiresense coreqa_ci hiresense_authz_ci hiresense_notifications_ci; do
+            DATABASE_URL="postgresql://postgres:postgres@localhost:5432/${database}?schema=public" \
+              pnpm --filter @hiresense/api prisma:migrate
+          done
+      - name: E2E tests (serial)
+        env:
+          CORE_STABILITY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/coreqa_ci?schema=public
+          HIRESENSE_AUTHZ_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hiresense_authz_ci?schema=public
+          HIRESENSE_NOTIFICATIONS_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hiresense_notifications_ci?schema=public
+          BACKEND_VALKEY_HOST: localhost
+          BACKEND_VALKEY_PORT: '6379'
+          BACKEND_QUEUE_PREFIX: hiresense-ci
+        run: pnpm --filter @hiresense/api test:e2e --runInBand
+      - name: Build
+        run: |
+          set -euo pipefail
+          pnpm --filter @hiresense/types build
+          pnpm build:api
+          (cd apps/ai && uv run --frozen --no-sync python -m compileall app)
+          pnpm build:web
+      - name: Format check
+        run: pnpm format:check
