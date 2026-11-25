@@ -1,418 +1,270 @@
+'use client';
+
+import { useTranslations } from 'next-intl';
 import type { ApplicationMatchRunResponse } from '@hiresense/types';
-import { BrainCircuit, BriefcaseBusiness, FileText, Info, Play } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
-import { Badge } from '@hiresense/ui/components/badge';
+import { PolarAngleAxis, RadialBar, RadialBarChart } from 'recharts';
+import { BrainCircuit, BriefcaseBusiness, GraduationCap, Play, Wrench } from 'lucide-react';
 import { Button } from '@hiresense/ui/components/button';
 import {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
 } from '@hiresense/ui/components/card';
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@hiresense/ui/components/empty';
+import { ChartContainer } from '@hiresense/ui/components/chart';
+import { Item } from '@hiresense/ui/components/item';
 import { Progress } from '@hiresense/ui/components/progress';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@hiresense/ui/components/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@hiresense/ui/components/tooltip';
 import { PageEmptyState } from '@/components/page/page-empty-state';
 import { StatusBadge } from '@/components/page/status-badge';
+import { IconTile } from '@/components/reui/icon-tile';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
+import { useResumeLanguageLabel } from '@/lib/resume-language-label';
+import { MatchEvidenceSection } from './match-evidence-section';
+import {
+  ComponentCalculation,
+  ComponentExplanation,
+  ScoreNotice,
+  componentLabelKeys,
+  isLeftOut,
+} from './match-score-explanations';
+import { groupMatchComponents } from './score-presentation';
 
 interface MatchResultPanelProps {
   result: ApplicationMatchRunResponse;
-  audience: 'candidate' | 'recruiter';
 }
 
-const componentLabels: Record<string, string> = {
-  SKILL: 'Skills',
-  SKILL_EXACT: 'Exact skills',
-  SKILL_SEMANTIC: 'Semantic skills',
-  EXPERIENCE: 'Experience',
-  EDUCATION: 'Education',
-};
+const componentIcons = {
+  SKILL: Wrench,
+  EXPERIENCE: BriefcaseBusiness,
+  EDUCATION: GraduationCap,
+} as const;
 
-function formatScore(value: number | null) {
-  return value == null ? '—' : value.toFixed(1);
-}
-function formatDate(value: string | null) {
-  return value
-    ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
-        new Date(value),
-      )
-    : '—';
-}
-
-type MatchComponent = ApplicationMatchRunResponse['components'][number];
-type MatchSkill = ApplicationMatchRunResponse['skills'][number];
-
-function ComponentExplanation({ component }: { component: MatchComponent }) {
-  const explanation = component.explanation;
-  if (component.rawScore == null)
-    return (
-      <p className="mt-3 text-xs text-muted-foreground">
-        {explanation.status === 'NOT_APPLICABLE'
-          ? 'Not applicable for this CV; its weight is redistributed across scored components.'
-          : 'Not enough structured evidence to score this component; it is not treated as zero.'}
-      </p>
-    );
-  if (explanation.semantic)
-    return (
-      <p className="mt-3 text-xs text-muted-foreground">
-        {explanation.semantic.matchedCount} matched · {explanation.semantic.partialCount} partial ·{' '}
-        {explanation.semantic.unknownCount} unknown from {explanation.semantic.evaluatedCount}{' '}
-        semantic checks
-      </p>
-    );
-  if (explanation.experience)
-    return (
-      <p className="mt-3 text-xs text-muted-foreground">
-        {explanation.experience.knownExperienceMonths == null
-          ? 'Experience duration could not be quantified.'
-          : `${explanation.experience.knownExperienceMonths} mo unique experience${explanation.experience.requiredMinMonths == null ? '' : ` · ${explanation.experience.requiredMinMonths} mo required`}`}
-      </p>
-    );
-  if (explanation.education)
-    return (
-      <p className="mt-3 text-xs text-muted-foreground">
-        {explanation.education.highestDegree ?? 'Degree not normalized'}
-        {explanation.education.requiredMinDegree
-          ? ` · ${explanation.education.requiredMinDegree} required`
-          : ''}
-      </p>
-    );
-  return null;
+function ScoreGauge({ score, label }: { score: number; label: string }) {
+  const value = Math.max(0, Math.min(100, score));
+  const color =
+    value >= 75 ? 'var(--success)' : value >= 50 ? 'var(--warning)' : 'var(--destructive)';
+  return (
+    <div className="relative mx-auto size-44 shrink-0">
+      <ChartContainer config={{ score: { label, color } }} className="size-full">
+        <RadialBarChart
+          data={[{ name: 'score', value, fill: color }]}
+          startAngle={90}
+          endAngle={-270}
+          innerRadius="78%"
+          outerRadius="100%"
+          barSize={14}
+        >
+          <PolarAngleAxis type="number" domain={[0, 100]} tick={false} />
+          <RadialBar dataKey="value" background={{ fill: 'var(--muted)' }} cornerRadius={8} />
+        </RadialBarChart>
+      </ChartContainer>
+    </div>
+  );
 }
 
-function SkillEvidence({
-  skill,
-  audience,
-}: {
-  skill: MatchSkill;
-  audience: 'candidate' | 'recruiter';
-}) {
-  if (skill.evidenceText)
-    return (
-      <>
-        {skill.resumeSkill ? (
-          <span className="font-medium text-foreground">{skill.resumeSkill.name} — </span>
-        ) : null}
-        <span>{skill.evidenceText}</span>
-      </>
-    );
-  if (skill.status === 'UNKNOWN')
-    return audience === 'recruiter'
-      ? 'No compatible structured CV evidence was available; review the source CV manually.'
-      : 'The submitted CV did not provide enough structured evidence to evaluate this requirement.';
-  if (skill.status === 'MISSING')
-    return audience === 'recruiter'
-      ? 'No matching evidence met the configured threshold. This is a review signal, not proof that the candidate lacks the capability.'
-      : 'No matching evidence in the submitted CV met the analysis threshold.';
-  return 'No supporting evidence text was recorded for this requirement.';
-}
-
-export function MatchResultPanel({ result, audience }: MatchResultPanelProps) {
-  const matched = result.skills.filter((skill) => skill.status === 'MATCHED').length;
-  const partial = result.skills.filter((skill) => skill.status === 'PARTIAL').length;
-  const unknown = result.skills.filter((skill) => skill.status === 'UNKNOWN').length;
-  const missing = result.skills.filter((skill) => skill.status === 'MISSING').length;
-  const isHybrid = result.explainability.kind === 'HYBRID';
+export function MatchResultPanel({ result }: MatchResultPanelProps) {
+  const t = useTranslations('matching');
+  const format = useAppFormatters();
+  const labels = useDomainLabels();
+  const languageLabel = useResumeLanguageLabel();
+  const tLanguage = useTranslations('resumeLanguage');
+  const formatScore = (value: number | null) =>
+    value == null
+      ? '—'
+      : format.number(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const formatDate = (value: string | null) => (value ? format.dateTime(value) : '—');
+  const { groups, hasUnmappedComponents } = groupMatchComponents(result.components, {
+    skillRequirementCount: result.skills.length,
+  });
+  const counts = {
+    MATCHED: result.skills.filter((skill) => skill.status === 'MATCHED').length,
+    PARTIAL: result.skills.filter((skill) => skill.status === 'PARTIAL').length,
+    UNKNOWN: result.skills.filter((skill) => skill.status === 'UNKNOWN').length,
+    MISSING: result.skills.filter((skill) => skill.status === 'MISSING').length,
+  };
+  const { MATCHED: matched, PARTIAL: partial, UNKNOWN: unknown, MISSING: missing } = counts;
+  const skillSummary = t('skillSummary', {
+    matched: format.number(matched),
+    partial: format.number(partial),
+    unknown: format.number(unknown),
+    missing: format.number(missing),
+  });
 
   return (
-    <section className="space-y-6">
-      <div className="grid gap-4 xl:grid-cols-[260px_minmax(0,1fr)]">
-        <Card>
-          <CardHeader>
-            <CardDescription>Overall match</CardDescription>
-            <CardTitle className="flex items-end gap-1 text-5xl tabular-nums">
-              {formatScore(result.overallScore)}
-              <span className="pb-1 text-sm font-normal text-muted-foreground">/100</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Alert>
-              <Info />
-              <AlertTitle>
-                {audience === 'recruiter' ? 'Review signal only' : 'How to read this score'}
-              </AlertTitle>
-              <AlertDescription>
-                {audience === 'recruiter'
-                  ? 'This is a decision-support fit score, not a hiring probability. Review the requirement evidence before making a decision.'
-                  : 'This score summarizes evidence from the submitted CV against structured job requirements. It is not a hiring decision or probability.'}
-              </AlertDescription>
-            </Alert>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>Score breakdown</CardTitle>
-            <CardDescription>
-              {isHybrid
-                ? 'Deterministic constraints and semantic fallback evidence with effective weights.'
-                : 'Deterministic V1 components and their configured contribution.'}
-            </CardDescription>
-            <CardAction>
-              <div className="flex flex-wrap items-center gap-2">
-                {audience === 'recruiter' && result.explainability.semanticModel ? (
-                  <Tooltip>
-                    <TooltipTrigger render={<Badge variant="secondary" className="cursor-help" />}>
-                      {result.explainability.semanticModel.model.replace(/^.*\//, '')} ·{' '}
-                      {result.explainability.semanticModel.outputDimension}d
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {result.explainability.semanticModel.provider} · revision{' '}
-                      {result.explainability.semanticModel.revision.slice(0, 12)}
-                    </TooltipContent>
-                  </Tooltip>
-                ) : null}
-                <Badge variant="outline">
-                  {result.pipeline.code} · v{result.pipeline.semanticVersion}
-                </Badge>
-              </div>
-            </CardAction>
-          </CardHeader>
-          <CardContent className="grid gap-4 lg:grid-cols-2 xl:grid-cols-4">
-            {result.components.map((component) => (
-              <div key={component.id} className="rounded-lg border p-4">
-                <div className="mb-2 flex items-center justify-between gap-3">
-                  <span className="text-sm font-medium">
-                    {componentLabels[component.code] ?? component.code}
-                  </span>
-                  <span className="text-sm font-semibold tabular-nums">
-                    {formatScore(component.rawScore)}
-                  </span>
-                </div>
-                <Progress
-                  value={
-                    component.rawScore == null ? 0 : Math.max(0, Math.min(100, component.rawScore))
-                  }
-                />
-                <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
-                  <span>
-                    Weight {(component.weight * 100).toFixed(0)}%
-                    {component.explanation.configuredWeight != null &&
-                    Math.abs(component.explanation.configuredWeight - component.weight) > 0.0001
-                      ? ` of ${(component.explanation.configuredWeight * 100).toFixed(0)}% configured`
-                      : ''}
-                  </span>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <span className="cursor-help underline decoration-dotted underline-offset-4" />
-                      }
-                    >
-                      Contribution {formatScore(component.weightedScore)}
-                    </TooltipTrigger>
-                    <TooltipContent>Weighted contribution to the overall score</TooltipContent>
-                  </Tooltip>
-                </div>
-                <ComponentExplanation component={component} />
-              </div>
-            ))}
-            {result.components.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No component breakdown was recorded for this run.
-              </p>
-            ) : null}
-          </CardContent>
-        </Card>
-      </div>
-
-      {result.explainability.warnings.length > 0 ? (
-        <Alert>
-          <Info />
-          <AlertTitle>Some evidence could not be scored</AlertTitle>
-          <AlertDescription>
-            {audience === 'recruiter'
-              ? 'Review the unavailable components and CV evidence manually; missing structured data is not treated as a zero score.'
-              : 'Some information in the submitted CV could not be evaluated. Missing structured evidence is not treated as proof that a qualification is absent.'}
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
+    <section className="flex flex-col gap-6">
       <Card>
-        <CardHeader>
-          <CardTitle>Requirement evidence</CardTitle>
-          <CardDescription>
-            Canonical job skills compared with normalized evidence from the submitted resume.
-          </CardDescription>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <StatusBadge status="MATCHED" label={`${matched} matched`} />
-            <StatusBadge status="PARTIAL" label={`${partial} partial`} />
-            {unknown > 0 ? <StatusBadge status="UNKNOWN" label={`${unknown} unknown`} /> : null}
-            <StatusBadge status="MISSING" label={`${missing} missing`} />
-          </div>
-        </CardHeader>
-        <CardContent>
-          {result.skills.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No skill requirements were recorded for this analysis.
-            </p>
-          ) : (
-            <div className="overflow-hidden rounded-lg border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Requirement</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Priority</TableHead>
-                    <TableHead>CV evidence</TableHead>
-                    <TableHead className="text-right">Metadata</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {result.skills.map((skill) => (
-                    <TableRow key={skill.id}>
-                      <TableCell className="font-medium">
-                        <div>{skill.requirement.name}</div>
-                        <Badge variant="outline" className="mt-1 text-[10px]">
-                          {skill.signal === 'SEMANTIC' ? 'Semantic evidence' : 'Exact evidence'}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge status={skill.status} label={skill.status.toLowerCase()} />
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline">
-                          {skill.requirement.isRequired ? 'Required' : 'Preferred'}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="max-w-lg whitespace-normal text-muted-foreground">
-                        <SkillEvidence skill={skill} audience={audience} />
-                      </TableCell>
-                      <TableCell className="text-right text-muted-foreground">
-                        {skill.requirement.minExperienceMonths != null
-                          ? `${skill.requirement.minExperienceMonths} mo min`
-                          : '—'}
-                        {skill.similarityScore != null
-                          ? ` · ${(skill.similarityScore * 100).toFixed(0)}% similarity`
-                          : ''}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+        <CardContent className="grid items-center gap-6 py-2 md:grid-cols-[auto_minmax(0,1fr)]">
+          <div className="relative">
+            {result.overallScore == null ? null : (
+              <ScoreGauge score={result.overallScore} label={t('overallMatch')} />
+            )}
+            <div
+              className={
+                result.overallScore == null
+                  ? 'flex size-44 items-center justify-center text-center text-sm text-muted-foreground'
+                  : 'pointer-events-none absolute inset-0 flex flex-col items-center justify-center'
+              }
+            >
+              {result.overallScore == null ? (
+                t('detailOverallUnavailable')
+              ) : (
+                <>
+                  <span className="font-mono text-4xl font-bold tabular-nums tracking-tight">
+                    {formatScore(result.overallScore)}
+                  </span>
+                  <span className="text-xs text-muted-foreground">{t('scoreOutOf100')}</span>
+                </>
+              )}
             </div>
-          )}
+          </div>
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1">
+              <p className="text-xs text-muted-foreground">{t('overallMatch')}</p>
+              <h2 className="text-display mt-1 text-xl">{t('reviewSignalOnly')}</h2>
+              <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+                {t('recruiterAlertDescription')}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <StatusBadge
+                status="MATCHED"
+                label={t('matchedCount', { count: format.number(matched) })}
+              />
+              <StatusBadge
+                status="PARTIAL"
+                label={t('partialCount', { count: format.number(partial) })}
+              />
+              {unknown > 0 ? (
+                <StatusBadge
+                  status="UNKNOWN"
+                  label={t('unknownCount', { count: format.number(unknown) })}
+                />
+              ) : null}
+              <StatusBadge
+                status="MISSING"
+                label={t('missingCount', { count: format.number(missing) })}
+              />
+            </div>
+            <dl className="grid gap-3 border-t pt-4 text-sm sm:grid-cols-3">
+              <div>
+                <dt className="text-xs text-muted-foreground">{t('runStatus')}</dt>
+                <dd className="mt-1">
+                  <StatusBadge
+                    status={result.status}
+                    label={labels.processingStatus(result.status)}
+                  />
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">{t('completed')}</dt>
+                <dd className="mt-1 font-medium">{formatDate(result.completedAt)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">{tLanguage('label')}</dt>
+                <dd className="mt-1 font-medium">
+                  {languageLabel(result.resumeParseRun.detectedLanguage)}
+                </dd>
+              </div>
+            </dl>
+          </div>
         </CardContent>
       </Card>
 
-      {result.resumeParseRun.intelligence ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Resume intelligence</CardTitle>
-            <CardDescription>
-              Structured evidence extracted from the submitted resume. Employment overlap is counted
-              once in the unique total.
-            </CardDescription>
-            <CardAction>
-              <Badge variant="outline">Parser V2</Badge>
-            </CardAction>
-          </CardHeader>
-          <CardContent className="space-y-5">
-            <div className="grid gap-3 md:grid-cols-3">
-              <div className="rounded-lg border p-4">
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <BriefcaseBusiness className="size-4" />
-                  Unique experience
-                </div>
-                <p className="mt-2 text-2xl font-semibold tabular-nums">
-                  {result.resumeParseRun.intelligence.experienceSummary.uniqueMonths} mo
-                </p>
-              </div>
-              <div className="rounded-lg border p-4">
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <FileText className="size-4" />
-                  Parsed sections
-                </div>
-                <p className="mt-2 text-2xl font-semibold tabular-nums">
-                  {result.resumeParseRun.intelligence.sections.length}
-                </p>
-              </div>
-              <div className="rounded-lg border p-4">
-                <div className="text-sm text-muted-foreground">Employment entries</div>
-                <p className="mt-2 text-2xl font-semibold tabular-nums">
-                  {result.resumeParseRun.intelligence.experiences.length}
-                </p>
-              </div>
-            </div>
-            {result.resumeParseRun.intelligence.experiences.length > 0 ? (
-              <div className="space-y-3">
-                {result.resumeParseRun.intelligence.experiences.map((experience) => (
-                  <div
-                    key={`${experience.ordinal}-${experience.rawDateRange}`}
-                    className="rounded-lg border p-4"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <p className="font-medium">
-                          {experience.jobTitle ?? 'Role not identified'}
-                        </p>
-                        <p className="text-sm text-muted-foreground">
-                          {experience.companyName ?? 'Company not identified'} ·{' '}
-                          {experience.rawDateRange}
-                        </p>
-                      </div>
-                      <Badge variant="secondary">{experience.experienceMonths} mo</Badge>
-                    </div>
-                    {experience.responsibilities.length > 0 ? (
-                      <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-                        {experience.responsibilities.slice(0, 5).map((responsibility) => (
-                          <li key={responsibility}>{responsibility}</li>
-                        ))}
-                      </ul>
-                    ) : null}
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('scoreBreakdown')}</CardTitle>
+          <CardDescription>{t('breakdownDescription')}</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-4 lg:grid-cols-3">
+          {result.components.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t('noComponents')}</p>
+          ) : (
+            groups.map((group) => {
+              const leftOut = isLeftOut(group);
+              const statusLabel = group.notRequired
+                ? t(group.code === 'SKILL' ? 'detailNoSkillRequirement' : 'detailNotRequired')
+                : null;
+              const Icon = componentIcons[group.code];
+              return (
+                <Item
+                  key={group.code}
+                  variant="muted"
+                  role="group"
+                  aria-label={`${t(componentLabelKeys[group.code])}: ${statusLabel ?? formatScore(group.score)}`}
+                  className="block"
+                >
+                  <div className="flex items-center gap-3">
+                    <IconTile
+                      variant="soft"
+                      size="sm"
+                      className={leftOut ? 'text-muted-foreground' : undefined}
+                    >
+                      <Icon />
+                    </IconTile>
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                      {t(componentLabelKeys[group.code])}
+                    </span>
+                    {statusLabel ? (
+                      <span className="text-xs font-medium text-muted-foreground">
+                        {statusLabel}
+                      </span>
+                    ) : (
+                      <span className="font-mono text-xl font-semibold tabular-nums">
+                        {formatScore(group.score)}
+                      </span>
+                    )}
                   </div>
-                ))}
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-      ) : null}
+                  {group.score !== null && !group.notRequired ? (
+                    <Progress className="mt-3" value={Math.max(0, Math.min(100, group.score))} />
+                  ) : null}
+                  {leftOut ? null : (
+                    <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+                      <span>
+                        {t('weightLabel', {
+                          percent: format.number(Math.round(group.weight * 100)),
+                        })}
+                      </span>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <span className="cursor-help underline decoration-dotted underline-offset-4" />
+                          }
+                        >
+                          {t('contribution', { score: formatScore(group.weightedScore) })}
+                        </TooltipTrigger>
+                        <TooltipContent>{t('contributionTooltip')}</TooltipContent>
+                      </Tooltip>
+                    </div>
+                  )}
+                  <ComponentExplanation group={group} skillSummary={skillSummary} />
+                  {leftOut || group.parts.length === 0 ? null : (
+                    <ComponentCalculation group={group} skills={result.skills} />
+                  )}
+                </Item>
+              );
+            })
+          )}
+          {hasUnmappedComponents ? (
+            <p className="text-xs text-muted-foreground lg:col-span-3">{t('breakdownLimited')}</p>
+          ) : null}
+        </CardContent>
+      </Card>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card size="sm">
-          <CardHeader>
-            <CardDescription>Run status</CardDescription>
-            <CardTitle>
-              <StatusBadge status={result.status} />
-            </CardTitle>
-          </CardHeader>
-        </Card>
-        <Card size="sm">
-          <CardHeader>
-            <CardDescription>Completed</CardDescription>
-            <CardTitle>{formatDate(result.completedAt)}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card size="sm">
-          <CardHeader>
-            <CardDescription>Resume language</CardDescription>
-            <CardTitle>{result.resumeParseRun.detectedLanguage ?? 'Not detected'}</CardTitle>
-          </CardHeader>
-        </Card>
-      </div>
+      <ScoreNotice groups={groups} warnings={result.explainability.warnings} />
+
+      <MatchEvidenceSection skills={result.skills} skillSummary={skillSummary} />
     </section>
   );
 }
 
 export function MatchResultLoading() {
+  const t = useTranslations('matching');
   return (
-    <div className="space-y-6" aria-label="Loading analysis result">
+    <div className="flex flex-col gap-6" aria-label={t('loadingAnalysis')}>
       <div className="grid gap-4 xl:grid-cols-[260px_1fr]">
         <Skeleton className="h-56" />
         <Skeleton className="h-56" />
@@ -427,44 +279,31 @@ export function MatchResultLoading() {
   );
 }
 
-export function MatchResultEmpty({
-  recruiter = false,
-  onRun,
-}: {
-  recruiter?: boolean;
-  onRun?: () => void;
-}) {
+export function MatchResultEmpty({ onRun }: { onRun?: () => void }) {
+  const t = useTranslations('matching');
   return (
-    <Empty className="min-h-72 border">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <BrainCircuit />
-        </EmptyMedia>
-        <EmptyTitle>No analysis result yet</EmptyTitle>
-        <EmptyDescription>
-          {recruiter
-            ? 'Run the evidence-backed analysis to create a versioned score, component breakdown, and requirement evidence. Matching does not run automatically on apply.'
-            : 'Your fit analysis appears here after a recruiter runs the evidence-backed matching workflow.'}
-        </EmptyDescription>
-      </EmptyHeader>
-      {recruiter && onRun ? (
-        <EmptyContent>
-          <Button onClick={onRun}>
-            <Play />
-            Run analysis
-          </Button>
-        </EmptyContent>
+    <PageEmptyState
+      title={t('noAnalysisYet')}
+      description={t('emptyRecruiterDescription')}
+      icon={<BrainCircuit />}
+    >
+      {onRun ? (
+        <Button onClick={onRun}>
+          <Play />
+          {t('runAnalysis')}
+        </Button>
       ) : null}
-    </Empty>
+    </PageEmptyState>
   );
 }
 
 export function MatchResultError({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  const t = useTranslations('matching');
   return (
-    <PageEmptyState title="Unable to load analysis" description={message} className="min-h-56">
+    <PageEmptyState title={t('unableLoadAnalysis')} description={message} className="min-h-56">
       {onRetry ? (
         <Button variant="outline" size="sm" onClick={onRetry}>
-          Try again
+          {t('tryAgain')}
         </Button>
       ) : null}
     </PageEmptyState>

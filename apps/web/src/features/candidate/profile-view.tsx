@@ -1,6 +1,11 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { SettingsRail, useSettingsSection } from '@/components/page/settings-rail';
+import { CandidateProfileResumeSection } from '@/features/resume-profile/candidate-profile-resume-section';
+import { Briefcase, GraduationCap, Link2, Sparkles, UserRound } from 'lucide-react';
+import { LocationCascader } from '@/components/location/location-cascader';
 import { useEffect, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Avatar, AvatarFallback, AvatarImage } from '@hiresense/ui/components/avatar';
@@ -20,13 +25,15 @@ import { Spinner } from '@hiresense/ui/components/spinner';
 import { Textarea } from '@hiresense/ui/components/textarea';
 import { toast } from '@hiresense/ui/components/toast';
 import { PageHeader } from '@/components/page/page-header';
+import { PhoneInput } from '@/components/reui/phone-input';
 import type { CandidateProfile } from '@/features/candidate/types';
 import {
   ApiError,
   apiRequest,
   apiUpload,
-  getAuthSession,
-  hasRole,
+  fetchMe,
+  getUserFacingError,
+  hasWorkspaceAccess,
   useAuthSession,
   updateAuthUser,
 } from '@/lib/api-client';
@@ -40,6 +47,9 @@ type ProfileForm = {
   region: string;
   countryCode: string;
   experienceMonthsDeclared: string;
+  portfolioUrl: string;
+  githubUrl: string;
+  linkedinUrl: string;
 };
 
 const emptyForm: ProfileForm = {
@@ -51,6 +61,9 @@ const emptyForm: ProfileForm = {
   region: '',
   countryCode: '',
   experienceMonthsDeclared: '',
+  portfolioUrl: '',
+  githubUrl: '',
+  linkedinUrl: '',
 };
 const MAX_AVATAR_BYTES = 10 * 1024 * 1024;
 const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -66,36 +79,55 @@ function toForm(profile: CandidateProfile): ProfileForm {
     countryCode: profile.countryCode ?? '',
     experienceMonthsDeclared:
       profile.experienceMonthsDeclared == null ? '' : String(profile.experienceMonthsDeclared),
+    portfolioUrl: profile.portfolioUrl ?? '',
+    githubUrl: profile.githubUrl ?? '',
+    linkedinUrl: profile.linkedinUrl ?? '',
   };
 }
 
+const PROFILE_SECTIONS = ['basics', 'experience', 'education', 'skills', 'contact'] as const;
+
 export function ProfileView() {
+  const t = useTranslations('candidate');
   const router = useRouter();
+  const tr = useTranslations('resumeProfile');
+  const [section, setSection] = useSettingsSection(PROFILE_SECTIONS);
   const authSession = useAuthSession();
-  const [exists, setExists] = useState(false);
+  const [profileState, setProfileState] = useState<'unknown' | 'existing' | 'missing'>('unknown');
   const [form, setForm] = useState<ProfileForm>(emptyForm);
+  const [locationId, setLocationId] = useState('');
+  const savedLocation = [form.city, form.region].filter(Boolean).join(', ');
   const [loading, setLoading] = useState(true);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'CANDIDATE')) {
-      router.replace('/login');
-      return;
-    }
     let cancelled = false;
     async function load() {
       try {
-        const profile = await apiRequest<CandidateProfile>('/api/candidates/me');
+        const session = await fetchMe();
         if (cancelled) return;
-        setExists(true);
+        if (!session || !hasWorkspaceAccess(session, 'candidate')) {
+          router.replace('/login');
+          return;
+        }
+        const profile = await apiRequest<CandidateProfile>('/api/candidates/me').catch(
+          (loadError) => {
+            if (loadError instanceof ApiError && loadError.status === 404) {
+              if (!cancelled) setProfileState('missing');
+              return null;
+            }
+            throw loadError;
+          },
+        );
+        if (cancelled) return;
+        if (!profile) return;
+        setProfileState('existing');
         setForm(toForm(profile));
       } catch (loadError) {
         if (cancelled) return;
-        if (loadError instanceof ApiError && loadError.status === 404) setExists(false);
-        else setError(loadError instanceof Error ? loadError.message : 'Unable to load profile.');
+        setError(getUserFacingError(loadError, t('profileLoadError')));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -111,11 +143,11 @@ export function ProfileView() {
     event.target.value = '';
     if (!file) return;
     if (!AVATAR_TYPES.includes(file.type)) {
-      setError('Avatar must be JPEG, PNG, or WebP.');
+      setError(t('profileAvatarTypeError'));
       return;
     }
     if (file.size > MAX_AVATAR_BYTES) {
-      setError('Avatar must not exceed 10 MB.');
+      setError(t('profileAvatarSizeError'));
       return;
     }
     setUploadingAvatar(true);
@@ -126,7 +158,7 @@ export function ProfileView() {
       const result = await apiUpload<{ avatarUrl: string }>('/api/account/avatar', formData);
       updateAuthUser({ avatarUrl: result.avatarUrl });
     } catch (uploadError) {
-      setError(uploadError instanceof Error ? uploadError.message : 'Unable to upload avatar.');
+      setError(getUserFacingError(uploadError, t('profileAvatarUploadError')));
     } finally {
       setUploadingAvatar(false);
     }
@@ -134,6 +166,7 @@ export function ProfileView() {
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
+    if (profileState === 'unknown') return;
     setSaving(true);
     setError(null);
     const payload = {
@@ -146,21 +179,25 @@ export function ProfileView() {
       countryCode: form.countryCode.trim().toUpperCase() || null,
       experienceMonthsDeclared:
         form.experienceMonthsDeclared.trim() === '' ? null : Number(form.experienceMonthsDeclared),
+      portfolioUrl: form.portfolioUrl.trim() || null,
+      githubUrl: form.githubUrl.trim() || null,
+      linkedinUrl: form.linkedinUrl.trim() || null,
     };
     try {
       const profile = await apiRequest<CandidateProfile>('/api/candidates/me', {
-        method: exists ? 'PATCH' : 'POST',
+        method: profileState === 'existing' ? 'PATCH' : 'POST',
         body: JSON.stringify(payload),
       });
-      setExists(true);
+      setProfileState('existing');
       setForm(toForm(profile));
+      setLocationId('');
       toast.add({
         type: 'success',
-        title: 'Profile saved',
-        description: 'Your candidate profile is up to date.',
+        title: t('profileSavedTitle'),
+        description: t('profileSavedDescription'),
       });
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Unable to save profile.');
+      setError(getUserFacingError(saveError, t('profileSaveError')));
     } finally {
       setSaving(false);
     }
@@ -168,187 +205,254 @@ export function ProfileView() {
 
   if (loading)
     return (
-      <div className="mx-auto w-full max-w-4xl space-y-6">
+      <div className="flex flex-col gap-6">
         <Skeleton className="h-16 w-80 max-w-full" />
         <Skeleton className="h-[420px]" />
       </div>
     );
 
+  const sections = [
+    { id: 'basics' as const, label: t('profileSectionBasics'), icon: UserRound },
+    { id: 'experience' as const, label: tr('experienceTitle'), icon: Briefcase },
+    { id: 'education' as const, label: tr('educationTitle'), icon: GraduationCap },
+    { id: 'skills' as const, label: tr('skillsTitle'), icon: Sparkles },
+    { id: 'contact' as const, label: t('profileSectionContact'), icon: Link2 },
+  ];
+
+  const submitButton = (
+    <Button type="submit" disabled={saving || profileState === 'unknown'}>
+      {saving ? (
+        <>
+          <Spinner />
+          {t('profileSaving')}
+        </>
+      ) : profileState === 'unknown' ? (
+        t('profileUnavailable')
+      ) : profileState === 'existing' ? (
+        t('profileSaveChanges')
+      ) : (
+        t('profileCreate')
+      )}
+    </Button>
+  );
+
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6">
+    <div className="flex flex-col gap-6">
       <PageHeader
-        title="Profile"
+        serif
+        title={t('profileTitle')}
         description={
-          exists
-            ? 'Keep your candidate information current for applications and recruiter review.'
-            : 'Create your candidate profile before applying for jobs.'
+          profileState === 'unknown'
+            ? t('profileUnavailable')
+            : profileState === 'existing'
+              ? t('profileDescExisting')
+              : t('profileDescNew')
         }
       />
       {error ? (
         <Alert variant="destructive">
-          <AlertTitle>Unable to save profile</AlertTitle>
+          <AlertTitle>{t('profileAlertTitle')}</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
-      <Card>
-        <CardHeader>
-          <CardTitle>Avatar</CardTitle>
-          <CardDescription>Your account image shown across HireSense.</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-5 sm:grid-cols-[auto_1fr] sm:items-center">
-          <Avatar size="lg" className="size-20">
-            {authSession?.user.avatarUrl ? (
-              <AvatarImage src={authSession.user.avatarUrl} alt="Account avatar" />
-            ) : null}
-            <AvatarFallback className="text-lg">
-              {(form.fullName || authSession?.user.email || 'U').slice(0, 2).toUpperCase()}
-            </AvatarFallback>
-          </Avatar>
-          <Field>
-            <FieldLabel htmlFor="avatar">Avatar</FieldLabel>
-            <Input
-              id="avatar"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              disabled={uploadingAvatar}
-              onChange={uploadAvatar}
-            />
-            <FieldDescription>JPEG, PNG, or WebP. Maximum 10 MB.</FieldDescription>
-            {uploadingAvatar ? (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Spinner />
-                Uploading avatar
-              </div>
-            ) : null}
-          </Field>
-        </CardContent>
-      </Card>
-      <form onSubmit={(event) => void save(event)}>
-        <Card>
-          <CardHeader>
-            <CardTitle>Candidate information</CardTitle>
-            <CardDescription>
-              Basic contact, location, and professional context used throughout HireSense.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <FieldGroup>
-              <div className="grid gap-4 md:grid-cols-2">
+      <SettingsRail
+        sections={sections}
+        value={section}
+        onValueChange={(next) => void setSection(next)}
+      >
+        {section === 'basics' ? (
+          <>
+            <Card>
+              <CardHeader>
+                <CardTitle>{t('profileAvatarTitle')}</CardTitle>
+                <CardDescription>{t('profileAvatarDescription')}</CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-5 sm:grid-cols-[auto_1fr] sm:items-center">
+                <Avatar size="lg" className="size-20">
+                  {authSession?.user.avatarUrl ? (
+                    <AvatarImage src={authSession.user.avatarUrl} alt={t('profileAvatarAlt')} />
+                  ) : null}
+                  <AvatarFallback className="text-lg">
+                    {(form.fullName || authSession?.user.email || 'U').slice(0, 2).toUpperCase()}
+                  </AvatarFallback>
+                </Avatar>
                 <Field>
-                  <FieldLabel htmlFor="fullName">Full name</FieldLabel>
+                  <FieldLabel htmlFor="avatar">{t('profileAvatarTitle')}</FieldLabel>
                   <Input
-                    id="fullName"
-                    required
-                    value={form.fullName}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, fullName: event.target.value }))
-                    }
+                    id="avatar"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    disabled={uploadingAvatar}
+                    onChange={uploadAvatar}
                   />
+                  <FieldDescription>{t('profileAvatarHint')}</FieldDescription>
+                  {uploadingAvatar ? (
+                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                      <Spinner />
+                      {t('profileUploadingAvatar')}
+                    </div>
+                  ) : null}
                 </Field>
-                <Field>
-                  <FieldLabel htmlFor="phone">Phone</FieldLabel>
-                  <Input
-                    id="phone"
-                    value={form.phone}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, phone: event.target.value }))
-                    }
-                  />
-                </Field>
-              </div>
-              <Field>
-                <FieldLabel htmlFor="headline">Professional headline</FieldLabel>
-                <Input
-                  id="headline"
-                  placeholder="Full Stack Developer"
-                  value={form.headline}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, headline: event.target.value }))
-                  }
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="summary">Summary</FieldLabel>
-                <Textarea
-                  id="summary"
-                  rows={6}
-                  placeholder="Briefly describe your experience and focus."
-                  value={form.summary}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, summary: event.target.value }))
-                  }
-                />
-              </Field>
-              <div className="grid gap-4 md:grid-cols-3">
-                <Field>
-                  <FieldLabel htmlFor="city">City</FieldLabel>
-                  <Input
-                    id="city"
-                    value={form.city}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, city: event.target.value }))
-                    }
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="region">Region</FieldLabel>
-                  <Input
-                    id="region"
-                    value={form.region}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, region: event.target.value }))
-                    }
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="countryCode">Country code</FieldLabel>
-                  <Input
-                    id="countryCode"
-                    maxLength={2}
-                    placeholder="VN"
-                    value={form.countryCode}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, countryCode: event.target.value }))
-                    }
-                  />
-                </Field>
-              </div>
-              <Field>
-                <FieldLabel htmlFor="experienceMonthsDeclared">
-                  Declared experience (months)
-                </FieldLabel>
-                <Input
-                  id="experienceMonthsDeclared"
-                  type="number"
-                  min={0}
-                  value={form.experienceMonthsDeclared}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      experienceMonthsDeclared: event.target.value,
-                    }))
-                  }
-                  className="max-w-48"
-                />
-              </Field>
-            </FieldGroup>
-          </CardContent>
-          <CardFooter className="justify-end border-t">
-            <Button type="submit" disabled={saving}>
-              {saving ? (
-                <>
-                  <Spinner />
-                  Saving
-                </>
-              ) : exists ? (
-                'Save changes'
-              ) : (
-                'Create profile'
-              )}
-            </Button>
-          </CardFooter>
-        </Card>
-      </form>
+              </CardContent>
+            </Card>
+            <form onSubmit={(event) => void save(event)}>
+              <Card>
+                <CardHeader>
+                  <CardTitle>{t('profileInfoTitle')}</CardTitle>
+                  <CardDescription>{t('profileInfoDescription')}</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <FieldGroup>
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <Field>
+                        <FieldLabel htmlFor="fullName">{t('profileFullName')}</FieldLabel>
+                        <Input
+                          id="fullName"
+                          required
+                          value={form.fullName}
+                          onChange={(event) =>
+                            setForm((current) => ({ ...current, fullName: event.target.value }))
+                          }
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="phone">{t('profilePhone')}</FieldLabel>
+                        <PhoneInput
+                          id="phone"
+                          value={form.phone}
+                          onChange={(phone) =>
+                            setForm((current) => ({ ...current, phone: phone ?? '' }))
+                          }
+                        />
+                      </Field>
+                    </div>
+                    <Field>
+                      <FieldLabel htmlFor="headline">{t('profileHeadline')}</FieldLabel>
+                      <Input
+                        id="headline"
+                        placeholder={t('profileHeadlinePlaceholder')}
+                        value={form.headline}
+                        onChange={(event) =>
+                          setForm((current) => ({ ...current, headline: event.target.value }))
+                        }
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="summary">{t('profileSummary')}</FieldLabel>
+                      <Textarea
+                        id="summary"
+                        rows={6}
+                        placeholder={t('profileSummaryPlaceholder')}
+                        value={form.summary}
+                        onChange={(event) =>
+                          setForm((current) => ({ ...current, summary: event.target.value }))
+                        }
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="profile-location">{t('profileLocation')}</FieldLabel>
+                      <LocationCascader
+                        id="profile-location"
+                        value={locationId}
+                        ariaLabel={t('profileLocation')}
+                        placeholder={savedLocation || undefined}
+                        onChange={(selection) => {
+                          setLocationId(selection.id);
+                          setForm((current) => ({
+                            ...current,
+                            region: selection.path[0] ?? '',
+                            city: selection.path[1] ?? '',
+                            countryCode: selection.id ? (selection.countryCode ?? '') : '',
+                          }));
+                        }}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="experienceMonthsDeclared">
+                        {t('profileExperienceLabel')}
+                      </FieldLabel>
+                      <Input
+                        id="experienceMonthsDeclared"
+                        type="number"
+                        min={0}
+                        value={form.experienceMonthsDeclared}
+                        onChange={(event) =>
+                          setForm((current) => ({
+                            ...current,
+                            experienceMonthsDeclared: event.target.value,
+                          }))
+                        }
+                        className="max-w-48"
+                      />
+                    </Field>
+                  </FieldGroup>
+                </CardContent>
+                <CardFooter className="justify-end border-t">{submitButton}</CardFooter>
+              </Card>
+            </form>
+          </>
+        ) : null}
+        {section === 'experience' ? (
+          <CandidateProfileResumeSection section="experience" title={tr('experienceTitle')} />
+        ) : null}
+        {section === 'education' ? (
+          <CandidateProfileResumeSection section="education" title={tr('educationTitle')} />
+        ) : null}
+        {section === 'skills' ? (
+          <CandidateProfileResumeSection section="skills" title={tr('skillsTitle')} />
+        ) : null}
+        {section === 'contact' ? (
+          <form onSubmit={(event) => void save(event)}>
+            <Card>
+              <CardHeader>
+                <CardTitle>{t('profileLinksTitle')}</CardTitle>
+                <CardDescription>{t('profileLinksDescription')}</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <FieldGroup>
+                  <Field>
+                    <FieldLabel htmlFor="portfolioUrl">{t('profilePortfolioLabel')}</FieldLabel>
+                    <Input
+                      id="portfolioUrl"
+                      type="url"
+                      placeholder={t('profilePortfolioPlaceholder')}
+                      value={form.portfolioUrl}
+                      onChange={(event) =>
+                        setForm((current) => ({ ...current, portfolioUrl: event.target.value }))
+                      }
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="githubUrl">{t('profileGithubLabel')}</FieldLabel>
+                    <Input
+                      id="githubUrl"
+                      type="url"
+                      placeholder={t('profileGithubPlaceholder')}
+                      value={form.githubUrl}
+                      onChange={(event) =>
+                        setForm((current) => ({ ...current, githubUrl: event.target.value }))
+                      }
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="linkedinUrl">{t('profileLinkedinLabel')}</FieldLabel>
+                    <Input
+                      id="linkedinUrl"
+                      type="url"
+                      placeholder={t('profileLinkedinPlaceholder')}
+                      value={form.linkedinUrl}
+                      onChange={(event) =>
+                        setForm((current) => ({ ...current, linkedinUrl: event.target.value }))
+                      }
+                    />
+                  </Field>
+                </FieldGroup>
+              </CardContent>
+              <CardFooter className="justify-end border-t">{submitButton}</CardFooter>
+            </Card>
+          </form>
+        ) : null}
+      </SettingsRail>
     </div>
   );
 }

@@ -2,10 +2,14 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { BriefcaseBusiness, Filter, Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { BriefcaseBusiness, Filter } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import type {
+  CandidateRecommendationItemsResponse,
+  CandidateRecommendationRunView,
+} from '@hiresense/types';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
-import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
   Card,
@@ -14,15 +18,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@hiresense/ui/components/card';
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@hiresense/ui/components/empty';
-import { Input } from '@hiresense/ui/components/input';
+import { ItemGroup, ItemSeparator } from '@hiresense/ui/components/item';
 import { Label } from '@hiresense/ui/components/label';
 import {
   Select,
@@ -31,28 +27,44 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@hiresense/ui/components/select';
-import { Separator } from '@hiresense/ui/components/separator';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
+import { LocationCascader } from '@/components/location/location-cascader';
 import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
-import type {
-  CandidateJobRecommendationItem,
-  CandidateJobRecommendationsResponse,
-  ResumeListItem,
-} from '@/features/candidate/types';
-import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
+import { CategoryFilter } from '@/components/reui/category-filter';
+import { Frame, FrameFooter, FramePanel } from '@/components/reui/frame';
+import { PagePagination } from '@/components/reui/page-pagination';
+import { IndustryFilter } from '@/features/candidate/recommendation-industry-filter';
+import { RecommendationItem } from '@/features/candidate/recommendation-item';
+import {
+  RecommendationRunStatus,
+  WARNING_MESSAGE_KEYS,
+  WarningMessages,
+} from '@/features/candidate/recommendation-run-status';
+import type { ResumeListItem } from '@/features/candidate/types';
+import type { PublicJobListItem } from '@/features/public/types';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
+import {
+  ApiError,
+  apiRequest,
+  fetchMe,
+  getUserFacingError,
+  hasWorkspaceAccess,
+} from '@/lib/api-client';
+import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
 
 type RecommendationFilters = {
   employmentType: string;
   workplaceType: string;
-  location: string;
+  locationId: string;
   industryId: string;
 };
 
 const EMPTY_FILTERS: RecommendationFilters = {
   employmentType: '',
   workplaceType: '',
-  location: '',
+  locationId: '',
   industryId: '',
 };
 const EMPLOYMENT_TYPES = [
@@ -65,526 +77,516 @@ const EMPLOYMENT_TYPES = [
   'OTHER',
 ] as const;
 const WORKPLACE_TYPES = ['ONSITE', 'HYBRID', 'REMOTE'] as const;
-const COMPONENT_LABELS: Record<string, string> = {
-  SKILL_EXACT: 'Skills',
-  SKILL_SEMANTIC: 'Semantic',
-  EXPERIENCE: 'Experience',
-  EDUCATION: 'Education',
-};
-const WARNING_LABELS: Record<string, string> = {
-  SEMANTIC_UNAVAILABLE:
-    'Semantic matching is temporarily unavailable; scores use structured signals only.',
-  RESUME_SEMANTIC_CONTEXT_EMPTY:
-    'This resume has too little structured content for semantic matching.',
-  JOB_SKILLS_NOT_STRUCTURED:
-    'This job has no structured skill requirements, so skill scoring is unavailable.',
-  EXPERIENCE_UNKNOWN: 'Resume experience is incomplete, so the experience signal is uncertain.',
-  EDUCATION_UNKNOWN: 'Resume education is incomplete, so the education signal is uncertain.',
-  CANDIDATE_POOL_TRUNCATED:
-    'Recommendations are ranked from the newest 200 eligible jobs. Narrow filters for a more focused set.',
-  RESUME_VERSION_NOT_CURRENT:
-    'The selected resume version is not the current version of that resume.',
-  RESUME_PARSE_NOT_LATEST:
-    'A newer resume parse exists; these recommendations use the latest successful parse.',
-};
-
-function warningLabel(code: string) {
-  return WARNING_LABELS[code] ?? code.replaceAll('_', ' ').toLowerCase();
-}
-
-function scoreLabel(score: number | null) {
-  return score == null ? 'Unavailable' : score.toFixed(1);
-}
-
-function monthLabel(months: number) {
-  if (months < 12) return `${months} mo`;
-  const years = Math.floor(months / 12);
-  const remainder = months % 12;
-  return remainder ? `${years}y ${remainder}mo` : `${years}y`;
-}
-
-function RecommendationCard({ item }: { item: CandidateJobRecommendationItem }) {
-  const explanation = item.recommendation.explanation;
-  return (
-    <Card>
-      <CardHeader className="gap-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span>{item.company.name}</span>
-              {item.version.employmentType ? (
-                <Badge variant="outline">{item.version.employmentType}</Badge>
-              ) : null}
-              {item.version.workplaceType ? (
-                <Badge variant="outline">{item.version.workplaceType}</Badge>
-              ) : null}
-              {item.version.locations?.[0]?.displayName ? (
-                <span>{item.version.locations[0].displayName}</span>
-              ) : null}
-            </div>
-            <CardTitle className="text-lg">{item.version.title}</CardTitle>
-            <CardDescription>{item.version.summary ?? item.version.description}</CardDescription>
-          </div>
-          <div className="shrink-0 sm:text-right">
-            <div
-              className="text-2xl font-semibold tabular-nums"
-              aria-label={`Recommendation score ${scoreLabel(item.recommendation.score)}`}
-            >
-              {scoreLabel(item.recommendation.score)}
-            </div>
-            <div className="text-xs text-muted-foreground">relevance score</div>
-          </div>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          {item.recommendation.components.map((component) => (
-            <div key={component.code} className="rounded-md border px-3 py-2">
-              <div className="text-xs text-muted-foreground">
-                {COMPONENT_LABELS[component.code] ?? component.code}
-              </div>
-              <div className="mt-1 flex items-center justify-between gap-2">
-                <span className="font-medium tabular-nums">{scoreLabel(component.score)}</span>
-                <Badge variant="outline">{component.status.toLowerCase()}</Badge>
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="space-y-2">
-            <div className="text-sm font-medium">Why it may be relevant</div>
-            {explanation.matchedRequiredSkills.length > 0 ? (
-              <div className="space-y-2">
-                <div className="flex flex-wrap gap-1.5">
-                  {explanation.matchedRequiredSkills.map((skill) => (
-                    <Badge key={skill.name} variant="secondary">
-                      {skill.name}
-                    </Badge>
-                  ))}
-                </div>
-                {explanation.matchedRequiredSkills.some((skill) => skill.evidence) ? (
-                  <div className="space-y-1 text-xs text-muted-foreground">
-                    {explanation.matchedRequiredSkills.flatMap((skill) =>
-                      skill.evidence
-                        ? [
-                            <div key={skill.name}>
-                              {skill.name}: {skill.evidence}
-                            </div>,
-                          ]
-                        : [],
-                    )}
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <div className="text-sm text-muted-foreground">
-                No required skill matches were confirmed.
-              </div>
-            )}
-            <div className="text-xs text-muted-foreground">
-              Experience: {monthLabel(explanation.experience.knownMonths)} known
-              {explanation.experience.requiredMinMonths != null
-                ? ` · ${monthLabel(explanation.experience.requiredMinMonths)} required`
-                : ' · no minimum'}
-              {' · '}Education: {explanation.education.highestDegree ?? 'unknown'}
-            </div>
-          </div>
-          <div className="space-y-2">
-            <div className="text-sm font-medium">Potential gaps</div>
-            {explanation.missingRequiredSkills.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {explanation.missingRequiredSkills.map((skill) => (
-                  <Badge key={skill} variant="outline">
-                    {skill}
-                  </Badge>
-                ))}
-              </div>
-            ) : (
-              <div className="text-sm text-muted-foreground">
-                No required structured skill gaps were found.
-              </div>
-            )}
-            {item.recommendation.warnings.length > 0 ? (
-              <div className="text-xs text-muted-foreground">
-                {item.recommendation.warnings.map(warningLabel).join(' ')}
-              </div>
-            ) : null}
-          </div>
-        </div>
-        <Separator />
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-          <p className="text-xs text-muted-foreground">{item.recommendation.meaning}</p>
-          <Button
-            nativeButton={false}
-            size="sm"
-            className="w-full sm:w-auto"
-            render={<Link href={`/jobs/${item.id}`} />}
-          >
-            Review job
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
-  );
+const BASE_PATH = '/api/candidates/me/job-recommendations/runs';
+/** The run fields that can change which items (and what coverage) the result page shows. */
+function itemSignature(run: CandidateRecommendationRunView): string {
+  return JSON.stringify([run.status, run.phase, run.completion, run.coverage, run.warnings]);
 }
 
 export function JobRecommendationsView() {
+  const t = useTranslations('candidate.groundedRecommendations');
+  const format = useAppFormatters();
+  const labels = useDomainLabels();
   const router = useRouter();
   const [resumes, setResumes] = useState<ResumeListItem[]>([]);
+  const [authorized, setAuthorized] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [initialError, setInitialError] = useState<string | null>(null);
+  const [initialAttempt, setInitialAttempt] = useState(0);
   const [resumeVersionId, setResumeVersionId] = useState('DEFAULT');
   const [draftFilters, setDraftFilters] = useState<RecommendationFilters>(EMPTY_FILTERS);
   const [filters, setFilters] = useState<RecommendationFilters>(EMPTY_FILTERS);
-  const [response, setResponse] = useState<CandidateJobRecommendationsResponse | null>(null);
+  const [generationAttempt, setGenerationAttempt] = useState(0);
+  const [activeRun, setActiveRun] = useState<{
+    context: string;
+    run: CandidateRecommendationRunView;
+  } | null>(null);
+  const [response, setResponse] =
+    useState<CandidateRecommendationItemsResponse<PublicJobListItem> | null>(null);
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [pageRefresh, setPageRefresh] = useState(0);
+  const [pageLoading, setPageLoading] = useState(false);
+  const [generationFailure, setGenerationFailure] = useState<{
+    context: string;
+    message: string;
+    unavailable: boolean;
+  } | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const generation = useRef(0);
+  const mode = useRef<CandidateRecommendationItemsResponse<PublicJobListItem>['mode'] | null>(null);
+  const lastRun = useRef<CandidateRecommendationRunView | null>(null);
+  const context = JSON.stringify({ resumeVersionId, filters, generationAttempt });
+  const run = activeRun?.context === context ? activeRun.run : null;
+  const runId = run?.id;
+  const processing = run?.status === 'PENDING' || run?.status === 'PROCESSING';
+  const generationError = generationFailure?.context === context ? generationFailure.message : null;
+  const serviceUnavailable =
+    generationFailure?.context === context && generationFailure.unavailable;
+  const generating = authorized && !run && !generationError;
 
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'CANDIDATE')) {
-      router.replace('/login');
-      return;
-    }
-    let cancelled = false;
-    apiRequest<ResumeListItem[]>('/api/resumes')
-      .then((items) => {
-        if (!cancelled) setResumes(items.filter((item) => item.currentVersion != null));
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [router]);
-
-  useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'CANDIDATE')) return;
-    let cancelled = false;
-    async function load() {
-      setLoading(true);
-      setError(null);
+    const controller = new AbortController();
+    async function initialize() {
+      setInitialLoading(true);
+      setInitialError(null);
+      setAuthorized(false);
       try {
-        const params = new URLSearchParams({ page: String(page), limit: '20' });
-        if (resumeVersionId !== 'DEFAULT') params.set('resumeVersionId', resumeVersionId);
-        if (filters.employmentType.trim())
-          params.set('employmentType', filters.employmentType.trim());
-        if (filters.workplaceType.trim()) params.set('workplaceType', filters.workplaceType.trim());
-        if (filters.location.trim()) params.set('location', filters.location.trim());
-        if (filters.industryId) params.set('industryId', filters.industryId);
-        const next = await apiRequest<CandidateJobRecommendationsResponse>(
-          `/api/candidates/me/job-recommendations?${params}`,
-        );
-        if (!cancelled) setResponse(next);
-      } catch (loadError) {
-        if (!cancelled) {
-          setResponse(null);
-          setError(
-            loadError instanceof Error ? loadError.message : 'Unable to load job recommendations.',
-          );
+        const session = await fetchMe();
+        if (controller.signal.aborted) return;
+        if (!session || !hasWorkspaceAccess(session, 'candidate')) {
+          router.replace('/login');
+          return;
         }
+        const items = await apiRequest<ResumeListItem[]>('/api/resumes', {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        setResumes(items.filter((item) => item.currentVersion != null));
+        setAuthorized(true);
+      } catch (error) {
+        if (!controller.signal.aborted)
+          setInitialError(getUserFacingError(error, t('initialLoadError')));
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setInitialLoading(false);
       }
     }
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [filters, page, resumeVersionId]);
+    void initialize();
+    return () => controller.abort();
+  }, [router, initialAttempt, t]);
+
+  useEffect(() => {
+    if (!authorized) return;
+    const controller = new AbortController();
+    const currentGeneration = ++generation.current;
+    async function generate() {
+      try {
+        const result = await apiRequest<{ run: CandidateRecommendationRunView; reused: boolean }>(
+          BASE_PATH,
+          {
+            method: 'POST',
+            signal: controller.signal,
+            body: JSON.stringify({
+              ...(resumeVersionId !== 'DEFAULT' ? { resumeVersionId } : {}),
+              ...(filters.employmentType ? { employmentType: filters.employmentType } : {}),
+              ...(filters.workplaceType ? { workplaceType: filters.workplaceType } : {}),
+              ...(filters.locationId ? { locationId: filters.locationId } : {}),
+              ...(filters.industryId ? { industryId: [filters.industryId] } : {}),
+            }),
+          },
+        );
+        if (controller.signal.aborted || generation.current !== currentGeneration) return;
+        setPage(1);
+        setResponse(null);
+        setPageError(null);
+        setPollError(null);
+        mode.current = null;
+        lastRun.current = result.run;
+        setActiveRun({ context, run: result.run });
+      } catch (error) {
+        if (controller.signal.aborted || generation.current !== currentGeneration) return;
+        setGenerationFailure({
+          context,
+          message: getUserFacingError(error, t('loadError')),
+          unavailable: error instanceof ApiError && error.status === 503,
+        });
+      }
+    }
+    void generate();
+    return () => controller.abort();
+  }, [authorized, context, filters, resumeVersionId, t]);
+
+  // Run status/progress changes arrive as invalidations; each one reloads the run snapshot over
+  // REST. The item page is only refetched when the run changed in a way that can affect items,
+  // so identical snapshots never reset pagination or flash the list.
+  const { refreshNow } = useRealtimeInvalidation({
+    key: `candidate-recommendations:${runId ?? ''}`,
+    topics: ['me'],
+    resources: ['recommendations'],
+    entityId: runId,
+    mode: 'active-run',
+    active: processing,
+    enabled: Boolean(runId),
+    refresh: async (signal) => {
+      const currentGeneration = generation.current;
+      try {
+        const next = await apiRequest<CandidateRecommendationRunView>(`${BASE_PATH}/${runId}`, {
+          signal,
+        });
+        if (signal.aborted || generation.current !== currentGeneration) return;
+        const previous = lastRun.current;
+        if (previous && JSON.stringify(previous) === JSON.stringify(next)) {
+          setPollError(null);
+          return;
+        }
+        lastRun.current = next;
+        setActiveRun({ context, run: next });
+        setPollError(null);
+        if (!previous || itemSignature(previous) !== itemSignature(next))
+          setPageRefresh((value) => value + 1);
+      } catch (error) {
+        if (signal.aborted || generation.current !== currentGeneration) return;
+        setPollError(getUserFacingError(error, t('pollError')));
+        throw error;
+      }
+    },
+  });
+
+  useEffect(() => {
+    if (!runId) return;
+    const controller = new AbortController();
+    const currentGeneration = generation.current;
+    async function loadPage() {
+      setPageLoading(true);
+      setPageError(null);
+      try {
+        const next = await apiRequest<CandidateRecommendationItemsResponse<PublicJobListItem>>(
+          `${BASE_PATH}/${runId}/items?${new URLSearchParams({ page: String(page), limit: '20' })}`,
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted || generation.current !== currentGeneration) return;
+        const changedMode = mode.current !== null && mode.current !== next.mode;
+        mode.current = next.mode;
+        if (changedMode && page !== 1) {
+          setResponse(null);
+          setPage(1);
+          return;
+        }
+        setResponse(next);
+      } catch (error) {
+        if (controller.signal.aborted || generation.current !== currentGeneration) return;
+        setPageError(getUserFacingError(error, t('itemsError')));
+      } finally {
+        if (!controller.signal.aborted && generation.current === currentGeneration)
+          setPageLoading(false);
+      }
+    }
+    void loadPage();
+    return () => controller.abort();
+  }, [runId, context, page, pageRefresh, t]);
 
   function applyFilters() {
-    setPage(1);
-    setFilters({ ...draftFilters });
+    const next = draftFilters;
+    setDraftFilters(next);
+    setFilters((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
   }
 
   function clearFilters() {
-    setPage(1);
     setDraftFilters(EMPTY_FILTERS);
-    setFilters(EMPTY_FILTERS);
+    setFilters((current) =>
+      JSON.stringify(current) === JSON.stringify(EMPTY_FILTERS) ? current : EMPTY_FILTERS,
+    );
   }
 
+  const coverage = run?.coverage;
+  const items =
+    response &&
+    response.runId === runId &&
+    response.pagination.page === page &&
+    !(run?.status === 'SUCCEEDED' && response.mode !== 'ASSESSED')
+      ? response
+      : null;
+  const warningCodes = [...new Set([...(run?.warnings ?? []), ...(items?.warnings ?? [])])];
+  const knownWarnings = warningCodes.filter((code) => Object.hasOwn(WARNING_MESSAGE_KEYS, code));
+  const emptyKey = processing
+    ? 'pendingEmpty'
+    : run?.status === 'FAILED'
+      ? 'failedEmpty'
+      : coverage?.eligibleTotal === 0
+        ? 'noEligible'
+        : coverage?.rankedTotal === 0
+          ? 'noRelated'
+          : 'noVisible';
+
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Recommendations"
-        description="Prioritize visible jobs using a known resume version, structured requirements, and semantic similarity. Recommendations are decision support, not employment predictions."
-      />
+    <div className="flex flex-col gap-6">
+      <PageHeader serif title={t('title')} description={t('description')} />
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex items-center gap-2">
             <Filter className="size-4" />
-            Recommendation context
+            {t('contextTitle')}
           </CardTitle>
-          <CardDescription>
-            Choose the resume context and optional preferences explicitly. HireSense does not infer
-            location, industry, employment type, or workplace preferences from your profile.
-          </CardDescription>
+          <CardDescription>{t('contextDescription')}</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-4 xl:grid-cols-[minmax(220px,1fr)_repeat(4,minmax(150px,0.8fr))_auto] xl:items-end">
-          <div className="space-y-2">
-            <Label htmlFor="recommendation-resume">Resume context</Label>
+        <CardContent className="grid min-w-0 grid-cols-1 gap-6 sm:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-2 sm:col-span-2">
+            <Label htmlFor="recommendation-resume">{t('resumeLabel')}</Label>
             <Select
               value={resumeVersionId}
+              disabled={!authorized}
               onValueChange={(value) => {
-                if (value) {
-                  setResumeVersionId(value);
-                  setPage(1);
-                }
+                if (value) setResumeVersionId(value);
               }}
             >
-              <SelectTrigger id="recommendation-resume" aria-label="Recommendation resume">
+              <SelectTrigger
+                id="recommendation-resume"
+                aria-label={t('resumeAria')}
+                className="w-full"
+              >
                 <SelectValue>
                   {(value) => {
-                    if (value === 'DEFAULT') return 'Default resume';
+                    if (value === 'DEFAULT') return t('defaultResume');
                     const resume = resumes.find((item) => item.currentVersion?.id === value);
                     return resume
-                      ? `${resume.name} · v${resume.currentVersion?.versionNo}`
-                      : 'Resume';
+                      ? t('resumeVersion', {
+                          name: resume.name,
+                          version: format.number(resume.currentVersion?.versionNo ?? 0),
+                        })
+                      : t('resumeFallback');
                   }}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="DEFAULT">Default resume</SelectItem>
+                <SelectItem value="DEFAULT">{t('defaultResume')}</SelectItem>
                 {resumes.map((resume) =>
                   resume.currentVersion ? (
                     <SelectItem key={resume.currentVersion.id} value={resume.currentVersion.id}>
-                      {resume.name} · v{resume.currentVersion.versionNo}
-                      {resume.isDefault ? ' · default' : ''}
+                      {t('resumeVersion', {
+                        name: resume.name,
+                        version: format.number(resume.currentVersion.versionNo),
+                      })}
+                      {resume.isDefault ? t('defaultSuffix') : ''}
                     </SelectItem>
                   ) : null,
                 )}
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="recommendation-employment">Employment type</Label>
-            <Select
-              value={draftFilters.employmentType || 'ALL'}
-              onValueChange={(value) =>
-                setDraftFilters((current) => ({
-                  ...current,
-                  employmentType: value === 'ALL' || !value ? '' : value,
-                }))
-              }
-            >
-              <SelectTrigger
-                id="recommendation-employment"
-                aria-label="Recommendation employment type"
-              >
-                <SelectValue>
-                  {(value) => (value === 'ALL' ? 'Any employment type' : value)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">Any employment type</SelectItem>
-                {EMPLOYMENT_TYPES.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {value}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="recommendation-workplace">Workplace type</Label>
-            <Select
-              value={draftFilters.workplaceType || 'ALL'}
-              onValueChange={(value) =>
-                setDraftFilters((current) => ({
-                  ...current,
-                  workplaceType: value === 'ALL' || !value ? '' : value,
-                }))
-              }
-            >
-              <SelectTrigger
-                id="recommendation-workplace"
-                aria-label="Recommendation workplace type"
-              >
-                <SelectValue>
-                  {(value) => (value === 'ALL' ? 'Any workplace type' : value)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">Any workplace type</SelectItem>
-                {WORKPLACE_TYPES.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {value}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="recommendation-location">Location</Label>
-            <Input
+          <div className="flex min-w-0 flex-col gap-2">
+            <Label htmlFor="recommendation-location">{t('locationLabel')}</Label>
+            <LocationCascader
               id="recommendation-location"
-              value={draftFilters.location}
-              onChange={(event) =>
-                setDraftFilters((current) => ({ ...current, location: event.target.value }))
+              value={draftFilters.locationId}
+              ariaLabel={t('locationLabel')}
+              onChange={(selection) =>
+                setDraftFilters((current) => ({ ...current, locationId: selection.id }))
               }
-              placeholder="City, region, or country"
             />
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="recommendation-industry">Industry</Label>
-            <Select
-              value={draftFilters.industryId || 'ALL'}
-              onValueChange={(value) =>
-                setDraftFilters((current) => ({
-                  ...current,
-                  industryId: value === 'ALL' || !value ? '' : value,
-                }))
+          <div className="flex min-w-0 flex-col gap-2">
+            <Label htmlFor="recommendation-industry">{t('industryLabel')}</Label>
+            <IndustryFilter
+              industries={activeRun?.run.filterOptions.industries}
+              value={draftFilters.industryId}
+              onChange={(value) =>
+                setDraftFilters((current) => ({ ...current, industryId: value }))
               }
-            >
-              <SelectTrigger id="recommendation-industry" aria-label="Recommendation industry">
-                <SelectValue>
-                  {(value) =>
-                    value === 'ALL'
-                      ? 'Any industry'
-                      : (response?.filterOptions.industries.find(
-                          (industry) => industry.id === value,
-                        )?.name ?? 'Industry')
-                  }
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">Any industry</SelectItem>
-                {response?.filterOptions.industries.map((industry) => (
-                  <SelectItem key={industry.id} value={industry.id}>
-                    {industry.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              disabled={!authorized || !activeRun}
+            />
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex">
-            <Button onClick={applyFilters}>Update</Button>
-            <Button variant="outline" onClick={clearFilters}>
-              Clear
+          <div className="flex min-w-0 flex-col gap-2 sm:col-span-2">
+            <Label>{t('employmentLabel')}</Label>
+            <CategoryFilter
+              options={[
+                { value: '', label: t('anyEmployment') },
+                ...EMPLOYMENT_TYPES.map((value) => ({
+                  value,
+                  label: labels.employmentType(value),
+                })),
+              ]}
+              value={draftFilters.employmentType}
+              onChange={(value) =>
+                setDraftFilters((current) => ({ ...current, employmentType: value }))
+              }
+              ariaLabel={t('employmentAria')}
+              size="sm"
+            />
+          </div>
+          <div className="flex min-w-0 flex-col gap-2 sm:col-span-2">
+            <Label>{t('workplaceLabel')}</Label>
+            <CategoryFilter
+              options={[
+                { value: '', label: t('anyWorkplace') },
+                ...WORKPLACE_TYPES.map((value) => ({ value, label: labels.workplaceType(value) })),
+              ]}
+              value={draftFilters.workplaceType}
+              onChange={(value) =>
+                setDraftFilters((current) => ({ ...current, workplaceType: value }))
+              }
+              ariaLabel={t('workplaceAria')}
+              size="sm"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2 border-t pt-4 sm:col-span-2 sm:flex sm:justify-end">
+            <Button disabled={!authorized} onClick={applyFilters}>
+              {t('apply')}
+            </Button>
+            <Button variant="outline" disabled={!authorized} onClick={clearFilters}>
+              {t('clear')}
             </Button>
           </div>
         </CardContent>
       </Card>
 
-      {error ? (
-        <PageEmptyState title="Unable to load recommendations" description={error}>
-          <Button
-            nativeButton={false}
-            size="sm"
-            variant="outline"
-            render={<Link href="/candidate/resumes" />}
-          >
-            Manage resumes
-          </Button>
-        </PageEmptyState>
-      ) : null}
-      {response?.source.stale ? (
-        <Alert>
-          <AlertTitle>Resume source may be stale</AlertTitle>
-          <AlertDescription>
-            {response.source.staleWarnings.map(warningLabel).join(' ')}
+      {initialError ? (
+        <Alert variant="destructive">
+          <AlertTitle>{t('loadErrorTitle')}</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>{initialError}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setInitialAttempt((value) => value + 1)}
+            >
+              {t('retry')}
+            </Button>
           </AlertDescription>
         </Alert>
       ) : null}
-      {response?.warnings.length ? (
+      {serviceUnavailable ? (
         <Alert>
-          <AlertTitle>Recommendation limitations</AlertTitle>
-          <AlertDescription>{response.warnings.map(warningLabel).join(' ')}</AlertDescription>
+          <AlertTitle>{t('unavailableTitle')}</AlertTitle>
+          <AlertDescription>{t('unavailableDescription')}</AlertDescription>
+          <Button nativeButton={false} size="sm" variant="outline" render={<Link href="/jobs" />}>
+            <BriefcaseBusiness />
+            {t('searchJobs')}
+          </Button>
         </Alert>
       ) : null}
-
-      {loading ? (
-        <div className="space-y-3">
-          <Skeleton className="h-28" />
+      {generationError ? (
+        <Alert variant="destructive">
+          <AlertTitle>{t('loadErrorTitle')}</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>{generationError}</span>
+            <span className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setGenerationAttempt((value) => value + 1)}
+              >
+                {t('retry')}
+              </Button>
+              <Button
+                nativeButton={false}
+                size="sm"
+                variant="outline"
+                render={<Link href="/candidate/resumes" />}
+              >
+                {t('manageResumes')}
+              </Button>
+            </span>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {run?.stale || run?.source.staleWarnings.length ? (
+        <Alert>
+          <AlertTitle>{t('staleTitle')}</AlertTitle>
+          <AlertDescription>
+            <p>{t('staleDescription')}</p>
+            <WarningMessages codes={[...run.staleReasons, ...run.source.staleWarnings]} />
+          </AlertDescription>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setGenerationAttempt((value) => value + 1)}
+          >
+            {t('refresh')}
+          </Button>
+        </Alert>
+      ) : null}
+      {knownWarnings.length ? (
+        <Alert>
+          <AlertTitle>{t('limitationsTitle')}</AlertTitle>
+          <AlertDescription>
+            <WarningMessages codes={knownWarnings} />
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {run && pollError ? (
+        <Alert variant="destructive">
+          <AlertTitle>{t('pollErrorTitle')}</AlertTitle>
+          <AlertDescription>{pollError}</AlertDescription>
+          <Button size="sm" variant="outline" onClick={() => refreshNow()}>
+            {t('retryStatus')}
+          </Button>
+        </Alert>
+      ) : null}
+      {run ? (
+        <>
+          <RecommendationRunStatus
+            run={run}
+            processing={processing}
+            onRetry={() => setGenerationAttempt((value) => value + 1)}
+          />
+          {pageError ? (
+            <Alert variant="destructive">
+              <AlertTitle>{t('itemsErrorTitle')}</AlertTitle>
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+                <span>{pageError}</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPageRefresh((value) => value + 1)}
+                >
+                  {t('retryPage')}
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {items && !pageError ? (
+            <Frame>
+              <FramePanel className="p-0">
+                {items.items.length === 0 ? (
+                  <PageEmptyState
+                    title={t(`${emptyKey}Title`)}
+                    description={t(`${emptyKey}Description`)}
+                    icon={<BriefcaseBusiness />}
+                  >
+                    {!processing ? (
+                      <Button variant="outline" onClick={clearFilters}>
+                        {t('clearFilters')}
+                      </Button>
+                    ) : null}
+                  </PageEmptyState>
+                ) : (
+                  <ItemGroup>
+                    {items.items.map((item, index) => (
+                      <div key={item.version.id}>
+                        {index > 0 ? <ItemSeparator /> : null}
+                        <RecommendationItem item={item} />
+                      </div>
+                    ))}
+                  </ItemGroup>
+                )}
+              </FramePanel>
+              {items.pagination.total > 0 ? (
+                <FrameFooter className="flex-col gap-3 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                  <span className="tabular-nums">
+                    {t('showingRange', {
+                      from: format.number(
+                        Math.min(
+                          (items.pagination.page - 1) * items.pagination.limit + 1,
+                          items.pagination.total,
+                        ),
+                      ),
+                      to: format.number(
+                        Math.min(
+                          items.pagination.page * items.pagination.limit,
+                          items.pagination.total,
+                        ),
+                      ),
+                      total: format.number(items.pagination.total),
+                    })}
+                  </span>
+                  <PagePagination
+                    className="mx-0 w-auto justify-end"
+                    page={items.pagination.page}
+                    totalPages={items.pagination.totalPages}
+                    onPageChange={setPage}
+                  />
+                </FrameFooter>
+              ) : null}
+            </Frame>
+          ) : null}
+        </>
+      ) : null}
+      {initialLoading || generating || (pageLoading && !items) ? (
+        <div className="flex flex-col gap-3" role="status" aria-label={t('loading')}>
+          <Skeleton className="h-16" />
           <Skeleton className="h-72" />
           <Skeleton className="h-72" />
         </div>
-      ) : null}
-      {!loading && !error && response ? (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3">
-            <div className="flex items-center gap-3">
-              <div className="flex size-9 items-center justify-center rounded-md bg-muted">
-                <Sparkles className="size-4" />
-              </div>
-              <div>
-                <div className="font-medium">
-                  {response.source.resume.name} · v{response.source.resumeVersion.versionNo}
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  {response.source.resumeParseRun.pipeline.code}{' '}
-                  {response.source.resumeParseRun.pipeline.semanticVersion}
-                  {' · '}
-                  {response.source.embeddingProfile
-                    ? `${response.source.embeddingProfile.model} · ${response.source.embeddingProfile.outputDimension}d`
-                    : 'structured signals only'}
-                </div>
-              </div>
-            </div>
-            <div className="text-sm text-muted-foreground">
-              {response.pool.rankedTotal} ranked of {response.pool.eligibleTotal} eligible jobs
-            </div>
-          </div>
-
-          {response.items.length === 0 ? (
-            <Empty className="min-h-72 border">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <BriefcaseBusiness />
-                </EmptyMedia>
-                <EmptyTitle>No recommendations found</EmptyTitle>
-                <EmptyDescription>
-                  No visible, unapplied jobs match the current resume context and explicit filters.
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button variant="outline" onClick={clearFilters}>
-                  Clear filters
-                </Button>
-              </EmptyContent>
-            </Empty>
-          ) : (
-            <div className="space-y-4">
-              {response.items.map((item) => (
-                <RecommendationCard key={item.version.id} item={item} />
-              ))}
-            </div>
-          )}
-
-          {response.pagination.total > 0 ? (
-            <div className="flex flex-col gap-3 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-              <span>
-                Showing {(response.pagination.page - 1) * response.pagination.limit + 1}-
-                {Math.min(
-                  response.pagination.page * response.pagination.limit,
-                  response.pagination.total,
-                )}{' '}
-                of {response.pagination.total}
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={response.pagination.page <= 1}
-                  onClick={() => setPage((value) => Math.max(1, value - 1))}
-                >
-                  Previous
-                </Button>
-                <span>
-                  Page {response.pagination.page} of {Math.max(1, response.pagination.totalPages)}
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={response.pagination.page >= response.pagination.totalPages}
-                  onClick={() => setPage((value) => value + 1)}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </>
       ) : null}
     </div>
   );

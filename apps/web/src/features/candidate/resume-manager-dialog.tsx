@@ -1,6 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
+import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { Download, Eye, FileText, Settings2, Star, Trash2, Upload, X } from 'lucide-react';
 import {
@@ -22,7 +23,7 @@ import {
   AttachmentMedia,
   AttachmentTitle,
 } from '@hiresense/ui/components/attachment';
-import { Badge } from '@hiresense/ui/components/badge';
+import { Badge } from '@/components/reui/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
   Dialog,
@@ -40,7 +41,8 @@ import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
 import { toast } from '@hiresense/ui/components/toast';
 import type { ResumeDetail, ResumeListItem, ResumeVersionItem } from './types';
-import { apiBlob, apiRequest, apiUpload } from '@/lib/api-client';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { apiBlob, apiRequest, apiUpload, getUserFacingError } from '@/lib/api-client';
 
 const PDFViewer = dynamic(
   () => import('@/components/extend/pdf-viewer').then((module) => module.PDFViewer),
@@ -49,7 +51,7 @@ const PDFViewer = dynamic(
 
 function formatBytes(value: string) {
   const bytes = Number(value);
-  if (!Number.isFinite(bytes)) return `${value} bytes`;
+  if (!Number.isFinite(bytes)) return `${value} B`;
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -71,6 +73,8 @@ export function ResumeManagerDialog({
   resume: ResumeListItem;
   onChanged: () => Promise<void>;
 }) {
+  const t = useTranslations('candidate');
+  const format = useAppFormatters();
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<ResumeDetail | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -84,6 +88,14 @@ export function ResumeManagerDialog({
     versionNo: number;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // null = not editing: the field follows the current name, so a parse hint that changes the
+  // automatic name never overwrites what the user is typing.
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const nameValue = nameDraft ?? resume.name;
+  const trimmedName = nameValue.trim();
 
   useEffect(
     () => () => {
@@ -102,10 +114,7 @@ export function ResumeManagerDialog({
         const next = await apiRequest<ResumeDetail>(`/api/resumes/${resume.id}`);
         if (!cancelled) setDetail(next);
       } catch (loadError) {
-        if (!cancelled)
-          setError(
-            loadError instanceof Error ? loadError.message : 'Unable to load resume details.',
-          );
+        if (!cancelled) setError(getUserFacingError(loadError, t('managerLoadError')));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -114,7 +123,7 @@ export function ResumeManagerDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, resume.id]);
+  }, [open, resume.id, t]);
 
   async function refresh() {
     const next = await apiRequest<ResumeDetail>(`/api/resumes/${resume.id}`);
@@ -128,45 +137,87 @@ export function ResumeManagerDialog({
     try {
       await apiRequest(`/api/resumes/${resume.id}/default`, { method: 'PATCH' });
       await refresh();
-      toast.add({ type: 'success', title: 'Default resume updated' });
+      toast.add({ type: 'success', title: t('managerDefaultUpdated') });
     } catch (actionError) {
-      setError(
-        actionError instanceof Error ? actionError.message : 'Unable to set default resume.',
-      );
+      setError(getUserFacingError(actionError, t('managerSetDefaultError')));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function saveName(next: string | null) {
+    setRenaming(true);
+    setNameError(null);
+    try {
+      await apiRequest(`/api/resumes/${resume.id}/name`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name: next }),
+      });
+    } catch (actionError) {
+      setNameError(getUserFacingError(actionError, t('managerNameSaveError')));
+      setRenaming(false);
+      return;
+    }
+    setNameDraft(null);
+    toast.add({ type: 'success', title: t('managerNameSavedTitle') });
+    try {
+      await refresh();
+    } catch (refreshError) {
+      setError(getUserFacingError(refreshError, t('managerLoadError')));
+    }
+    setRenaming(false);
   }
 
   async function addVersion() {
     if (!file) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
+    let created: { version: { id: string } };
     try {
       const formData = new FormData();
       formData.set('file', file);
-      const created = await apiUpload<{ version: { id: string } }>(
-        `/api/resumes/${resume.id}/versions`,
-        formData,
-      );
+      created = await apiUpload<typeof created>(`/api/resumes/${resume.id}/versions`, formData);
+    } catch (actionError) {
+      setError(getUserFacingError(actionError, t('managerUploadError')));
+      setBusy(false);
+      return;
+    }
+
+    // The version now exists: from here on a failure is only a partial success.
+    setFile(null);
+    setFileKey((value) => value + 1);
+    let parseRequestFailed = false;
+    try {
       await apiRequest(`/api/resumes/${resume.id}/versions/${created.version.id}/parse-runs`, {
         method: 'POST',
       });
-      setFile(null);
-      setFileKey((value) => value + 1);
+    } catch {
+      parseRequestFailed = true;
+    }
+    // refresh() reloads the version list and the parent snapshot, whose poll then follows the
+    // queued parse status.
+    try {
       await refresh();
+    } catch (refreshError) {
+      setError(getUserFacingError(refreshError, t('managerLoadError')));
+    }
+    if (parseRequestFailed) {
+      const title = t('resumesUploadedParseFailedTitle');
+      setNotice(`${title}. ${t('resumesUploadedParseFailedDesc')}`);
+      toast.add({
+        type: 'warning',
+        title,
+        description: t('resumesUploadedParseFailedDesc'),
+      });
+    } else {
       toast.add({
         type: 'success',
-        title: 'Resume version uploaded',
-        description: 'Structured parsing has been queued.',
+        title: t('managerVersionUploadedTitle'),
+        description: t('managerVersionUploadedDescription'),
       });
-    } catch (actionError) {
-      setError(
-        actionError instanceof Error ? actionError.message : 'Unable to upload resume version.',
-      );
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
 
   async function download(version?: ResumeVersionItem) {
@@ -184,7 +235,7 @@ export function ResumeManagerDialog({
           `${resume.name}.pdf`,
       );
     } catch (actionError) {
-      setError(actionError instanceof Error ? actionError.message : 'Unable to download resume.');
+      setError(getUserFacingError(actionError, t('managerDownloadError')));
     } finally {
       setBusy(false);
     }
@@ -201,7 +252,7 @@ export function ResumeManagerDialog({
         versionNo: version.versionNo,
       });
     } catch (actionError) {
-      setError(actionError instanceof Error ? actionError.message : 'Unable to preview resume.');
+      setError(getUserFacingError(actionError, t('managerPreviewError')));
     } finally {
       setPreviewLoadingId(null);
     }
@@ -214,9 +265,9 @@ export function ResumeManagerDialog({
       await apiRequest(`/api/resumes/${resume.id}`, { method: 'DELETE' });
       setOpen(false);
       await onChanged();
-      toast.add({ type: 'success', title: 'Resume deleted' });
+      toast.add({ type: 'success', title: t('managerDeletedTitle') });
     } catch (actionError) {
-      setError(actionError instanceof Error ? actionError.message : 'Unable to delete resume.');
+      setError(getUserFacingError(actionError, t('managerDeleteError')));
     } finally {
       setBusy(false);
     }
@@ -227,31 +278,42 @@ export function ResumeManagerDialog({
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
+        setNameDraft(null);
+        setNameError(null);
         if (!nextOpen) setPreview(null);
       }}
     >
       <DialogTrigger render={<Button size="sm" variant="outline" />}>
         <Settings2 />
-        Manage
+        {t('managerManageButton')}
       </DialogTrigger>
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>{resume.name}</DialogTitle>
-          <DialogDescription>
-            Manage the current PDF and immutable resume version history.
-          </DialogDescription>
+          <DialogDescription>{t('managerDescription')}</DialogDescription>
         </DialogHeader>
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
+        {error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+        {notice ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            {notice}
+          </p>
+        ) : null}
         {loading ? (
-          <div className="space-y-3">
+          <div className="flex flex-col gap-3">
             <Skeleton className="h-24" />
             <Skeleton className="h-48" />
           </div>
         ) : detail ? (
           <ScrollArea className={preview ? 'max-h-[32vh] pr-3' : 'max-h-[62vh] pr-3'}>
-            <div className="space-y-5">
+            <div className="flex flex-col gap-5">
               <div className="flex flex-wrap items-center gap-2">
-                {detail.isDefault ? <Badge variant="secondary">Default resume</Badge> : null}
+                {detail.isDefault ? (
+                  <Badge variant="primary-light">{t('managerDefaultResumeBadge')}</Badge>
+                ) : null}
                 {!detail.isDefault ? (
                   <Button
                     size="sm"
@@ -259,7 +321,7 @@ export function ResumeManagerDialog({
                     disabled={busy}
                     onClick={() => void setDefault()}
                   >
-                    <Star /> Set default
+                    <Star /> {t('managerSetDefault')}
                   </Button>
                 ) : null}
                 {detail.currentVersionId ? (
@@ -269,14 +331,68 @@ export function ResumeManagerDialog({
                     disabled={busy}
                     onClick={() => void download()}
                   >
-                    <Download /> Download current
+                    <Download /> {t('managerDownloadCurrent')}
                   </Button>
                 ) : null}
               </div>
-              <div className="rounded-lg border p-4">
-                <p className="mb-3 text-sm font-medium">Upload new version</p>
+              <form
+                className="flex flex-col gap-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (nameDraft !== null && trimmedName.length > 0) void saveName(trimmedName);
+                }}
+              >
                 <Field>
-                  <FieldLabel htmlFor={`resume-version-${resume.id}`}>PDF file</FieldLabel>
+                  <FieldLabel htmlFor={`resume-name-${resume.id}`}>
+                    {t('resumesNameLabel')}
+                  </FieldLabel>
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <Input
+                      id={`resume-name-${resume.id}`}
+                      value={nameValue}
+                      maxLength={120}
+                      disabled={renaming}
+                      onChange={(event) => setNameDraft(event.target.value)}
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={renaming || nameDraft === null || trimmedName.length === 0}
+                    >
+                      {renaming ? <Spinner /> : null}
+                      {t('managerNameSave')}
+                    </Button>
+                  </div>
+                  <FieldDescription>
+                    {resume.suggestedName
+                      ? t('managerNameSuggestedHint', { name: resume.suggestedName })
+                      : t('managerNameFromFileHint')}
+                  </FieldDescription>
+                </Field>
+                {nameError ? (
+                  <p role="alert" className="mt-2 text-sm text-destructive">
+                    {nameError}
+                  </p>
+                ) : null}
+                {resume.nameIsCustom ? (
+                  <Button
+                    className="mt-3"
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={renaming}
+                    onClick={() => void saveName(null)}
+                  >
+                    {resume.suggestedName ? t('managerNameUseSuggested') : t('managerNameUseFile')}
+                  </Button>
+                ) : null}
+              </form>
+              <div className="flex flex-col gap-3 border-t pt-5">
+                <p className="text-sm font-medium">{t('managerUploadNewVersion')}</p>
+                <Field>
+                  <FieldLabel htmlFor={`resume-version-${resume.id}`}>
+                    {t('managerPdfFileLabel')}
+                  </FieldLabel>
                   <Input
                     key={fileKey}
                     id={`resume-version-${resume.id}`}
@@ -285,9 +401,7 @@ export function ResumeManagerDialog({
                     disabled={busy}
                     onChange={(event) => setFile(event.target.files?.[0] ?? null)}
                   />
-                  <FieldDescription>
-                    Existing application snapshots keep their original submitted version.
-                  </FieldDescription>
+                  <FieldDescription>{t('managerSnapshotHint')}</FieldDescription>
                 </Field>
                 <Button
                   className="mt-3"
@@ -296,12 +410,12 @@ export function ResumeManagerDialog({
                   onClick={() => void addVersion()}
                 >
                   {busy ? <Spinner /> : <Upload />}
-                  Upload version
+                  {t('managerUploadVersion')}
                 </Button>
               </div>
               <div>
-                <p className="mb-2 text-sm font-medium">Version history</p>
-                <div className="space-y-2">
+                <p className="mb-2 text-sm font-medium">{t('managerVersionHistory')}</p>
+                <div className="flex flex-col gap-2">
                   {detail.versions.map((version) => (
                     <Attachment key={version.id} className="w-full">
                       <AttachmentMedia>
@@ -309,23 +423,26 @@ export function ResumeManagerDialog({
                       </AttachmentMedia>
                       <AttachmentContent>
                         <AttachmentTitle>
-                          v{version.versionNo} · {version.file.originalFilename}
+                          {t('managerVersionTitle', {
+                            version: version.versionNo,
+                            filename: version.file.originalFilename,
+                          })}
                         </AttachmentTitle>
                         <AttachmentDescription>
-                          {formatBytes(version.file.sizeBytes)} ·{' '}
-                          {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
-                            new Date(version.createdAt),
-                          )}
+                          {t('managerVersionLine', {
+                            size: formatBytes(version.file.sizeBytes),
+                            date: format.date(version.createdAt),
+                          })}
                         </AttachmentDescription>
                       </AttachmentContent>
                       <AttachmentActions>
                         {version.id === detail.currentVersionId ? (
-                          <Badge variant="outline">Current</Badge>
+                          <Badge variant="outline">{t('managerCurrentBadge')}</Badge>
                         ) : null}
                         <Button
                           size="icon-sm"
                           variant="ghost"
-                          aria-label={`Preview version ${version.versionNo}`}
+                          aria-label={t('managerPreviewAria', { version: version.versionNo })}
                           disabled={previewLoadingId !== null}
                           onClick={() => void openPreview(version)}
                         >
@@ -334,7 +451,7 @@ export function ResumeManagerDialog({
                         <Button
                           size="icon-sm"
                           variant="ghost"
-                          aria-label={`Download version ${version.versionNo}`}
+                          aria-label={t('managerDownloadAria', { version: version.versionNo })}
                           disabled={busy}
                           onClick={() => void download(version)}
                         >
@@ -352,13 +469,15 @@ export function ResumeManagerDialog({
           <div className="overflow-hidden rounded-lg border">
             <div className="flex items-center justify-between gap-3 border-b px-3 py-2">
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium">Preview v{preview.versionNo}</p>
+                <p className="truncate text-sm font-medium">
+                  {t('managerPreviewTitle', { version: preview.versionNo })}
+                </p>
                 <p className="truncate text-xs text-muted-foreground">{preview.fileName}</p>
               </div>
               <Button
                 size="icon-sm"
                 variant="ghost"
-                aria-label="Close PDF preview"
+                aria-label={t('managerClosePreview')}
                 onClick={() => setPreview(null)}
               >
                 <X />
@@ -377,30 +496,31 @@ export function ResumeManagerDialog({
         <DialogFooter className="justify-between sm:justify-between">
           <AlertDialog>
             <AlertDialogTrigger render={<Button variant="destructive" disabled={busy} />}>
-              <Trash2 /> Delete resume
+              <Trash2 /> {t('managerDeleteResume')}
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>Delete {resume.name}?</AlertDialogTitle>
+                <AlertDialogTitle>
+                  {t('managerDeleteConfirmTitle', { name: resume.name })}
+                </AlertDialogTitle>
                 <AlertDialogDescription>
-                  This removes the resume from your workspace. Applications already submitted keep
-                  their snapshotted resume version.
+                  {t('managerDeleteConfirmDescription')}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+                <AlertDialogCancel disabled={busy}>{t('managerCancel')}</AlertDialogCancel>
                 <AlertDialogAction
                   variant="destructive"
                   disabled={busy}
                   onClick={() => void remove()}
                 >
-                  {busy ? <Spinner /> : <Trash2 />} Delete resume
+                  {busy ? <Spinner /> : <Trash2 />} {t('managerDeleteResume')}
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
           <Button variant="outline" onClick={() => setOpen(false)}>
-            Done
+            {t('managerDone')}
           </Button>
         </DialogFooter>
       </DialogContent>

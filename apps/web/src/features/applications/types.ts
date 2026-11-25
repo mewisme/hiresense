@@ -16,6 +16,8 @@ export interface CandidateApplicationDetail {
   appliedAt: string;
   withdrawnAt: string | null;
   currentStage: RecruitmentStage;
+  /** Reason the recruiter gave when rejecting; null otherwise. */
+  rejectionReason?: string | null;
   job: {
     id: string;
     slug: string;

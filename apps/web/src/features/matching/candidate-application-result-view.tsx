@@ -1,9 +1,11 @@
 'use client';
 
-import type { ApplicationMatchRunResponse } from '@hiresense/types';
+import type { CvJobInsightsView } from '@hiresense/types';
+import { useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Ban } from 'lucide-react';
+import { ArrowLeft, Ban, CircleX } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,27 +19,43 @@ import {
 } from '@hiresense/ui/components/alert-dialog';
 import { Button } from '@hiresense/ui/components/button';
 import { Card, CardContent } from '@hiresense/ui/components/card';
+import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
 import { toast } from '@hiresense/ui/components/toast';
+import { PageEmptyState } from '@/components/page/page-empty-state';
+import { RecordLayout } from '@/components/page/record-layout';
 import { StatusBadge } from '@/components/page/status-badge';
 import type { CandidateApplicationDetail } from '@/features/applications/types';
 import { ApplicationActivityTimeline } from '@/features/interviews/application-activity-timeline';
 import { CandidateInterviewPanel } from '@/features/interviews/interview-panels';
-import { ApiError, apiRequest } from '@/lib/api-client';
-import {
-  MatchResultEmpty,
-  MatchResultError,
-  MatchResultLoading,
-  MatchResultPanel,
-} from './match-result-panel';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
+import { ApiError, apiRequest, getUserFacingError } from '@/lib/api-client';
+import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
+import { CvJobInsightsPanel } from './cv-job-insights-panel';
+import { useCvJobInsights } from './use-cv-job-insights';
 
 export function CandidateApplicationResultView({ applicationId }: { applicationId: string }) {
   const [application, setApplication] = useState<CandidateApplicationDetail | null>(null);
-  const [result, setResult] = useState<ApplicationMatchRunResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [withdrawing, setWithdrawing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [withdrawDialogOpen, setWithdrawDialogOpen] = useState(false);
+  const [loadErrorMessage, setLoadErrorMessage] = useState<string | null>(null);
+  const [actionErrorMessage, setActionErrorMessage] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const t = useTranslations('matching');
+  const tCommon = useTranslations('common');
+  const format = useAppFormatters();
+  const labels = useDomainLabels();
+  const insights = useCvJobInsights<CvJobInsightsView>({
+    readPath: `/api/candidates/me/applications/${applicationId}/matching/current`,
+    requestPath: `/api/candidates/me/applications/${applicationId}/matching/requests`,
+    realtimeKey: `candidate-application-insights:${applicationId}`,
+    realtimeTopics: [`application:${applicationId}`],
+    readError: t('insights.loadError'),
+    requestError: t('insights.requestError'),
+    autoRequest: true,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -46,23 +64,13 @@ export function CandidateApplicationResultView({ applicationId }: { applicationI
         const nextApplication = await apiRequest<CandidateApplicationDetail>(
           `/api/candidates/me/applications/${applicationId}`,
         );
-        if (cancelled) return;
-        setApplication(nextApplication);
-        try {
-          const nextResult = await apiRequest<ApplicationMatchRunResponse>(
-            `/api/candidates/me/applications/${applicationId}/matching/current`,
-          );
-          if (!cancelled) setResult(nextResult);
-        } catch (matchError) {
-          if (cancelled) return;
-          if (matchError instanceof ApiError && matchError.status === 404) setResult(null);
-          else throw matchError;
+        if (!cancelled) {
+          setApplication(nextApplication);
+          setLoadErrorMessage(null);
         }
       } catch (loadError) {
         if (!cancelled)
-          setError(
-            loadError instanceof Error ? loadError.message : 'Unable to load the application.',
-          );
+          setLoadErrorMessage(getUserFacingError(loadError, t('loadApplicationError')));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -71,94 +79,191 @@ export function CandidateApplicationResultView({ applicationId }: { applicationI
     return () => {
       cancelled = true;
     };
-  }, [applicationId, reloadKey]);
+  }, [applicationId, reloadKey, t]);
+
+  // Application and CV-analysis changes arrive as invalidations; each reloads the REST snapshot
+  // silently. The matching summary has its own reader (useCvJobInsights) and its own polling.
+  useRealtimeInvalidation({
+    key: `candidate-application:${applicationId}`,
+    topics: [`application:${applicationId}`],
+    resources: ['applications', 'resume-analysis'],
+    mode: 'active-run',
+    active: false,
+    enabled: application !== null,
+    refresh: async (signal) => {
+      try {
+        const nextApplication = await apiRequest<CandidateApplicationDetail>(
+          `/api/candidates/me/applications/${applicationId}`,
+          { signal },
+        );
+        if (signal.aborted) return;
+        setApplication((previous) =>
+          previous && JSON.stringify(previous) === JSON.stringify(nextApplication)
+            ? previous
+            : nextApplication,
+        );
+        setLoadErrorMessage(null);
+      } catch (refreshError) {
+        if (signal.aborted) return;
+        if (
+          refreshError instanceof ApiError &&
+          (refreshError.status === 403 || refreshError.status === 404)
+        ) {
+          // Access was lost or the application is gone: show the existing missing state.
+          setApplication(null);
+          setLoadErrorMessage(getUserFacingError(refreshError, t('loadApplicationError')));
+        }
+        // The last good view stays; the manager backs off and retries on the next event/sweep.
+        throw refreshError;
+      }
+    },
+  });
 
   function retry() {
     setLoading(true);
-    setError(null);
+    setLoadErrorMessage(null);
     setReloadKey((value) => value + 1);
   }
 
   async function withdraw() {
     setWithdrawing(true);
-    setError(null);
+    setActionErrorMessage(null);
     try {
       await apiRequest(`/api/candidates/me/applications/${applicationId}/withdraw`, {
         method: 'POST',
       });
-      toast.add({ type: 'success', title: 'Application withdrawn' });
+      toast.add({ type: 'success', title: t('applicationWithdrawn') });
       setReloadKey((value) => value + 1);
     } catch (withdrawError) {
-      setError(
-        withdrawError instanceof Error ? withdrawError.message : 'Unable to withdraw application.',
-      );
+      setActionErrorMessage(getUserFacingError(withdrawError, t('withdrawError')));
     } finally {
       setWithdrawing(false);
+      // A failed withdraw must surface its alert, which a still-open modal would hide.
+      setWithdrawDialogOpen(false);
     }
   }
 
-  if (loading) return <MatchResultLoading />;
-  if (error || !application)
+  if (loading && !application) {
     return (
-      <div className="space-y-4">
-        <MatchResultError message={error ?? 'Application not found.'} onRetry={retry} />
-        <Button nativeButton={false} variant="ghost" render={<Link href="/login" />}>
-          Sign in with another account
-        </Button>
+      <div className="flex flex-col gap-6">
+        <Skeleton className="h-9 w-40" />
+        <Card>
+          <CardContent className="flex flex-col gap-3 py-6">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-8 w-64" />
+            <Skeleton className="h-4 w-48" />
+          </CardContent>
+        </Card>
       </div>
     );
+  }
+
+  if (!application) {
+    return (
+      <div className="flex flex-col gap-4">
+        <PageEmptyState
+          title={t('applicationNotFound')}
+          description={loadErrorMessage ?? t('loadApplicationError')}
+        >
+          <Button variant="outline" size="sm" onClick={retry}>
+            {tCommon('retry')}
+          </Button>
+          <Button
+            nativeButton={false}
+            variant="ghost"
+            size="sm"
+            render={<Link href="/candidate/applications" />}
+          >
+            {t('backToApplications')}
+          </Button>
+        </PageEmptyState>
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
       <Button nativeButton={false} variant="ghost" render={<Link href="/candidate/applications" />}>
         <ArrowLeft />
-        Back to applications
+        {t('backToApplications')}
       </Button>
+      {actionErrorMessage ? (
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>{actionErrorMessage}</AlertDescription>
+        </Alert>
+      ) : null}
+      {application.currentStage.code === 'REJECTED' ? (
+        <Alert variant="destructive">
+          <CircleX />
+          <AlertTitle>{t('rejectedTitle')}</AlertTitle>
+          <AlertDescription>
+            <p>{t('rejectedDescription')}</p>
+            {application.rejectionReason ? (
+              <p className="mt-2 whitespace-pre-wrap text-foreground">
+                <span className="font-medium">{t('rejectionReasonLabel')}: </span>
+                {application.rejectionReason}
+              </p>
+            ) : null}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {loadErrorMessage ? (
+        <Alert variant="destructive" role="alert">
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>{loadErrorMessage}</span>
+            <Button variant="outline" size="sm" onClick={retry}>
+              {tCommon('retry')}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       <Card>
-        <CardContent className="flex flex-col gap-4 py-1 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+        <CardContent className="flex flex-col gap-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
           <div className="min-w-0">
             <p className="text-xs font-medium text-muted-foreground">
               {application.job.company.name}
             </p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight">
+            <h1 className="text-display mt-1 text-2xl sm:text-3xl">
               {application.jobVersion.title}
             </h1>
             <p className="mt-1 text-xs text-muted-foreground">
-              CV {application.resumeVersion.resume.name} · v{application.resumeVersion.versionNo} ·
-              Applied{' '}
-              {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
-                new Date(application.appliedAt),
-              )}
+              {t('appliedMeta', {
+                name: application.resumeVersion.resume.name,
+                version: format.number(application.resumeVersion.versionNo),
+                date: format.date(application.appliedAt),
+              })}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 sm:justify-end">
             <StatusBadge
               status={application.currentStage.code}
-              label={application.currentStage.name}
+              label={labels.recruitmentStage(
+                application.currentStage.code,
+                application.currentStage.name,
+              )}
             />
             {!application.withdrawnAt && !application.currentStage.isTerminal ? (
-              <AlertDialog>
+              <AlertDialog open={withdrawDialogOpen} onOpenChange={setWithdrawDialogOpen}>
                 <AlertDialogTrigger render={<Button variant="outline" size="sm" />}>
                   <Ban />
-                  Withdraw
+                  {t('withdraw')}
                 </AlertDialogTrigger>
                 <AlertDialogContent>
                   <AlertDialogHeader>
-                    <AlertDialogTitle>Withdraw this application?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      This moves the application to a terminal withdrawn state. Recruiters will no
-                      longer be able to advance it through the hiring workflow.
-                    </AlertDialogDescription>
+                    <AlertDialogTitle>{t('withdrawTitle')}</AlertDialogTitle>
+                    <AlertDialogDescription>{t('withdrawDescription')}</AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel disabled={withdrawing}>Keep application</AlertDialogCancel>
+                    <AlertDialogCancel disabled={withdrawing}>
+                      {t('keepApplication')}
+                    </AlertDialogCancel>
                     <AlertDialogAction
                       variant="destructive"
                       disabled={withdrawing}
                       onClick={() => void withdraw()}
                     >
                       {withdrawing ? <Spinner /> : <Ban />}
-                      Withdraw application
+                      {t('withdrawApplication')}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
@@ -167,12 +272,33 @@ export function CandidateApplicationResultView({ applicationId }: { applicationI
           </div>
         </CardContent>
       </Card>
-      <CandidateInterviewPanel applicationId={applicationId} />
-      <ApplicationActivityTimeline
-        key={reloadKey}
-        endpoint={`/api/candidates/me/applications/${applicationId}/activity`}
+      <RecordLayout
+        main={
+          <>
+            <CvJobInsightsPanel
+              view={insights.view}
+              audience="candidate"
+              context="submitted"
+              loading={insights.loading}
+              loadError={insights.loadError ?? insights.requestError}
+              onReload={insights.loadError ? insights.reload : undefined}
+              onRequest={() => void insights.request()}
+              requesting={insights.requesting}
+            />
+            <ApplicationActivityTimeline
+              refreshToken={reloadKey}
+              endpoint={`/api/candidates/me/applications/${applicationId}/activity`}
+            />
+          </>
+        }
+        aside={
+          <CandidateInterviewPanel
+            applicationId={applicationId}
+            refreshToken={reloadKey}
+            onUpdated={() => setReloadKey((prev) => prev + 1)}
+          />
+        }
       />
-      {result ? <MatchResultPanel result={result} audience="candidate" /> : <MatchResultEmpty />}
     </div>
   );
 }

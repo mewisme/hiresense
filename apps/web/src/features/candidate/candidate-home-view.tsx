@@ -1,8 +1,9 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import {
   ArrowRight,
   Bookmark,
@@ -13,55 +14,68 @@ import {
   UserRound,
 } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
-import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
-  Card,
-  CardAction,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@hiresense/ui/components/card';
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemSeparator,
+  ItemTitle,
+} from '@hiresense/ui/components/item';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
-import { PageEmptyState } from '@/components/page/page-empty-state';
+import { Frame, FramePanel, FrameHeader, FrameTitle } from '@/components/reui/frame';
+import { MetricCard } from '@/components/page/metric-card';
+import { StatusBadge } from '@/components/page/status-badge';
 import { PageHeader } from '@/components/page/page-header';
+import type { CandidateApplicationsResponse } from '@hiresense/types';
 import type {
-  CandidateApplicationListItem,
   CandidateProfile,
   ResumeListItem,
   SavedJobListItem,
 } from '@/features/candidate/types';
-import { ApiError, apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import {
+  ApiError,
+  apiRequest,
+  fetchMe,
+  getUserFacingError,
+  hasWorkspaceAccess,
+} from '@/lib/api-client';
 
 export function CandidateHomeView() {
+  const t = useTranslations('candidate');
+  const format = useAppFormatters();
   const router = useRouter();
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
-  const [applications, setApplications] = useState<CandidateApplicationListItem[]>([]);
+  const [applicationTotal, setApplicationTotal] = useState(0);
   const [resumes, setResumes] = useState<ResumeListItem[]>([]);
   const [savedJobs, setSavedJobs] = useState<SavedJobListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'CANDIDATE')) {
-      router.replace('/login');
-      return;
-    }
     let cancelled = false;
     async function load() {
       try {
+        const session = await fetchMe();
+        if (cancelled) return;
+        if (!session || !hasWorkspaceAccess(session, 'candidate')) {
+          router.replace('/login');
+          return;
+        }
         const [nextProfile, nextApplications, nextResumes, nextSavedJobs] = await Promise.all([
           apiRequest<CandidateProfile>('/api/candidates/me').catch((err) => {
             if (err instanceof ApiError && err.status === 404) return null;
             throw err;
           }),
-          apiRequest<CandidateApplicationListItem[]>('/api/candidates/me/applications').catch(
-            (err) => {
-              if (err instanceof ApiError && err.status === 404) return [];
-              throw err;
-            },
-          ),
+          apiRequest<CandidateApplicationsResponse>(
+            '/api/candidates/me/applications?limit=20',
+          ).catch((err) => {
+            if (err instanceof ApiError && err.status === 404) return null;
+            throw err;
+          }),
           apiRequest<ResumeListItem[]>('/api/resumes').catch((err) => {
             if (err instanceof ApiError && err.status === 404) return [];
             throw err;
@@ -73,14 +87,11 @@ export function CandidateHomeView() {
         ]);
         if (cancelled) return;
         setProfile(nextProfile);
-        setApplications(nextApplications);
+        setApplicationTotal(nextApplications?.summary.all ?? 0);
         setResumes(nextResumes);
         setSavedJobs(nextSavedJobs);
       } catch (loadError) {
-        if (!cancelled)
-          setError(
-            loadError instanceof Error ? loadError.message : 'Unable to load candidate home.',
-          );
+        if (!cancelled) setError(getUserFacingError(loadError, t('homeLoadError')));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -91,142 +102,145 @@ export function CandidateHomeView() {
     };
   }, [router]);
 
+  const continueDescription =
+    resumes.length === 0
+      ? t('homeContinueNoResume')
+      : applicationTotal === 0
+        ? t('homeContinueNoApplications')
+        : t('homeContinueHasApplications');
+  const continueHref =
+    resumes.length === 0
+      ? '/candidate/resumes'
+      : applicationTotal === 0
+        ? '/jobs'
+        : '/candidate/applications';
+
   if (loading)
     return (
-      <div className="space-y-6">
+      <div className="flex flex-col gap-6">
         <Skeleton className="h-16 w-96 max-w-full" />
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Skeleton className="h-28" />
           <Skeleton className="h-28" />
           <Skeleton className="h-28" />
           <Skeleton className="h-28" />
         </div>
+        <Skeleton className="h-48" />
       </div>
     );
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
       <PageHeader
-        title={profile ? `Welcome, ${profile.fullName}` : 'Complete your candidate profile'}
-        description="Your job search hub for CVs, recommendations, saved roles, applications, and explainable matching."
+        serif
+        title={
+          profile ? t('homeWelcome', { name: profile.fullName }) : t('homeCompleteProfileTitle')
+        }
+        description={t('homeDescription')}
         action={
           <Button nativeButton={false} render={<Link href="/jobs" />}>
             <BriefcaseBusiness />
-            Browse jobs
+            {t('browseJobs')}
           </Button>
         }
       />
-      {error ? <PageEmptyState title="Unable to load workspace" description={error} /> : null}
+      {error ? (
+        <Alert variant="destructive">
+          <AlertTitle>{t('homeWorkspaceErrorTitle')}</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ) : null}
       {!profile ? (
         <Alert>
           <UserRound />
-          <AlertTitle>Your profile is not ready</AlertTitle>
+          <AlertTitle>{t('homeProfileNotReadyTitle')}</AlertTitle>
           <AlertDescription>
-            Complete your candidate profile before applying for jobs.{' '}
+            {t('homeProfileNotReadyText')}{' '}
             <Link href="/candidate/profile" className="underline underline-offset-4">
-              Create profile
+              {t('homeCreateProfile')}
             </Link>
             .
           </AlertDescription>
         </Alert>
       ) : null}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card>
-          <CardHeader>
-            <CardDescription>Profile</CardDescription>
-            <CardTitle className="text-2xl">{profile ? 'Ready' : 'Missing'}</CardTitle>
-            <CardAction>
-              <Badge variant={profile ? 'secondary' : 'outline'}>
-                {profile ? 'Complete' : 'Action needed'}
-              </Badge>
-            </CardAction>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardDescription>Resumes</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">{resumes.length}</CardTitle>
-            <CardAction>
-              <Files className="size-4 text-muted-foreground" />
-            </CardAction>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardDescription>Applications</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">{applications.length}</CardTitle>
-            <CardAction>
-              <FileCheck2 className="size-4 text-muted-foreground" />
-            </CardAction>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardDescription>Saved jobs</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">{savedJobs.length}</CardTitle>
-            <CardAction>
-              <Bookmark className="size-4 text-muted-foreground" />
-            </CardAction>
-          </CardHeader>
-        </Card>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <MetricCard
+          label={t('homeStatProfile')}
+          value={profile ? t('homeReady') : t('homeMissing')}
+          hint={
+            <StatusBadge
+              status={profile ? 'ACTIVE' : 'DRAFT'}
+              label={profile ? t('homeComplete') : t('homeActionNeeded')}
+            />
+          }
+          icon={UserRound}
+          href="/candidate/profile"
+        />
+        <MetricCard
+          label={t('homeStatResumes')}
+          value={format.number(resumes.length)}
+          icon={Files}
+          href="/candidate/resumes"
+        />
+        <MetricCard
+          label={t('homeStatApplications')}
+          value={format.number(applicationTotal)}
+          icon={FileCheck2}
+          href="/candidate/applications"
+        />
+        <MetricCard
+          label={t('homeStatSavedJobs')}
+          value={format.number(savedJobs.length)}
+          icon={Bookmark}
+          href="/candidate/saved-jobs"
+        />
       </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Continue your workflow</CardTitle>
-            <CardDescription>
-              {resumes.length === 0
-                ? 'Upload and parse a resume before applying.'
-                : applications.length === 0
-                  ? 'Your resume is ready. Browse published jobs and submit your first application.'
-                  : 'Review your applications and matching results.'}
-            </CardDescription>
-            <CardAction>
-              <Button
-                nativeButton={false}
-                variant="outline"
-                render={
-                  <Link
-                    href={
-                      resumes.length === 0
-                        ? '/candidate/resumes'
-                        : applications.length === 0
-                          ? '/jobs'
-                          : '/candidate/applications'
-                    }
-                  />
-                }
-              >
-                Continue
-                <ArrowRight />
-              </Button>
-            </CardAction>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>Personal job discovery</CardTitle>
-            <CardDescription>
-              Use your parsed resume for explainable recommendations, or return to roles you saved
-              while browsing.
-            </CardDescription>
-          </CardHeader>
-          <div className="grid gap-2 px-6 pb-6 sm:grid-cols-2">
-            <Button nativeButton={false} render={<Link href="/candidate/recommendations" />}>
-              <Sparkles />
-              Recommendations
-            </Button>
-            <Button
-              nativeButton={false}
-              variant="outline"
-              render={<Link href="/candidate/saved-jobs" />}
-            >
-              <Bookmark />
-              Saved jobs
-            </Button>
-          </div>
-        </Card>
-      </div>
+
+      <Frame>
+        <FrameHeader>
+          <FrameTitle>{t('homeContinueTitle')}</FrameTitle>
+        </FrameHeader>
+        <FramePanel className="p-0">
+          <ItemGroup>
+            <Item>
+              <ItemContent>
+                <ItemTitle>{continueDescription}</ItemTitle>
+              </ItemContent>
+              <ItemActions>
+                <Button
+                  nativeButton={false}
+                  variant="outline"
+                  render={<Link href={continueHref} />}
+                >
+                  {t('homeContinue')}
+                  <ArrowRight data-icon="inline-end" />
+                </Button>
+              </ItemActions>
+            </Item>
+            <ItemSeparator />
+            <Item>
+              <ItemContent>
+                <ItemTitle>{t('homeDiscoveryTitle')}</ItemTitle>
+                <ItemDescription>{t('homeDiscoveryDescription')}</ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <Button nativeButton={false} render={<Link href="/candidate/recommendations" />}>
+                  <Sparkles data-icon="inline-start" />
+                  {t('homeRecommendations')}
+                </Button>
+                <Button
+                  nativeButton={false}
+                  variant="outline"
+                  render={<Link href="/candidate/saved-jobs" />}
+                >
+                  <Bookmark data-icon="inline-start" />
+                  {t('homeStatSavedJobs')}
+                </Button>
+              </ItemActions>
+            </Item>
+          </ItemGroup>
+        </FramePanel>
+      </Frame>
     </div>
   );
 }

@@ -2,54 +2,63 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { FileCheck2 } from 'lucide-react';
-import { Badge } from '@hiresense/ui/components/badge';
+import { TableFilters } from '@/components/reui/table-filters';
 import { Button } from '@hiresense/ui/components/button';
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@hiresense/ui/components/empty';
-import { Skeleton } from '@hiresense/ui/components/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@hiresense/ui/components/table';
+import { StatusBadge } from '@/components/page/status-badge';
+import { AppDataGrid, type AppDataGridColumn } from '@/components/reui/app-data-grid';
+import { Frame, FrameHeader, FramePanel } from '@/components/reui/frame';
 import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
-import type { CandidateApplicationListItem } from '@/features/candidate/types';
-import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
+import type { CandidateApplicationListItem, CandidateApplicationsResponse } from '@hiresense/types';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
+import { apiRequest, fetchMe, getUserFacingError, hasWorkspaceAccess } from '@/lib/api-client';
+import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
+
+function applicationsPath(page: number, stage: string): string {
+  const params = new URLSearchParams({ page: String(page), limit: '20' });
+  if (stage !== 'ALL') params.set('stageCodes', stage);
+  return `/api/candidates/me/applications?${params}`;
+}
 
 export function ApplicationsListView() {
+  const t = useTranslations('candidate');
+  const format = useAppFormatters();
+  const labels = useDomainLabels();
   const router = useRouter();
   const [items, setItems] = useState<CandidateApplicationListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [stage, setStage] = useState('ALL');
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState<CandidateApplicationsResponse['pagination'] | null>(
+    null,
+  );
+
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'CANDIDATE')) {
-      router.replace('/login');
-      return;
-    }
     let cancelled = false;
     async function load() {
+      setLoading(true);
+      setError(null);
       try {
-        const next = await apiRequest<CandidateApplicationListItem[]>(
-          '/api/candidates/me/applications',
-        );
-        if (!cancelled) setItems(next);
+        const session = await fetchMe();
+        if (cancelled) return;
+        if (!session || !hasWorkspaceAccess(session, 'candidate')) {
+          router.replace('/login');
+          return;
+        }
+        const next = await apiRequest<CandidateApplicationsResponse>(applicationsPath(page, stage));
+        if (!cancelled) {
+          setItems(next.items);
+          setPagination(next.pagination);
+        }
       } catch (loadError) {
-        if (!cancelled)
-          setError(loadError instanceof Error ? loadError.message : 'Unable to load applications.');
+        if (!cancelled) setError(getUserFacingError(loadError, t('appsLoadError')));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -58,114 +67,147 @@ export function ApplicationsListView() {
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [router, stage, page, reloadKey]);
+
+  // Application, matching or interview changes: silent snapshot of the current page/stage.
+  // No loading flag, so the table stays rendered; filters and page are untouched.
+  useRealtimeInvalidation({
+    key: `candidate-applications:${stage}:${page}`,
+    topics: ['me'],
+    resources: ['applications', 'matching', 'interviews'],
+    mode: 'collection',
+    enabled: !loading && !error,
+    refresh: async (signal) => {
+      const next = await apiRequest<CandidateApplicationsResponse>(applicationsPath(page, stage), {
+        signal,
+      });
+      if (signal.aborted) return;
+      setItems(next.items);
+      setPagination(next.pagination);
+    },
+  });
+
+  const columns: AppDataGridColumn<CandidateApplicationListItem>[] = [
+    {
+      id: 'role',
+      header: t('appsColRole'),
+      size: 320,
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-0.5 whitespace-normal py-1">
+          <span className="font-medium">{row.original.jobVersion.title}</span>
+          <span className="text-xs text-muted-foreground">{row.original.job.company.name}</span>
+        </div>
+      ),
+    },
+    {
+      id: 'appliedAt',
+      header: t('appsAppliedLabel'),
+      size: 160,
+      cell: ({ row }) => (
+        <span className="text-sm tabular-nums">{format.date(row.original.appliedAt)}</span>
+      ),
+    },
+    {
+      id: 'stage',
+      header: t('appsColStage'),
+      size: 160,
+      cell: ({ row }) => (
+        <StatusBadge
+          status={row.original.currentStage.code}
+          label={labels.recruitmentStage(
+            row.original.currentStage.code,
+            row.original.currentStage.name,
+          )}
+        />
+      ),
+    },
+    {
+      id: 'action',
+      header: () => <span className="sr-only">{t('appsColAction')}</span>,
+      size: 120,
+      cell: ({ row }) => (
+        <Button
+          nativeButton={false}
+          size="sm"
+          variant="ghost"
+          render={<Link href={`/candidate/applications/${row.original.id}`} />}
+        >
+          {t('appsView')}
+        </Button>
+      ),
+    },
+  ];
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
       <PageHeader
-        title="Applications"
-        description="Track recruitment stages and open explainable matching results when a recruiter has run analysis."
+        serif
+        title={t('appsTitle')}
+        description={t('appsDescription')}
         action={
           <Button nativeButton={false} render={<Link href="/jobs" />}>
-            Browse jobs
+            {t('browseJobs')}
           </Button>
         }
       />
-      {error ? <PageEmptyState title="Unable to load applications" description={error} /> : null}
-      {loading ? <Skeleton className="h-72" /> : null}
-      {!loading && !error && items.length === 0 ? (
-        <Empty className="min-h-64 border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <FileCheck2 />
-            </EmptyMedia>
-            <EmptyTitle>No applications yet</EmptyTitle>
-            <EmptyDescription>
-              Browse published roles and submit an application with one of your resumes.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button nativeButton={false} render={<Link href="/jobs" />}>
-              Browse jobs
-            </Button>
-          </EmptyContent>
-        </Empty>
-      ) : null}
-      {!loading && !error && items.length > 0 ? (
-        <>
-          <div className="grid gap-3 md:hidden">
-            {items.map((item) => (
-              <div key={item.id} className="rounded-lg border p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="font-medium">{item.jobVersion.title}</div>
-                    <div className="mt-1 text-sm text-muted-foreground">
-                      {item.job.company.name}
-                    </div>
-                  </div>
-                  <Badge variant="outline">{item.currentStage.name}</Badge>
-                </div>
-                <div className="mt-4 flex flex-col gap-3 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
-                  <span className="text-xs text-muted-foreground">
-                    Applied{' '}
-                    {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
-                      new Date(item.appliedAt),
-                    )}
-                  </span>
-                  <Button
-                    nativeButton={false}
-                    size="sm"
-                    variant="outline"
-                    className="w-full sm:w-auto"
-                    render={<Link href={`/candidate/applications/${item.id}`} />}
-                  >
-                    View application
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="hidden overflow-hidden rounded-lg border md:block">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Company</TableHead>
-                  <TableHead>Applied</TableHead>
-                  <TableHead>Stage</TableHead>
-                  <TableHead className="text-right">Action</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell className="font-medium">{item.jobVersion.title}</TableCell>
-                    <TableCell>{item.job.company.name}</TableCell>
-                    <TableCell>
-                      {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
-                        new Date(item.appliedAt),
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline">{item.currentStage.name}</Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        nativeButton={false}
-                        size="sm"
-                        variant="ghost"
-                        render={<Link href={`/candidate/applications/${item.id}`} />}
-                      >
-                        View
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        </>
-      ) : null}
+      <Frame>
+        <FrameHeader>
+          <TableFilters
+            fields={[
+              {
+                id: 'stage',
+                label: t('appsColStage'),
+                type: 'select',
+                options: [
+                  'APPLIED',
+                  'SCREENING',
+                  'SHORTLISTED',
+                  'INTERVIEW',
+                  'OFFER',
+                  'HIRED',
+                  'REJECTED',
+                  'WITHDRAWN',
+                ].map((value) => ({ value, label: labels.recruitmentStage(value) })),
+              },
+            ]}
+            values={{ stage: stage === 'ALL' ? '' : stage }}
+            onChange={(values) => {
+              setStage(values.stage || 'ALL');
+              setPage(1);
+            }}
+          />
+        </FrameHeader>
+        <FramePanel className="p-0">
+          <AppDataGrid
+            columns={columns}
+            data={items}
+            getRowId={(row) => row.id}
+            loading={loading}
+            error={error}
+            onRetry={() => setReloadKey((key) => key + 1)}
+            minWidth={640}
+            onRowClick={(row) => router.push(`/candidate/applications/${row.id}`)}
+            pagination={{
+              page,
+              pageSize: 20,
+              pageSizes: [20],
+              total: pagination?.total ?? 0,
+              onPageChange: setPage,
+            }}
+            empty={
+              <PageEmptyState
+                title={t('appsEmptyTitle')}
+                description={t('appsEmptyDescription')}
+                icon={<FileCheck2 />}
+              >
+                <Button nativeButton={false} render={<Link href="/jobs" />}>
+                  {t('browseJobs')}
+                </Button>
+              </PageEmptyState>
+            }
+          />
+        </FramePanel>
+      </Frame>
     </div>
   );
 }
