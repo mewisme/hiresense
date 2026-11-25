@@ -1,26 +1,11 @@
+import type {
+  DatePrecision,
+  DegreeLevel,
+  EmploymentType,
+  ResumeProfile,
+} from './resume-profile.js';
+
 export type AiRunStatus = 'PENDING' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED';
-
-export type AiErrorCategory =
-  'INVALID_INPUT' | 'INVALID_RESPONSE' | 'TIMEOUT' | 'UNAVAILABLE' | 'INTERNAL';
-
-export interface AiModelIdentity {
-  provider: string;
-  model: string;
-  revision: string;
-  dimension: number | null;
-  dtype: string | null;
-  configHash: string;
-}
-
-export interface AiDerivedOutputIdentity {
-  sourceType: string;
-  sourceId: string;
-  sourceVersion: string;
-  pipelineCode: string;
-  pipelineVersion: string;
-  configHash: string;
-  model: AiModelIdentity | null;
-}
 
 export interface AiRequestMetadata {
   requestId?: string;
@@ -68,8 +53,11 @@ export interface ResumeIntelligenceSkill {
 export interface ResumeIntelligenceExperience {
   companyName: string | null;
   jobTitle: string | null;
+  employmentType?: EmploymentType | null;
   startDate: string;
+  startDatePrecision?: DatePrecision | null;
   endDate: string | null;
+  endDatePrecision?: DatePrecision | null;
   isCurrent: boolean;
   description: string | null;
   responsibilities: string[];
@@ -82,9 +70,13 @@ export interface ResumeIntelligenceExperience {
 export interface ResumeIntelligenceEducation {
   institutionName: string | null;
   degree: string | null;
+  degreeLevel?: DegreeLevel | null;
   fieldOfStudy: string | null;
+  rawDateRange?: string | null;
   startDate: string | null;
+  startDatePrecision?: DatePrecision | null;
   endDate: string | null;
+  endDatePrecision?: DatePrecision | null;
   description: string | null;
   ordinal: number;
   confidence: number;
@@ -100,6 +92,7 @@ export interface ResumeIntelligenceProductView {
   experiences: ResumeIntelligenceExperience[];
   educations: ResumeIntelligenceEducation[];
   experienceSummary: ResumeExperienceSummary;
+  warnings: string[];
 }
 
 export interface ResumeIntelligenceV2Response {
@@ -113,6 +106,22 @@ export interface ResumeIntelligenceV2Response {
   warnings: string[];
 }
 
+export interface ResumeTextPageSpan {
+  page: number;
+  start: number;
+  end: number;
+}
+
+export interface ResumeProfileV2Request extends ResumeIntelligenceV2Request {
+  pages?: ResumeTextPageSpan[];
+  links?: string[];
+}
+
+export interface ResumeProfileV2Response {
+  intelligence: ResumeIntelligenceV2Response;
+  profile: ResumeProfile;
+}
+
 export type JobRequirementPriority = 'REQUIRED' | 'PREFERRED' | 'UNSPECIFIED';
 export type JobIntelligenceSourceField =
   'TITLE' | 'SUMMARY' | 'DESCRIPTION' | 'REQUIREMENTS' | 'RESPONSIBILITIES';
@@ -124,6 +133,8 @@ export interface JobIntelligenceSkillDictionaryItem {
   id: string;
   name: string;
   normalizedName: string;
+  /** Interpersonal trait: reported as a soft skill, never a requirement. */
+  isSoft?: boolean;
 }
 
 export interface JobIntelligenceSkillAliasItem {
@@ -154,6 +165,9 @@ export interface JobIntelligenceSkillRequirement {
   confidence: number;
 }
 
+/** A soft skill mentioned by a job; it has no requirement priority. */
+export type JobIntelligenceSoftSkill = Omit<JobIntelligenceSkillRequirement, 'priority'>;
+
 export interface JobIntelligenceExperienceRequirement {
   minMonths: number;
   maxMonths: number | null;
@@ -182,6 +196,7 @@ export interface JobIntelligenceV1Response {
   version: '1';
   detectedLanguage: string | null;
   skills: JobIntelligenceSkillRequirement[];
+  softSkills: JobIntelligenceSoftSkill[];
   experience: JobIntelligenceExperienceRequirement | null;
   education: JobIntelligenceEducationRequirement | null;
   textRequirements: JobIntelligenceTextRequirement[];

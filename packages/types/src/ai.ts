@@ -1,18 +1,10 @@
-import type { AiRunStatus, ResumeIntelligenceProductView } from './ai-runtime.js';
+import type { AiRunStatus } from './ai-runtime.js';
 
 export interface MatchScoreBreakdown {
   skills: number;
   experience: number;
   education: number;
   semantic?: number;
-}
-
-export interface MatchResult {
-  overallScore: number;
-  breakdown: MatchScoreBreakdown;
-  matchedSkills: string[];
-  missingSkills: string[];
-  version: string;
 }
 
 export type MatchRunStatus = AiRunStatus;
@@ -77,7 +69,7 @@ export interface ApplicationMatchRunResponse {
     pipelineType: string;
     semanticVersion: string;
     codeRevision: string | null;
-  };
+  } | null;
   explainability: {
     kind: MatchAnalysisKind;
     scoreMeaning: 'DECISION_SUPPORT_FIT';
@@ -86,16 +78,13 @@ export interface ApplicationMatchRunResponse {
   };
   resumeParseRun: {
     id: string;
-    pipelineVersionId: string;
     status: string;
     detectedLanguage: string | null;
     startedAt: string | null;
     completedAt: string | null;
     createdAt: string;
-    intelligence: ResumeIntelligenceProductView | null;
   };
   components: Array<{
-    id: string;
     code: string;
     rawScore: number | null;
     weight: number;
@@ -104,7 +93,6 @@ export interface ApplicationMatchRunResponse {
     explanation: MatchComponentExplanation;
   }>;
   skills: Array<{
-    id: string;
     status: MatchSkillStatus;
     signal: MatchSkillSignal;
     similarityScore: number | null;
@@ -120,7 +108,6 @@ export interface ApplicationMatchRunResponse {
       minExperienceMonths: number | null;
     };
     resumeSkill: {
-      id: string;
       skillId: string;
       name: string;
       normalizedName: string;
