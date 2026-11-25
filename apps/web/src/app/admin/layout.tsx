@@ -1,6 +1,11 @@
 import type { ReactNode } from 'react';
-import { AdminWorkspace } from '@/features/admin/admin-workspace';
+import { AppShell } from '@/components/app-shell/app-shell';
+import { WorkspaceGate } from '@/components/app-shell/workspace-gate';
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
-  return <AdminWorkspace>{children}</AdminWorkspace>;
+  return (
+    <WorkspaceGate workspace="admin">
+      <AppShell role="admin">{children}</AppShell>
+    </WorkspaceGate>
+  );
 }

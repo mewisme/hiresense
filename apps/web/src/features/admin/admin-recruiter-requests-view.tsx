@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { ShieldCheck } from 'lucide-react';
 import {
   AlertDialog,
@@ -11,212 +12,245 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from '@hiresense/ui/components/alert-dialog';
-import { Badge } from '@hiresense/ui/components/badge';
-import { Button } from '@hiresense/ui/components/button';
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@hiresense/ui/components/empty';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@hiresense/ui/components/select';
-import { Skeleton } from '@hiresense/ui/components/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@hiresense/ui/components/table';
+import { Badge } from '@/components/reui/badge';
 import { Textarea } from '@hiresense/ui/components/textarea';
-import { PageEmptyState } from '@/components/page/page-empty-state';
+import { TableFilters } from '@/components/reui/table-filters';
+import { AppDataGrid, type AppDataGridColumn } from '@/components/reui/app-data-grid';
+import { useTranslations } from 'next-intl';
 import { PageHeader } from '@/components/page/page-header';
+import { StatusBadge } from '@/components/page/status-badge';
+import { AdminEmpty } from '@/features/admin/admin-empty';
+import { AdminTableFrame } from '@/features/admin/admin-table-frame';
+import { RowActionsMenu } from '@/features/admin/row-actions-menu';
 import type { AdminPage, AdminRecruiterRequestItem } from '@/features/admin/types';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
 import { apiRequest } from '@/lib/api-client';
+import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
 
 const STATUSES = ['PENDING', 'APPROVED', 'REJECTED'] as const;
 
 export function AdminRecruiterRequestsView() {
+  const searchParams = useSearchParams();
+  const targetRequestId = searchParams.get('requestId');
+  const t = useTranslations('admin');
+  const format = useAppFormatters();
+  const labels = useDomainLabels({ showUnknownCodes: true });
   const [items, setItems] = useState<AdminRecruiterRequestItem[]>([]);
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(0);
-  const [status, setStatus] = useState('PENDING');
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
+  const [status, setStatus] = useState(targetRequestId ? '' : 'PENDING');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const fetchRequests = useCallback(
+    async (signal: AbortSignal) => {
+      const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
+      if (targetRequestId) params.set('requestId', targetRequestId);
+      if (status) params.set('status', status);
+      const result = await apiRequest<AdminPage<AdminRecruiterRequestItem>>(
+        `/api/admin/recruiter-requests?${params}`,
+        { signal },
+      );
+      if (signal.aborted) return;
+      setItems(result.items);
+      setTotal(result.pagination.total);
+    },
+    [page, pageSize, status, targetRequestId],
+  );
 
   useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      setLoading(true);
-      setError(null);
-      try {
-        const params = new URLSearchParams({ page: String(page), limit: '20' });
-        if (status) params.set('status', status);
-        const result = await apiRequest<AdminPage<AdminRecruiterRequestItem>>(
-          `/api/admin/recruiter-requests?${params}`,
-        );
-        if (cancelled) return;
-        setItems(result.items);
-        setTotalPages(result.pagination.totalPages);
-      } catch (loadError) {
-        if (!cancelled)
-          setError(
-            loadError instanceof Error ? loadError.message : 'Unable to load recruiter requests.',
-          );
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [page, refreshKey, status]);
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    fetchRequests(controller.signal)
+      .catch((loadError) => {
+        if (!controller.signal.aborted)
+          setError(loadError instanceof Error ? loadError.message : t('loadRequestsError'));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [fetchRequests, refreshKey, t]);
+
+  // New or decided requests reload the current list silently; review dialog state is untouched.
+  useRealtimeInvalidation({
+    key: `admin-recruiter-requests:${targetRequestId ?? ''}:${status}:${page}:${pageSize}`,
+    topics: ['admin:recruiter-requests'],
+    resources: ['recruiter-requests'],
+    mode: 'collection',
+    refresh: fetchRequests,
+  });
+
+  const columns: AppDataGridColumn<AdminRecruiterRequestItem>[] = [
+    {
+      id: 'requester',
+      header: t('tableRequester'),
+      size: 260,
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-0.5 whitespace-normal py-1">
+          <span className="font-medium break-all">{row.original.requester.email}</span>
+          <span className="text-xs text-muted-foreground">
+            {row.original.requester.emailVerifiedAt ? t('verifiedEmail') : t('unverifiedEmail')}
+          </span>
+          {targetRequestId && row.original.id === targetRequestId ? (
+            <Badge variant="primary-light" className="w-fit">
+              {t('linkedRequest')}
+            </Badge>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      id: 'company',
+      header: t('tableCompany'),
+      size: 320,
+      cell: ({ row }) =>
+        row.original.company ? (
+          <div className="flex max-w-72 flex-col gap-0.5 whitespace-normal py-1">
+            <span className="font-medium">{row.original.company.name}</span>
+            <span
+              className="truncate text-xs text-muted-foreground"
+              title={row.original.company.description}
+            >
+              {row.original.company.description}
+            </span>
+            <span className="truncate text-xs">{row.original.company.websiteUrl}</span>
+            <span className="truncate text-xs text-muted-foreground">
+              {row.original.company.headquartersAddress}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {format.employeeRange(
+                row.original.company.companySizeMin,
+                row.original.company.companySizeMax,
+              )}
+            </span>
+          </div>
+        ) : (
+          <span className="text-xs text-destructive">{t('invalidSnapshot')}</span>
+        ),
+    },
+    {
+      id: 'industries',
+      header: t('tableIndustries'),
+      size: 240,
+      cell: ({ row }) => (
+        <div className="flex max-w-72 flex-wrap gap-1 py-1">
+          {row.original.company?.industries.map((industry) => (
+            <Badge key={industry} variant="outline">
+              {industry}
+            </Badge>
+          ))}
+        </div>
+      ),
+    },
+    {
+      id: 'status',
+      header: t('tableStatus'),
+      size: 140,
+      cell: ({ row }) => (
+        <StatusBadge
+          status={row.original.status}
+          label={labels.roleRequestStatus(row.original.status)}
+        />
+      ),
+    },
+    {
+      id: 'submitted',
+      header: t('tableSubmitted'),
+      size: 130,
+      cell: ({ row }) => (
+        <span className="tabular-nums text-muted-foreground">
+          {format.date(row.original.createdAt)}
+        </span>
+      ),
+    },
+    {
+      id: 'actions',
+      header: () => <span className="sr-only">{t('tableAction')}</span>,
+      size: 200,
+      cell: ({ row }) =>
+        row.original.status === 'PENDING' ? (
+          <RequestActions
+            item={row.original}
+            onChanged={() => setRefreshKey((value) => value + 1)}
+          />
+        ) : (
+          <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+            <span className="tabular-nums">
+              {row.original.reviewedAt ? format.date(row.original.reviewedAt) : t('reviewed')}
+            </span>
+            <span className="max-w-48 truncate" title={row.original.decisionReason ?? undefined}>
+              {row.original.decisionReason ?? t('noReason')}
+            </span>
+          </div>
+        ),
+    },
+  ];
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Recruiter requests"
-        description="Review candidate requests before recruiter access and company ownership are created."
-        action={
-          <Select
-            value={status || 'ALL'}
-            onValueChange={(value) => {
-              if (value != null) {
-                setStatus(value === 'ALL' ? '' : value);
-                setPage(1);
-              }
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t('requestsTitle')} description={t('requestsDescription')} />
+      <AdminTableFrame
+        toolbar={
+          <TableFilters
+            fields={[
+              {
+                id: 'status',
+                label: t('tableStatus'),
+                type: 'select',
+                options: STATUSES.map((value) => ({
+                  value,
+                  label: labels.roleRequestStatus(value),
+                })),
+              },
+            ]}
+            values={{ status }}
+            onChange={(values) => {
+              setStatus(values.status ?? '');
+              setPage(1);
             }}
-          >
-            <SelectTrigger
-              className="w-full sm:w-56"
-              aria-label="Filter recruiter requests by status"
-            >
-              <SelectValue>{(value) => (value === 'ALL' ? 'All statuses' : value)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All statuses</SelectItem>
-              {STATUSES.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {value}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         }
-      />
-      {error ? (
-        <PageEmptyState title="Unable to load recruiter requests" description={error} />
-      ) : null}
-      {loading ? <Skeleton className="h-80" /> : null}
-      {!loading && !error && items.length === 0 ? (
-        <Empty className="min-h-64 border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ShieldCheck />
-            </EmptyMedia>
-            <EmptyTitle>No recruiter requests found</EmptyTitle>
-            <EmptyDescription>No request matches the selected status.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : null}
-      {!loading && !error && items.length > 0 ? (
-        <div className="overflow-x-auto rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Requester</TableHead>
-                <TableHead>Company</TableHead>
-                <TableHead>Industries</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Submitted</TableHead>
-                <TableHead className="text-right">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell>
-                    <div className="grid gap-0.5">
-                      <span className="font-medium">{item.requester.email}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {item.requester.emailVerifiedAt ? 'Verified email' : 'Unverified email'}
-                      </span>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    {item.company ? (
-                      <div className="grid max-w-72 gap-0.5">
-                        <span className="font-medium">{item.company.name}</span>
-                        <span
-                          className="truncate text-xs text-muted-foreground"
-                          title={item.company.description}
-                        >
-                          {item.company.description}
-                        </span>
-                        <span className="truncate text-xs">{item.company.websiteUrl}</span>
-                        <span className="truncate text-xs text-muted-foreground">
-                          {item.company.headquartersAddress}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {item.company.companySizeMin}–{item.company.companySizeMax} employees
-                        </span>
-                      </div>
-                    ) : (
-                      <span className="text-xs text-destructive">Invalid snapshot</span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex max-w-72 flex-wrap gap-1">
-                      {item.company?.industries.map((industry) => (
-                        <Badge key={industry} variant="outline">
-                          {industry}
-                        </Badge>
-                      ))}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant={item.status === 'REJECTED' ? 'destructive' : 'secondary'}>
-                      {item.status}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>{formatDate(item.createdAt)}</TableCell>
-                  <TableCell className="text-right">
-                    {item.status === 'PENDING' ? (
-                      <RequestActions
-                        item={item}
-                        onChanged={() => setRefreshKey((value) => value + 1)}
-                      />
-                    ) : (
-                      <div className="grid justify-items-end gap-0.5 text-xs text-muted-foreground">
-                        <span>{item.reviewedAt ? formatDate(item.reviewedAt) : 'Reviewed'}</span>
-                        <span
-                          className="max-w-64 truncate"
-                          title={item.decisionReason ?? undefined}
-                        >
-                          {item.decisionReason ?? 'No reason'}
-                        </span>
-                      </div>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ) : null}
-      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
+      >
+        <AppDataGrid
+          columns={columns}
+          data={items}
+          getRowId={(row) => row.id}
+          loading={loading}
+          error={error}
+          onRetry={() => setRefreshKey((value) => value + 1)}
+          minWidth={1100}
+          pagination={{
+            page,
+            pageSize,
+            total,
+            onPageChange: setPage,
+            onPageSizeChange: (size) => {
+              setPageSize(size);
+              setPage(1);
+            },
+          }}
+          empty={
+            <AdminEmpty
+              icon={<ShieldCheck />}
+              title={t('noRequestsFound')}
+              description={t('noRequestsDescription')}
+              onClearFilters={
+                status
+                  ? () => {
+                      setStatus('');
+                      setPage(1);
+                    }
+                  : undefined
+              }
+            />
+          }
+        />
+      </AdminTableFrame>
     </div>
   );
 }
@@ -228,29 +262,58 @@ function RequestActions({
   item: AdminRecruiterRequestItem;
   onChanged: () => void;
 }) {
+  const t = useTranslations('admin');
+  const [openDecision, setOpenDecision] = useState<'APPROVED' | 'REJECTED' | null>(null);
   return (
-    <div className="flex justify-end gap-2">
-      <DecisionDialog item={item} decision="REJECTED" onChanged={onChanged} />
-      <DecisionDialog item={item} decision="APPROVED" onChanged={onChanged} />
-    </div>
+    <>
+      <RowActionsMenu
+        actions={[
+          { key: 'approve', label: t('approve'), onSelect: () => setOpenDecision('APPROVED') },
+          {
+            key: 'reject',
+            label: t('reject'),
+            destructive: true,
+            onSelect: () => setOpenDecision('REJECTED'),
+          },
+        ]}
+      />
+      <DecisionDialog
+        item={item}
+        decision="REJECTED"
+        open={openDecision === 'REJECTED'}
+        onOpenChange={(next) => setOpenDecision(next ? 'REJECTED' : null)}
+        onChanged={onChanged}
+      />
+      <DecisionDialog
+        item={item}
+        decision="APPROVED"
+        open={openDecision === 'APPROVED'}
+        onOpenChange={(next) => setOpenDecision(next ? 'APPROVED' : null)}
+        onChanged={onChanged}
+      />
+    </>
   );
 }
 
 function DecisionDialog({
   item,
   decision,
+  open,
+  onOpenChange,
   onChanged,
 }: {
   item: AdminRecruiterRequestItem;
   decision: 'APPROVED' | 'REJECTED';
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   onChanged: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const t = useTranslations('admin');
   const [reason, setReason] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const approving = decision === 'APPROVED';
-  const label = approving ? 'Approve' : 'Reject';
+  const label = approving ? t('approve') : t('reject');
 
   async function submit() {
     const trimmedReason = reason.trim();
@@ -266,14 +329,16 @@ function DecisionDialog({
           reason: trimmedReason,
         }),
       });
-      setOpen(false);
+      onOpenChange(false);
       setReason('');
       onChanged();
     } catch (submitError) {
       setError(
         submitError instanceof Error
           ? submitError.message
-          : `Unable to ${label.toLowerCase()} recruiter request.`,
+          : approving
+            ? t('approveRequestError')
+            : t('rejectRequestError'),
       );
     } finally {
       setPending(false);
@@ -284,86 +349,50 @@ function DecisionDialog({
     <AlertDialog
       open={open}
       onOpenChange={(nextOpen) => {
-        setOpen(nextOpen);
+        onOpenChange(nextOpen);
         if (!nextOpen) {
           setReason('');
           setError(null);
         }
       }}
     >
-      <AlertDialogTrigger render={<Button size="sm" variant={approving ? 'default' : 'outline'} />}>
-        {label}
-      </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {label} recruiter access for {item.requester.email}?
+            {t('requestDecisionTitle', { label, email: item.requester.email })}
           </AlertDialogTitle>
           <AlertDialogDescription>
             {approving
-              ? `This creates ${item.company?.name ?? 'the requested company'}, grants owner membership, and grants the recruiter role atomically.`
-              : 'This records the rejection without creating a company or granting recruiter access.'}
+              ? t('approveRequestDescription', {
+                  company: item.company?.name ?? t('requestedCompanyFallback'),
+                })
+              : t('rejectRequestDescription')}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <Textarea
           value={reason}
           onChange={(event) => setReason(event.target.value)}
-          placeholder="Required review reason"
+          placeholder={t('reviewReasonPlaceholder')}
           maxLength={500}
           disabled={pending}
-          aria-label={`${label} reason`}
+          aria-label={t('requestDecisionReasonLabel', { label })}
         />
         {error ? <p className="text-xs text-destructive">{error}</p> : null}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>{t('cancel')}</AlertDialogCancel>
           <AlertDialogAction
             variant={approving ? 'default' : 'destructive'}
             disabled={pending || reason.trim().length < 3}
             onClick={() => void submit()}
           >
-            {pending ? `${label}...` : `Confirm ${label.toLowerCase()}`}
+            {pending
+              ? t('pendingLabelEllipsis', { label })
+              : approving
+                ? t('confirmApprove')
+                : t('confirmReject')}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  );
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value));
-}
-
-function Pagination({
-  page,
-  totalPages,
-  onPageChange,
-}: {
-  page: number;
-  totalPages: number;
-  onPageChange: (page: number) => void;
-}) {
-  if (totalPages <= 1) return null;
-  return (
-    <div className="flex items-center justify-end gap-2">
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={page <= 1}
-        onClick={() => onPageChange(page - 1)}
-      >
-        Previous
-      </Button>
-      <span className="text-sm text-muted-foreground">
-        Page {page} of {totalPages}
-      </span>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={page >= totalPages}
-        onClick={() => onPageChange(page + 1)}
-      >
-        Next
-      </Button>
-    </div>
   );
 }

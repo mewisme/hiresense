@@ -1,224 +1,255 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Activity } from 'lucide-react';
-import { Badge } from '@hiresense/ui/components/badge';
-import { Button } from '@hiresense/ui/components/button';
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@hiresense/ui/components/empty';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@hiresense/ui/components/select';
-import { Skeleton } from '@hiresense/ui/components/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@hiresense/ui/components/table';
-import { PageEmptyState } from '@/components/page/page-empty-state';
+import { useTranslations } from 'next-intl';
+import { Badge } from '@/components/reui/badge';
+import { TableFilters } from '@/components/reui/table-filters';
+import { AppDataGrid, type AppDataGridColumn } from '@/components/reui/app-data-grid';
 import { PageHeader } from '@/components/page/page-header';
+import { StatusBadge } from '@/components/page/status-badge';
+import { AdminEmpty } from '@/features/admin/admin-empty';
+import { AdminTableFrame } from '@/features/admin/admin-table-frame';
+import { AiRunRetryAction } from '@/features/admin/ai-run-retry-action';
 import type { AdminAiRunItem, AdminPage } from '@/features/admin/types';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
 import { apiRequest } from '@/lib/api-client';
+import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
 
 const TYPES = ['RESUME_PARSE', 'JOB_INTELLIGENCE', 'APPLICATION_MATCH'] as const;
 const STATUSES = ['PENDING', 'PROCESSING', 'SUCCEEDED', 'FAILED'] as const;
 
 export function AdminAiRunsView() {
+  const t = useTranslations('admin');
+  const format = useAppFormatters();
+  const labels = useDomainLabels({ showUnknownCodes: true });
   const [items, setItems] = useState<AdminAiRunItem[]>([]);
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
   const [type, setType] = useState('');
   const [status, setStatus] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const fetchRuns = useCallback(
+    async (signal: AbortSignal) => {
+      const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
+      if (type) params.set('type', type);
+      if (status) params.set('status', status);
+      const result = await apiRequest<AdminPage<AdminAiRunItem>>(`/api/admin/ai-runs?${params}`, {
+        signal,
+      });
+      if (signal.aborted) return;
+      setItems(result.items);
+      setTotal(result.pagination.total);
+    },
+    [page, pageSize, status, type],
+  );
+
   useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      setLoading(true);
-      setError(null);
-      try {
-        const params = new URLSearchParams({ page: String(page), limit: '20' });
-        if (type) params.set('type', type);
-        if (status) params.set('status', status);
-        const result = await apiRequest<AdminPage<AdminAiRunItem>>(`/api/admin/ai-runs?${params}`);
-        if (cancelled) return;
-        setItems(result.items);
-        setTotalPages(result.pagination.totalPages);
-      } catch (loadError) {
-        if (!cancelled)
-          setError(loadError instanceof Error ? loadError.message : 'Unable to load AI runs.');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [page, status, type]);
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    fetchRuns(controller.signal)
+      .catch((loadError) => {
+        if (!controller.signal.aborted)
+          setError(loadError instanceof Error ? loadError.message : t('loadAiRunsError'));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [fetchRuns, reloadKey, t]);
+
+  // Run changes reload the current filter/page silently (no skeleton).
+  useRealtimeInvalidation({
+    key: `admin-ai-runs:${page}:${pageSize}:${type}:${status}`,
+    topics: ['admin:ai-runs'],
+    resources: ['ai-runs'],
+    mode: 'collection',
+    refresh: fetchRuns,
+  });
+
+  const columns: AppDataGridColumn<AdminAiRunItem>[] = [
+    {
+      id: 'run',
+      header: t('tableRun'),
+      size: 240,
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-0.5 py-1">
+          <span className="font-medium">{labels.aiRunType(row.original.type)}</span>
+          <span
+            className="max-w-56 truncate font-mono text-xs text-muted-foreground"
+            title={row.original.targetId}
+          >
+            {row.original.targetId}
+          </span>
+        </div>
+      ),
+    },
+    {
+      id: 'pipeline',
+      header: t('tablePipeline'),
+      size: 200,
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-0.5 whitespace-normal py-1">
+          <span>{row.original.pipelineVersion.code}</span>
+          <span className="text-xs text-muted-foreground">
+            {t('pipelineVersion', { version: row.original.pipelineVersion.semanticVersion })}
+          </span>
+        </div>
+      ),
+    },
+    {
+      id: 'status',
+      header: t('tableStatus'),
+      size: 140,
+      cell: ({ row }) => (
+        <StatusBadge
+          status={row.original.status}
+          label={labels.processingStatus(row.original.status)}
+        />
+      ),
+    },
+    {
+      id: 'created',
+      header: t('tableCreated'),
+      size: 170,
+      cell: ({ row }) => (
+        <span className="tabular-nums text-muted-foreground">
+          {format.dateTime(row.original.createdAt)}
+        </span>
+      ),
+    },
+    {
+      id: 'error',
+      header: t('tableError'),
+      size: 260,
+      cell: ({ row }) =>
+        row.original.errorCode ? (
+          <div className="flex max-w-64 flex-col gap-0.5 py-1">
+            <span className="font-mono text-xs">{row.original.errorCode}</span>
+            <span
+              className="truncate text-xs text-muted-foreground"
+              title={row.original.errorMessage ?? undefined}
+            >
+              {row.original.errorMessage ?? t('noErrorMessage')}
+            </span>
+          </div>
+        ) : (
+          <span className="text-muted-foreground">-</span>
+        ),
+    },
+    {
+      id: 'autoRetry',
+      header: t('tableAutoRetry'),
+      size: 220,
+      cell: ({ row }) => {
+        const recovery = row.original.recovery;
+        if (!recovery) return <span className="text-muted-foreground">-</span>;
+        return (
+          <div className="flex flex-col gap-1 whitespace-normal py-1">
+            <span className="text-xs">
+              {t('aiRunAutoRetryAttempts', { count: recovery.attempts })}
+            </span>
+            {recovery.gaveUpAt ? (
+              <Badge variant="destructive-light">
+                {recovery.gaveUpReason === 'STALE_EXHAUSTED'
+                  ? t('aiRunGaveUpStale')
+                  : t('aiRunGaveUpMaxAttempts')}
+              </Badge>
+            ) : recovery.nextAttemptAt ? (
+              <span className="text-xs text-muted-foreground">
+                {t('aiRunAutoRetryNext', { time: format.dateTime(recovery.nextAttemptAt) })}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
+    },
+    {
+      id: 'actions',
+      header: () => <span className="sr-only">{t('tableActions')}</span>,
+      size: 80,
+      cell: ({ row }) => (
+        <AiRunRetryAction item={row.original} onChanged={() => setReloadKey((key) => key + 1)} />
+      ),
+    },
+  ];
+
+  const hasFilters = Boolean(type || status);
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="AI runs"
-        description="Inspect pipeline status and failure metadata without exposing resume text, model output, embeddings, or match scores."
-        action={
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-            <Select
-              value={type || 'ALL'}
-              onValueChange={(value) => {
-                if (value != null) {
-                  setType(value === 'ALL' ? '' : value);
-                  setPage(1);
-                }
-              }}
-            >
-              <SelectTrigger className="w-full sm:w-52" aria-label="Filter AI runs by type">
-                <SelectValue>{(value) => (value === 'ALL' ? 'All run types' : value)}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">All run types</SelectItem>
-                {TYPES.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {value}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select
-              value={status || 'ALL'}
-              onValueChange={(value) => {
-                if (value != null) {
-                  setStatus(value === 'ALL' ? '' : value);
-                  setPage(1);
-                }
-              }}
-            >
-              <SelectTrigger className="w-full sm:w-44" aria-label="Filter AI runs by status">
-                <SelectValue>{(value) => (value === 'ALL' ? 'All statuses' : value)}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">All statuses</SelectItem>
-                {STATUSES.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    {value}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t('aiRunsTitle')} description={t('aiRunsDescription')} />
+      <AdminTableFrame
+        toolbar={
+          <TableFilters
+            fields={[
+              {
+                id: 'type',
+                label: t('tableRun'),
+                type: 'select',
+                options: TYPES.map((value) => ({ value, label: labels.aiRunType(value) })),
+              },
+              {
+                id: 'status',
+                label: t('tableStatus'),
+                type: 'select',
+                options: STATUSES.map((value) => ({
+                  value,
+                  label: labels.processingStatus(value),
+                })),
+              },
+            ]}
+            values={{ type, status }}
+            onChange={(values) => {
+              setType(values.type ?? '');
+              setStatus(values.status ?? '');
+              setPage(1);
+            }}
+          />
         }
-      />
-      {error ? <PageEmptyState title="Unable to load AI runs" description={error} /> : null}
-      {loading ? <Skeleton className="h-80" /> : null}
-      {!loading && !error && items.length === 0 ? (
-        <Empty className="min-h-64 border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Activity />
-            </EmptyMedia>
-            <EmptyTitle>No AI runs found</EmptyTitle>
-            <EmptyDescription>No pipeline run matches the selected filters.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : null}
-      {!loading && !error && items.length > 0 ? (
-        <div className="overflow-hidden rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Run</TableHead>
-                <TableHead>Pipeline</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Created</TableHead>
-                <TableHead>Error</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((item) => (
-                <TableRow key={`${item.type}:${item.id}`}>
-                  <TableCell>
-                    <div className="font-medium">{item.type}</div>
-                    <div
-                      className="max-w-56 truncate font-mono text-xs text-muted-foreground"
-                      title={item.targetId}
-                    >
-                      {item.targetId}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <div>{item.pipelineVersion.code}</div>
-                    <div className="text-xs text-muted-foreground">
-                      v{item.pipelineVersion.semanticVersion}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="outline">{item.status}</Badge>
-                  </TableCell>
-                  <TableCell>{formatDateTime(item.createdAt)}</TableCell>
-                  <TableCell className="max-w-72">
-                    {item.errorCode ? (
-                      <div>
-                        <div className="font-mono text-xs">{item.errorCode}</div>
-                        <div
-                          className="truncate text-xs text-muted-foreground"
-                          title={item.errorMessage ?? undefined}
-                        >
-                          {item.errorMessage ?? 'No error message'}
-                        </div>
-                      </div>
-                    ) : (
-                      <span className="text-muted-foreground">-</span>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ) : null}
-      {totalPages > 1 ? (
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page <= 1}
-            onClick={() => setPage(page - 1)}
-          >
-            Previous
-          </Button>
-          <span className="text-sm text-muted-foreground">
-            Page {page} of {totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page >= totalPages}
-            onClick={() => setPage(page + 1)}
-          >
-            Next
-          </Button>
-        </div>
-      ) : null}
+      >
+        <AppDataGrid
+          columns={columns}
+          data={items}
+          getRowId={(row) => `${row.type}:${row.id}`}
+          loading={loading}
+          error={error}
+          onRetry={() => setReloadKey((key) => key + 1)}
+          minWidth={1200}
+          pagination={{
+            page,
+            pageSize,
+            total,
+            onPageChange: setPage,
+            onPageSizeChange: (size) => {
+              setPageSize(size);
+              setPage(1);
+            },
+          }}
+          empty={
+            <AdminEmpty
+              icon={<Activity />}
+              title={t('noAiRunsFound')}
+              description={t('noAiRunsDescription')}
+              onClearFilters={
+                hasFilters
+                  ? () => {
+                      setType('');
+                      setStatus('');
+                      setPage(1);
+                    }
+                  : undefined
+              }
+            />
+          }
+        />
+      </AdminTableFrame>
     </div>
-  );
-}
-
-function formatDateTime(value: string) {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(
-    new Date(value),
   );
 }

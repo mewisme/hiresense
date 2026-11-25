@@ -3,45 +3,33 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Building2 } from 'lucide-react';
-import { Badge } from '@hiresense/ui/components/badge';
-import { Button } from '@hiresense/ui/components/button';
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@hiresense/ui/components/empty';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@hiresense/ui/components/select';
-import { Skeleton } from '@hiresense/ui/components/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@hiresense/ui/components/table';
-import { PageEmptyState } from '@/components/page/page-empty-state';
+import { useTranslations } from 'next-intl';
+import { Badge } from '@/components/reui/badge';
+import { TableFilters } from '@/components/reui/table-filters';
+import { AppDataGrid, type AppDataGridColumn } from '@/components/reui/app-data-grid';
 import { PageHeader } from '@/components/page/page-header';
+import { StatusBadge } from '@/components/page/status-badge';
+import { AdminEmpty } from '@/features/admin/admin-empty';
+import { AdminTableFrame } from '@/features/admin/admin-table-frame';
 import type { AdminCompanyItem, AdminPage } from '@/features/admin/types';
-import { apiRequest } from '@/lib/api-client';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
+import { apiRequest, getUserFacingError } from '@/lib/api-client';
 
 const STATUSES = ['ACTIVE', 'SUSPENDED', 'ARCHIVED'] as const;
 
 export function AdminCompaniesView() {
+  const t = useTranslations('admin');
+  const format = useAppFormatters();
+  const labels = useDomainLabels({ showUnknownCodes: true });
   const [items, setItems] = useState<AdminCompanyItem[]>([]);
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,17 +37,16 @@ export function AdminCompaniesView() {
       setLoading(true);
       setError(null);
       try {
-        const params = new URLSearchParams({ page: String(page), limit: '20' });
+        const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
         if (status) params.set('status', status);
         const result = await apiRequest<AdminPage<AdminCompanyItem>>(
           `/api/admin/companies?${params}`,
         );
         if (cancelled) return;
         setItems(result.items);
-        setTotalPages(result.pagination.totalPages);
+        setTotal(result.pagination.total);
       } catch (loadError) {
-        if (!cancelled)
-          setError(loadError instanceof Error ? loadError.message : 'Unable to load companies.');
+        if (!cancelled) setError(getUserFacingError(loadError, t('loadCompaniesError')));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -68,113 +55,126 @@ export function AdminCompaniesView() {
     return () => {
       cancelled = true;
     };
-  }, [page, status]);
+  }, [page, pageSize, refreshKey, status, t]);
+
+  const columns: AppDataGridColumn<AdminCompanyItem>[] = [
+    {
+      id: 'company',
+      header: t('tableCompany'),
+      size: 320,
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-0.5 whitespace-normal py-1">
+          <Link
+            href={`/admin/companies/${row.original.id}`}
+            className="font-medium hover:underline"
+          >
+            {row.original.name}
+          </Link>
+          <span className="text-xs text-muted-foreground">{row.original.slug}</span>
+        </div>
+      ),
+    },
+    {
+      id: 'status',
+      header: t('tableStatus'),
+      size: 220,
+      cell: ({ row }) => (
+        <div className="flex flex-wrap gap-1">
+          <StatusBadge
+            status={row.original.status}
+            label={labels.companyStatus(row.original.status)}
+          />
+          {row.original.deletedAt ? (
+            <Badge variant="destructive-light">{t('deletedCompany')}</Badge>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      id: 'members',
+      header: t('tableMembers'),
+      size: 110,
+      cell: ({ row }) => (
+        <span className="tabular-nums">{format.number(row.original.membershipCount)}</span>
+      ),
+    },
+    {
+      id: 'jobs',
+      header: t('tableJobs'),
+      size: 110,
+      cell: ({ row }) => (
+        <span className="tabular-nums">{format.number(row.original.jobCount)}</span>
+      ),
+    },
+    {
+      id: 'created',
+      header: t('tableCreated'),
+      size: 130,
+      cell: ({ row }) => (
+        <span className="tabular-nums text-muted-foreground">
+          {format.date(row.original.createdAt)}
+        </span>
+      ),
+    },
+  ];
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Companies"
-        description="Inspect company lifecycle state and aggregate workspace counts."
-        action={
-          <Select
-            value={status || 'ALL'}
-            onValueChange={(value) => {
-              if (value != null) {
-                setStatus(value === 'ALL' ? '' : value);
-                setPage(1);
-              }
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t('companiesTitle')} description={t('companiesDescription')} />
+      <AdminTableFrame
+        toolbar={
+          <TableFilters
+            fields={[
+              {
+                id: 'status',
+                label: t('tableStatus'),
+                type: 'select',
+                options: STATUSES.map((value) => ({ value, label: labels.companyStatus(value) })),
+              },
+            ]}
+            values={{ status }}
+            onChange={(values) => {
+              setStatus(values.status ?? '');
+              setPage(1);
             }}
-          >
-            <SelectTrigger className="w-full sm:w-48" aria-label="Filter companies by status">
-              <SelectValue>{(value) => (value === 'ALL' ? 'All statuses' : value)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All statuses</SelectItem>
-              {STATUSES.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {value}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         }
-      />
-      {error ? <PageEmptyState title="Unable to load companies" description={error} /> : null}
-      {loading ? <Skeleton className="h-80" /> : null}
-      {!loading && !error && items.length === 0 ? (
-        <Empty className="min-h-64 border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Building2 />
-            </EmptyMedia>
-            <EmptyTitle>No companies found</EmptyTitle>
-            <EmptyDescription>No company matches the selected status.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : null}
-      {!loading && !error && items.length > 0 ? (
-        <div className="overflow-hidden rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Company</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Members</TableHead>
-                <TableHead>Jobs</TableHead>
-                <TableHead>Created</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell>
-                    <Link
-                      href={`/admin/companies/${item.id}`}
-                      className="font-medium hover:underline"
-                    >
-                      {item.name}
-                    </Link>
-                    <div className="text-xs text-muted-foreground">{item.slug}</div>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="secondary">{item.status}</Badge>
-                  </TableCell>
-                  <TableCell className="tabular-nums">{item.membershipCount}</TableCell>
-                  <TableCell className="tabular-nums">{item.jobCount}</TableCell>
-                  <TableCell>{formatDate(item.createdAt)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ) : null}
-      {totalPages > 1 ? (
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page <= 1}
-            onClick={() => setPage(page - 1)}
-          >
-            Previous
-          </Button>
-          <span className="text-sm text-muted-foreground">
-            Page {page} of {totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page >= totalPages}
-            onClick={() => setPage(page + 1)}
-          >
-            Next
-          </Button>
-        </div>
-      ) : null}
+      >
+        <AppDataGrid
+          columns={columns}
+          data={items}
+          getRowId={(row) => row.id}
+          loading={loading}
+          error={error}
+          onRetry={() => setRefreshKey((value) => value + 1)}
+          minWidth={820}
+          pagination={{
+            page,
+            pageSize,
+            total,
+            onPageChange: setPage,
+            onPageSizeChange: (size) => {
+              setPageSize(size);
+              setPage(1);
+            },
+          }}
+          empty={
+            <AdminEmpty
+              icon={<Building2 />}
+              title={t('noCompaniesFound')}
+              description={t('noCompaniesDescription')}
+              onClearFilters={
+                status
+                  ? () => {
+                      setStatus('');
+                      setPage(1);
+                    }
+                  : undefined
+              }
+            />
+          }
+        />
+      </AdminTableFrame>
     </div>
   );
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value));
 }

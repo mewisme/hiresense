@@ -2,45 +2,44 @@
 
 import { useEffect, useState } from 'react';
 import { BriefcaseBusiness } from 'lucide-react';
-import { Badge } from '@hiresense/ui/components/badge';
-import { Button } from '@hiresense/ui/components/button';
 import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@hiresense/ui/components/empty';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@hiresense/ui/components/select';
-import { Skeleton } from '@hiresense/ui/components/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@hiresense/ui/components/table';
-import { PageEmptyState } from '@/components/page/page-empty-state';
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@hiresense/ui/components/alert-dialog';
+import { Textarea } from '@hiresense/ui/components/textarea';
+import { TableFilters } from '@/components/reui/table-filters';
+import { AppDataGrid, type AppDataGridColumn } from '@/components/reui/app-data-grid';
+import { useTranslations } from 'next-intl';
 import { PageHeader } from '@/components/page/page-header';
+import { StatusBadge } from '@/components/page/status-badge';
+import { AdminEmpty } from '@/features/admin/admin-empty';
+import { AdminTableFrame } from '@/features/admin/admin-table-frame';
+import { RowActionsMenu, type RowAction } from '@/features/admin/row-actions-menu';
 import type { AdminJobItem, AdminPage } from '@/features/admin/types';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
 import { apiRequest } from '@/lib/api-client';
 
-const STATUSES = ['DRAFT', 'PUBLISHED', 'PAUSED', 'CLOSED', 'ARCHIVED'] as const;
+const STATUSES = ['DRAFT', 'PUBLISHED', 'PAUSED', 'CLOSED', 'ARCHIVED', 'SUSPENDED'] as const;
 
 export function AdminJobsView() {
+  const t = useTranslations('admin');
+  const format = useAppFormatters();
+  const labels = useDomainLabels({ showUnknownCodes: true });
   const [items, setItems] = useState<AdminJobItem[]>([]);
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,15 +47,15 @@ export function AdminJobsView() {
       setLoading(true);
       setError(null);
       try {
-        const params = new URLSearchParams({ page: String(page), limit: '20' });
+        const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
         if (status) params.set('status', status);
         const result = await apiRequest<AdminPage<AdminJobItem>>(`/api/admin/jobs?${params}`);
         if (cancelled) return;
         setItems(result.items);
-        setTotalPages(result.pagination.totalPages);
+        setTotal(result.pagination.total);
       } catch (loadError) {
         if (!cancelled)
-          setError(loadError instanceof Error ? loadError.message : 'Unable to load jobs.');
+          setError(loadError instanceof Error ? loadError.message : t('loadJobsError'));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -65,110 +64,237 @@ export function AdminJobsView() {
     return () => {
       cancelled = true;
     };
-  }, [page, status]);
+  }, [page, pageSize, status, refreshKey, t]);
+
+  const columns: AppDataGridColumn<AdminJobItem>[] = [
+    {
+      id: 'role',
+      header: t('tableRole'),
+      size: 300,
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-0.5 whitespace-normal py-1">
+          <span className="font-medium">
+            {row.original.currentPublishedVersion?.title ?? row.original.slug}
+          </span>
+          <span className="text-xs text-muted-foreground">{row.original.slug}</span>
+        </div>
+      ),
+    },
+    {
+      id: 'company',
+      header: t('tableCompany'),
+      size: 220,
+      cell: ({ row }) => <span className="whitespace-normal">{row.original.company.name}</span>,
+    },
+    {
+      id: 'status',
+      header: t('tableStatus'),
+      size: 150,
+      cell: ({ row }) => (
+        <StatusBadge status={row.original.status} label={labels.jobStatus(row.original.status)} />
+      ),
+    },
+    {
+      id: 'applications',
+      header: t('tableApplications'),
+      size: 130,
+      cell: ({ row }) => (
+        <span className="tabular-nums">{format.number(row.original.applicationCount)}</span>
+      ),
+    },
+    {
+      id: 'created',
+      header: t('tableCreated'),
+      size: 130,
+      cell: ({ row }) => (
+        <span className="tabular-nums text-muted-foreground">
+          {format.date(row.original.createdAt)}
+        </span>
+      ),
+    },
+    {
+      id: 'actions',
+      header: () => <span className="sr-only">{t('tableAction')}</span>,
+      size: 80,
+      cell: ({ row }) => (
+        <JobStatusAction
+          item={row.original}
+          onChanged={() => setRefreshKey((value) => value + 1)}
+        />
+      ),
+    },
+  ];
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Jobs"
-        description="Inspect job lifecycle state, published version identity, and application volume across companies."
-        action={
-          <Select
-            value={status || 'ALL'}
-            onValueChange={(value) => {
-              if (value != null) {
-                setStatus(value === 'ALL' ? '' : value);
-                setPage(1);
-              }
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t('jobsTitle')} description={t('jobsDescription')} />
+      <AdminTableFrame
+        toolbar={
+          <TableFilters
+            fields={[
+              {
+                id: 'status',
+                label: t('tableStatus'),
+                type: 'select',
+                options: STATUSES.map((value) => ({ value, label: labels.jobStatus(value) })),
+              },
+            ]}
+            values={{ status }}
+            onChange={(values) => {
+              setStatus(values.status ?? '');
+              setPage(1);
             }}
-          >
-            <SelectTrigger className="w-full sm:w-48" aria-label="Filter jobs by status">
-              <SelectValue>{(value) => (value === 'ALL' ? 'All statuses' : value)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All statuses</SelectItem>
-              {STATUSES.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {value}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         }
-      />
-      {error ? <PageEmptyState title="Unable to load jobs" description={error} /> : null}
-      {loading ? <Skeleton className="h-80" /> : null}
-      {!loading && !error && items.length === 0 ? (
-        <Empty className="min-h-64 border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <BriefcaseBusiness />
-            </EmptyMedia>
-            <EmptyTitle>No jobs found</EmptyTitle>
-            <EmptyDescription>No job matches the selected status.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : null}
-      {!loading && !error && items.length > 0 ? (
-        <div className="overflow-hidden rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Role</TableHead>
-                <TableHead>Company</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Applications</TableHead>
-                <TableHead>Created</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell>
-                    <div className="font-medium">
-                      {item.currentPublishedVersion?.title ?? item.slug}
-                    </div>
-                    <div className="text-xs text-muted-foreground">{item.slug}</div>
-                  </TableCell>
-                  <TableCell>{item.company.name}</TableCell>
-                  <TableCell>
-                    <Badge variant="secondary">{item.status}</Badge>
-                  </TableCell>
-                  <TableCell className="tabular-nums">{item.applicationCount}</TableCell>
-                  <TableCell>{formatDate(item.createdAt)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ) : null}
-      {totalPages > 1 ? (
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page <= 1}
-            onClick={() => setPage(page - 1)}
-          >
-            Previous
-          </Button>
-          <span className="text-sm text-muted-foreground">
-            Page {page} of {totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={page >= totalPages}
-            onClick={() => setPage(page + 1)}
-          >
-            Next
-          </Button>
-        </div>
-      ) : null}
+      >
+        <AppDataGrid
+          columns={columns}
+          data={items}
+          getRowId={(row) => row.id}
+          loading={loading}
+          error={error}
+          onRetry={() => setRefreshKey((value) => value + 1)}
+          minWidth={900}
+          pagination={{
+            page,
+            pageSize,
+            total,
+            onPageChange: setPage,
+            onPageSizeChange: (size) => {
+              setPageSize(size);
+              setPage(1);
+            },
+          }}
+          empty={
+            <AdminEmpty
+              icon={<BriefcaseBusiness />}
+              title={t('noJobsFound')}
+              description={t('noJobsDescription')}
+              onClearFilters={
+                status
+                  ? () => {
+                      setStatus('');
+                      setPage(1);
+                    }
+                  : undefined
+              }
+            />
+          }
+        />
+      </AdminTableFrame>
     </div>
   );
 }
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value));
+function JobStatusAction({ item, onChanged }: { item: AdminJobItem; onChanged: () => void }) {
+  const t = useTranslations('admin');
+  const [openAction, setOpenAction] = useState<'SUSPEND' | 'CLOSE' | 'REINSTATE' | null>(null);
+  const [reason, setReason] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (item.status === 'ARCHIVED') {
+    return <span className="text-xs text-muted-foreground">{t('archived')}</span>;
+  }
+
+  const actionLabel =
+    openAction === 'SUSPEND'
+      ? t('suspend')
+      : openAction === 'CLOSE'
+        ? t('close')
+        : openAction === 'REINSTATE'
+          ? t('reinstate')
+          : '';
+
+  async function submit(action: 'SUSPEND' | 'CLOSE' | 'REINSTATE') {
+    setPending(true);
+    setError(null);
+    try {
+      await apiRequest(`/api/admin/jobs/${item.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          action,
+          reason: reason.trim() || undefined,
+        }),
+      });
+      setOpenAction(null);
+      setReason('');
+      onChanged();
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : t('updateJobStatusError'));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const actions: RowAction[] =
+    item.status !== 'SUSPENDED' && item.status !== 'CLOSED'
+      ? [
+          {
+            key: 'suspend',
+            label: t('suspend'),
+            destructive: true,
+            onSelect: () => setOpenAction('SUSPEND'),
+          },
+          { key: 'close', label: t('close'), onSelect: () => setOpenAction('CLOSE') },
+        ]
+      : [{ key: 'reinstate', label: t('reinstate'), onSelect: () => setOpenAction('REINSTATE') }];
+
+  return (
+    <>
+      <RowActionsMenu actions={actions} />
+      <AlertDialog
+        open={openAction !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setOpenAction(null);
+            setReason('');
+            setError(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {openAction !== null
+                ? t('jobActionTitle', { label: actionLabel, slug: item.slug })
+                : null}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {openAction === 'SUSPEND' && t('suspendJobDescription')}
+              {openAction === 'CLOSE' && t('closeJobDescription')}
+              {openAction === 'REINSTATE' && t('reinstateJobDescription')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <Textarea
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder={t('moderationReasonPlaceholder')}
+            maxLength={500}
+            disabled={pending}
+            aria-label={t('moderationReasonLabel')}
+          />
+          {error ? <p className="text-xs text-destructive">{error}</p> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pending}>{t('cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              variant={openAction === 'SUSPEND' ? 'destructive' : 'default'}
+              disabled={pending}
+              onClick={() => {
+                if (openAction) void submit(openAction);
+              }}
+            >
+              {pending
+                ? t('updating')
+                : openAction === 'SUSPEND'
+                  ? t('confirmSuspendJob')
+                  : openAction === 'CLOSE'
+                    ? t('confirmCloseJob')
+                    : t('confirmReinstateJob')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
 }

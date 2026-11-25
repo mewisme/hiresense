@@ -2,22 +2,22 @@
 
 import { useEffect, useState } from 'react';
 import { Activity, Building2, BriefcaseBusiness, FileCheck2, Users } from 'lucide-react';
-import {
-  Card,
-  CardAction,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@hiresense/ui/components/card';
+import { Alert, AlertDescription } from '@hiresense/ui/components/alert';
+import { Button } from '@hiresense/ui/components/button';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
-import { PageEmptyState } from '@/components/page/page-empty-state';
+import { useTranslations } from 'next-intl';
+import { MetricCard } from '@/components/page/metric-card';
 import { PageHeader } from '@/components/page/page-header';
 import type { AdminOverview } from '@/features/admin/types';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
 import { apiRequest } from '@/lib/api-client';
 
 export function AdminOverviewView() {
+  const t = useTranslations('admin');
+  const format = useAppFormatters();
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -27,67 +27,66 @@ export function AdminOverviewView() {
       })
       .catch((loadError) => {
         if (!cancelled)
-          setError(
-            loadError instanceof Error ? loadError.message : 'Unable to load admin overview.',
-          );
+          setError(loadError instanceof Error ? loadError.message : t('overviewLoadError'));
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey, t]);
 
   const cards = overview
     ? [
-        { label: 'Active users', value: overview.users.ACTIVE ?? 0, icon: Users },
-        { label: 'Active companies', value: overview.companies.ACTIVE ?? 0, icon: Building2 },
-        { label: 'Published jobs', value: overview.jobs.PUBLISHED ?? 0, icon: BriefcaseBusiness },
-        { label: 'Applications', value: overview.applications, icon: FileCheck2 },
-        { label: 'Failed AI runs', value: overview.failedAiRuns.total, icon: Activity },
+        { label: t('cardActiveUsers'), value: overview.users.ACTIVE ?? 0, icon: Users },
+        { label: t('cardActiveCompanies'), value: overview.companies.ACTIVE ?? 0, icon: Building2 },
+        {
+          label: t('cardPublishedJobs'),
+          value: overview.jobs.PUBLISHED ?? 0,
+          icon: BriefcaseBusiness,
+        },
+        { label: t('cardApplications'), value: overview.applications, icon: FileCheck2 },
+        { label: t('activeAiPipelines'), value: overview.activePipelines, icon: Activity },
+        { label: t('cardFailedAiRuns'), value: overview.failedAiRuns.total, icon: Activity },
       ]
     : [];
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Admin overview"
-        description="Read-only operational visibility across accounts, companies, jobs, applications, and AI pipelines."
-      />
-      {error ? <PageEmptyState title="Unable to load admin overview" description={error} /> : null}
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t('overviewTitle')} description={t('overviewDescription')} />
+      {error ? (
+        <Alert variant="destructive">
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>{error}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setError(null);
+                setReloadKey((value) => value + 1);
+              }}
+            >
+              {t('retry')}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {!overview && !error ? (
-        <div className="grid gap-4 lg:grid-cols-3">
-          {Array.from({ length: 5 }, (_, index) => (
-            <Skeleton key={index} className="h-28" />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 6 }, (_, index) => (
+            <Skeleton key={index} className="h-24" />
           ))}
         </div>
       ) : null}
       {overview ? (
-        <>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {cards.map((card) => {
-              const Icon = card.icon;
-              return (
-                <Card key={card.label}>
-                  <CardHeader>
-                    <CardDescription>{card.label}</CardDescription>
-                    <CardTitle className="text-2xl tabular-nums">{card.value}</CardTitle>
-                    <CardAction>
-                      <Icon className="size-4 text-muted-foreground" />
-                    </CardAction>
-                  </CardHeader>
-                </Card>
-              );
-            })}
-          </div>
-          <Card>
-            <CardHeader>
-              <CardDescription>Active AI pipelines</CardDescription>
-              <CardTitle className="text-2xl tabular-nums">{overview.activePipelines}</CardTitle>
-              <CardAction>
-                <Activity className="size-4 text-muted-foreground" />
-              </CardAction>
-            </CardHeader>
-          </Card>
-        </>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {cards.map((card) => (
+            <MetricCard
+              key={card.label}
+              label={card.label}
+              value={format.number(card.value)}
+              icon={card.icon}
+            />
+          ))}
+        </div>
       ) : null}
     </div>
   );

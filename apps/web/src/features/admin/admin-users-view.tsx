@@ -11,46 +11,33 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from '@hiresense/ui/components/alert-dialog';
-import { Badge } from '@hiresense/ui/components/badge';
-import { Button } from '@hiresense/ui/components/button';
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@hiresense/ui/components/empty';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@hiresense/ui/components/select';
-import { Skeleton } from '@hiresense/ui/components/skeleton';
+import { Badge } from '@/components/reui/badge';
 import { Textarea } from '@hiresense/ui/components/textarea';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@hiresense/ui/components/table';
-import { PageEmptyState } from '@/components/page/page-empty-state';
+import { TableFilters } from '@/components/reui/table-filters';
+import { useTranslations } from 'next-intl';
 import { PageHeader } from '@/components/page/page-header';
+import { StatusBadge } from '@/components/page/status-badge';
+import { AppDataGrid, type AppDataGridColumn } from '@/components/reui/app-data-grid';
+import { AdminEmpty } from '@/features/admin/admin-empty';
+import { AdminTableFrame } from '@/features/admin/admin-table-frame';
+import { RowActionsMenu } from '@/features/admin/row-actions-menu';
 import type { AdminPage, AdminUserItem } from '@/features/admin/types';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
 import { apiRequest, useAuthSession } from '@/lib/api-client';
 
 const STATUSES = ['ACTIVE', 'DISABLED', 'PENDING_VERIFICATION', 'DELETED'] as const;
 
 export function AdminUsersView() {
+  const t = useTranslations('admin');
+  const format = useAppFormatters();
+  const labels = useDomainLabels({ showUnknownCodes: true });
   const session = useAuthSession();
   const [items, setItems] = useState<AdminUserItem[]>([]);
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -62,15 +49,15 @@ export function AdminUsersView() {
       setLoading(true);
       setError(null);
       try {
-        const params = new URLSearchParams({ page: String(page), limit: '20' });
+        const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
         if (status) params.set('status', status);
         const result = await apiRequest<AdminPage<AdminUserItem>>(`/api/admin/users?${params}`);
         if (cancelled) return;
         setItems(result.items);
-        setTotalPages(result.pagination.totalPages);
+        setTotal(result.pagination.total);
       } catch (loadError) {
         if (!cancelled)
-          setError(loadError instanceof Error ? loadError.message : 'Unable to load users.');
+          setError(loadError instanceof Error ? loadError.message : t('loadUsersError'));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -79,101 +66,136 @@ export function AdminUsersView() {
     return () => {
       cancelled = true;
     };
-  }, [page, refreshKey, status]);
+  }, [page, pageSize, refreshKey, status, t]);
+
+  const columns: AppDataGridColumn<AdminUserItem>[] = [
+    {
+      id: 'email',
+      header: t('tableEmail'),
+      size: 280,
+      cell: ({ row }) => (
+        <span className="font-medium whitespace-normal break-all">{row.original.email}</span>
+      ),
+    },
+    {
+      id: 'roles',
+      header: t('tableRoles'),
+      size: 200,
+      cell: ({ row }) => (
+        <div className="flex flex-wrap gap-1">
+          {row.original.roles.map((role) => (
+            <Badge key={role} variant="outline">
+              {labels.membershipRole(role)}
+            </Badge>
+          ))}
+        </div>
+      ),
+    },
+    {
+      id: 'status',
+      header: t('tableStatus'),
+      size: 160,
+      cell: ({ row }) => (
+        <StatusBadge status={row.original.status} label={labels.userStatus(row.original.status)} />
+      ),
+    },
+    {
+      id: 'created',
+      header: t('tableCreated'),
+      size: 130,
+      cell: ({ row }) => (
+        <span className="tabular-nums text-muted-foreground">
+          {format.date(row.original.createdAt)}
+        </span>
+      ),
+    },
+    {
+      id: 'lastLogin',
+      header: t('tableLastLogin'),
+      size: 130,
+      cell: ({ row }) => (
+        <span className="tabular-nums text-muted-foreground">
+          {row.original.lastLoginAt ? format.date(row.original.lastLoginAt) : t('never')}
+        </span>
+      ),
+    },
+    {
+      id: 'actions',
+      header: () => <span className="sr-only">{t('tableAction')}</span>,
+      size: 80,
+      cell: ({ row }) =>
+        row.original.id === session?.user.id ? (
+          <span className="text-xs text-muted-foreground">{t('currentAdmin')}</span>
+        ) : (
+          <UserStatusAction
+            item={row.original}
+            onChanged={() => setRefreshKey((value) => value + 1)}
+          />
+        ),
+    },
+  ];
+
+  function clearFilters() {
+    setStatus('');
+    setPage(1);
+  }
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Users"
-        description="Inspect account status and global roles without exposing credentials or session material."
-        action={
-          <Select
-            value={status || 'ALL'}
-            onValueChange={(value) => {
-              if (value != null) {
-                setStatus(value === 'ALL' ? '' : value);
-                setPage(1);
-              }
+    <div className="flex flex-col gap-6">
+      <PageHeader title={t('usersTitle')} description={t('usersDescription')} />
+      <AdminTableFrame
+        toolbar={
+          <TableFilters
+            fields={[
+              {
+                id: 'status',
+                label: t('tableStatus'),
+                type: 'select',
+                options: STATUSES.map((value) => ({ value, label: labels.userStatus(value) })),
+              },
+            ]}
+            values={{ status }}
+            onChange={(values) => {
+              setStatus(values.status ?? '');
+              setPage(1);
             }}
-          >
-            <SelectTrigger className="w-full sm:w-56" aria-label="Filter users by status">
-              <SelectValue>{(value) => (value === 'ALL' ? 'All statuses' : value)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All statuses</SelectItem>
-              {STATUSES.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {value}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         }
-      />
-      {error ? <PageEmptyState title="Unable to load users" description={error} /> : null}
-      {loading ? <Skeleton className="h-80" /> : null}
-      {!loading && !error && items.length === 0 ? (
-        <Empty className="min-h-64 border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Users />
-            </EmptyMedia>
-            <EmptyTitle>No users found</EmptyTitle>
-            <EmptyDescription>No account matches the selected status.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : null}
-      {!loading && !error && items.length > 0 ? (
-        <div className="overflow-hidden rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Email</TableHead>
-                <TableHead>Roles</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Created</TableHead>
-                <TableHead>Last login</TableHead>
-                <TableHead className="text-right">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell className="font-medium">{item.email}</TableCell>
-                  <TableCell className="space-x-1">
-                    {item.roles.map((role) => (
-                      <Badge key={role} variant="outline">
-                        {role}
-                      </Badge>
-                    ))}
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="secondary">{item.status}</Badge>
-                  </TableCell>
-                  <TableCell>{formatDate(item.createdAt)}</TableCell>
-                  <TableCell>{item.lastLoginAt ? formatDate(item.lastLoginAt) : 'Never'}</TableCell>
-                  <TableCell className="text-right">
-                    {item.id === session?.user.id ? (
-                      <span className="text-xs text-muted-foreground">Current admin</span>
-                    ) : (
-                      <UserStatusAction
-                        item={item}
-                        onChanged={() => setRefreshKey((value) => value + 1)}
-                      />
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ) : null}
-      <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
+      >
+        <AppDataGrid
+          columns={columns}
+          data={items}
+          getRowId={(row) => row.id}
+          loading={loading}
+          error={error}
+          onRetry={() => setRefreshKey((value) => value + 1)}
+          minWidth={900}
+          pagination={{
+            page,
+            pageSize,
+            total,
+            onPageChange: setPage,
+            onPageSizeChange: (size) => {
+              setPageSize(size);
+              setPage(1);
+            },
+          }}
+          empty={
+            <AdminEmpty
+              icon={<Users />}
+              title={t('noUsersFound')}
+              description={t('noUsersDescription')}
+              onClearFilters={status ? clearFilters : undefined}
+            />
+          }
+        />
+      </AdminTableFrame>
     </div>
   );
 }
 
 function UserStatusAction({ item, onChanged }: { item: AdminUserItem; onChanged: () => void }) {
+  const t = useTranslations('admin');
   const canDisable = item.status === 'ACTIVE' || item.status === 'PENDING_VERIFICATION';
   const canEnable = item.status === 'DISABLED';
   const [open, setOpen] = useState(false);
@@ -181,9 +203,9 @@ function UserStatusAction({ item, onChanged }: { item: AdminUserItem; onChanged:
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!canDisable && !canEnable)
-    return <span className="text-xs text-muted-foreground">Unavailable</span>;
+    return <span className="text-xs text-muted-foreground">{t('unavailable')}</span>;
   const enabling = canEnable;
-  const label = enabling ? 'Enable' : 'Disable';
+  const label = enabling ? t('enable') : t('disable');
 
   async function submit() {
     const trimmedReason = reason.trim();
@@ -206,7 +228,9 @@ function UserStatusAction({ item, onChanged }: { item: AdminUserItem; onChanged:
       setError(
         submitError instanceof Error
           ? submitError.message
-          : `Unable to ${label.toLowerCase()} user.`,
+          : enabling
+            ? t('enableUserError')
+            : t('disableUserError'),
       );
     } finally {
       setPending(false);
@@ -214,91 +238,54 @@ function UserStatusAction({ item, onChanged }: { item: AdminUserItem; onChanged:
   }
 
   return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        setOpen(nextOpen);
-        if (!nextOpen) {
-          setReason('');
-          setError(null);
-        }
-      }}
-    >
-      <AlertDialogTrigger
-        render={<Button variant={enabling ? 'outline' : 'destructive'} size="sm" />}
+    <>
+      <RowActionsMenu
+        actions={[{ key: 'status', label, destructive: !enabling, onSelect: () => setOpen(true) }]}
+      />
+      <AlertDialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          setOpen(nextOpen);
+          if (!nextOpen) {
+            setReason('');
+            setError(null);
+          }
+        }}
       >
-        {label}
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            {label} {item.email}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            {enabling
-              ? 'The account can authenticate again, but previously revoked sessions stay revoked.'
-              : 'The account is blocked immediately and all active sessions are revoked.'}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <Textarea
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          placeholder="Required operational reason"
-          maxLength={500}
-          disabled={pending}
-          aria-label={`${label} reason`}
-        />
-        {error ? <p className="text-xs text-destructive">{error}</p> : null}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            variant={enabling ? 'default' : 'destructive'}
-            disabled={pending || reason.trim().length < 3}
-            onClick={() => void submit()}
-          >
-            {pending ? `${label}...` : `Confirm ${label.toLowerCase()}`}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value));
-}
-
-function Pagination({
-  page,
-  totalPages,
-  onPageChange,
-}: {
-  page: number;
-  totalPages: number;
-  onPageChange: (page: number) => void;
-}) {
-  if (totalPages <= 1) return null;
-  return (
-    <div className="flex items-center justify-end gap-2">
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={page <= 1}
-        onClick={() => onPageChange(page - 1)}
-      >
-        Previous
-      </Button>
-      <span className="text-sm text-muted-foreground">
-        Page {page} of {totalPages}
-      </span>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={page >= totalPages}
-        onClick={() => onPageChange(page + 1)}
-      >
-        Next
-      </Button>
-    </div>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t('userActionTitle', { label, email: item.email })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {enabling ? t('enableUserDescription') : t('disableUserDescription')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <Textarea
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder={t('reasonPlaceholder')}
+            maxLength={500}
+            disabled={pending}
+            aria-label={t('userActionReasonLabel', { label })}
+          />
+          {error ? <p className="text-xs text-destructive">{error}</p> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pending}>{t('cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              variant={enabling ? 'default' : 'destructive'}
+              disabled={pending || reason.trim().length < 3}
+              onClick={() => void submit()}
+            >
+              {pending
+                ? t('pendingLabelEllipsis', { label })
+                : enabling
+                  ? t('confirmEnable')
+                  : t('confirmDisable')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }

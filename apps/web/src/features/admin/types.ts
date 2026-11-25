@@ -15,6 +15,7 @@ export interface AdminOverview {
     resumeParse: number;
     jobIntelligence: number;
     applicationMatch: number;
+    recommendation?: number;
     total: number;
   };
 }
@@ -63,8 +64,10 @@ export interface AdminCompanyItem {
   status: string;
   membershipCount: number;
   jobCount: number;
+  hasOwner: boolean;
   createdAt: string;
   updatedAt: string;
+  deletedAt: string | null;
 }
 
 export interface AdminCompanyDetail {
@@ -74,6 +77,7 @@ export interface AdminCompanyDetail {
   status: string;
   createdAt: string;
   updatedAt: string;
+  deletedAt: string | null;
   memberships: Array<{
     id: string;
     role: string;
@@ -110,6 +114,8 @@ export interface AdminApplicationItem {
   id: string;
   source: string;
   appliedAt: string;
+  stageEnteredAt: string;
+  idleDays: number;
   withdrawnAt: string | null;
   createdAt: string;
   candidateProfile: {
@@ -128,6 +134,17 @@ export interface AdminApplicationItem {
   } | null;
 }
 
+export interface AdminApplicationsResponse {
+  items: AdminApplicationItem[];
+  pagination: AdminPagination;
+  summary: { all: number; applied: number; inProgress: number; stale: number };
+  groups: {
+    companies: Array<{ id: string; name: string; count: number }>;
+    jobs: Array<{ id: string; title: string; companyId: string; count: number }>;
+    stages: Array<{ code: string; count: number }>;
+  };
+}
+
 export interface AdminAiRunItem {
   id: string;
   type: 'RESUME_PARSE' | 'JOB_INTELLIGENCE' | 'APPLICATION_MATCH';
@@ -140,6 +157,13 @@ export interface AdminAiRunItem {
   completedAt: string | null;
   createdAt: string;
   pipelineVersion: { code: string; semanticVersion: string };
+  recovery: {
+    attempts: number;
+    lastErrorCode: string | null;
+    nextAttemptAt: string | null;
+    gaveUpAt: string | null;
+    gaveUpReason: 'MAX_ATTEMPTS' | 'STALE_EXHAUSTED' | null;
+  } | null;
 }
 
 export interface AdminAuditEventItem {
