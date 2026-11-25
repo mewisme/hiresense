@@ -58,6 +58,11 @@ export function readResumeIntelligenceProductView(
     experiences: experiences as ResumeIntelligenceExperience[],
     educations: educations as ResumeIntelligenceEducation[],
     experienceSummary,
+    warnings: Array.isArray(value.warnings)
+      ? value.warnings.filter(
+          (warning): warning is string => typeof warning === 'string',
+        )
+      : [],
   };
 }
 

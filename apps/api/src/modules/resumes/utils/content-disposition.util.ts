@@ -11,6 +11,6 @@ export function createAttachmentDisposition(filename: string): string {
   return createDisposition(filename, 'attachment');
 }
 
-export function createInlineDisposition(filename: string): string {
-  return createDisposition(filename, 'inline');
+export function createInlineDisposition(): string {
+  return 'inline';
 }

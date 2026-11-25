@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { Readable } from 'node:stream';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { FileStorageService } from '../files/file-storage.service';
 import { ResumeVersionsRepository } from './repositories/resume-versions.repository';
@@ -36,6 +36,8 @@ interface MockResume {
   publicId: string;
   candidateProfileId: bigint;
   name: string;
+  suggestedName: string | null;
+  nameIsCustom: boolean;
   isDefault: boolean;
   currentVersionId: bigint | null;
   createdAt: Date;
@@ -67,7 +69,7 @@ function fileInput() {
 function activeFileObject(id = FILE_ID): MockFileObject {
   return {
     id,
-    storageProvider: 'DISCLOUD',
+    storageProvider: 'SEED',
     bucket: 'resumes',
     objectKey: `users/user-1/resumes/${id}.pdf`,
     originalFilename: 'cv.pdf',
@@ -87,6 +89,8 @@ function resume(overrides: Partial<MockResume> = {}): MockResume {
     publicId: 'resume-1',
     candidateProfileId: CANDIDATE_PROFILE_ID,
     name: 'Backend CV',
+    suggestedName: null,
+    nameIsCustom: true,
     isDefault: true,
     currentVersionId: VERSION_ID,
     createdAt: new Date('2026-08-16T00:00:00.000Z'),
@@ -152,6 +156,38 @@ function createMocks() {
         db?: unknown,
       ) => Promise<MockResume>
     >();
+  const switchCurrentVersion =
+    jest.fn<
+      (
+        id: bigint,
+        currentVersionId: bigint,
+        automaticName: string | null,
+        db?: unknown,
+      ) => Promise<MockResume>
+    >();
+  const setName =
+    jest.fn<
+      (
+        id: bigint,
+        data: { name: string; nameIsCustom: boolean },
+        db?: unknown,
+      ) => Promise<MockResume>
+    >();
+  const findOwnedVersionById =
+    jest.fn<
+      (
+        id: bigint,
+        resumeId: bigint,
+        db?: unknown,
+      ) => Promise<(MockResumeVersion & { fileObject: MockFileObject }) | null>
+    >();
+  findOwnedVersionById.mockImplementation(async () => ({
+    ...resumeVersion(),
+    fileObject: {
+      ...activeFileObject(),
+      originalFilename: 'C:\\docs\\Nguyen Van A CV.PDF',
+    },
+  }));
   const findActiveOwnedByPublicId =
     jest.fn<
       (
@@ -195,6 +231,8 @@ function createMocks() {
     countActiveByCandidateProfileId,
     create: createResume,
     setCurrentVersion,
+    switchCurrentVersion,
+    setName,
     findActiveOwnedByPublicId,
     findMostRecentActive,
     clearDefaults,
@@ -206,6 +244,7 @@ function createMocks() {
     create: createVersion,
     getNextVersionNo,
     findById: findVersionById,
+    findOwnedById: findOwnedVersionById,
   } as unknown as ResumeVersionsRepository;
 
   const service = new ResumesService(
@@ -227,6 +266,8 @@ function createMocks() {
       countActiveByCandidateProfileId,
       createResume,
       setCurrentVersion,
+      switchCurrentVersion,
+      setName,
       findActiveOwnedByPublicId,
       findMostRecentActive,
       clearDefaults,
@@ -262,6 +303,7 @@ describe('ResumesService', () => {
       {
         candidateProfileId: CANDIDATE_PROFILE_ID,
         name: 'Backend CV',
+        nameIsCustom: true,
         isDefault: true,
       },
       tx,
@@ -347,7 +389,7 @@ describe('ResumesService', () => {
         versionNo: 3,
       }),
     );
-    mocks.setCurrentVersion.mockImplementation(async () =>
+    mocks.switchCurrentVersion.mockImplementation(async () =>
       resume({
         currentVersionId: VERSION_3_ID,
       }),
@@ -375,13 +417,148 @@ describe('ResumesService', () => {
       },
       tx,
     );
-    expect(mocks.setCurrentVersion).toHaveBeenCalledWith(
+    expect(mocks.switchCurrentVersion).toHaveBeenCalledWith(
       RESUME_ID,
       VERSION_3_ID,
+      null,
       tx,
     );
     expect(result.version.versionNo).toBe(3);
     expect(result.resume.currentVersionId).toBe(VERSION_3_ID);
+  });
+
+  it('creates a resume without a name from the uploaded file name', async () => {
+    const { tx, service, mocks } = createMocks();
+    mocks.lockCandidateProfile.mockImplementation(async () => true);
+    mocks.countActiveByCandidateProfileId.mockImplementation(async () => 0);
+    mocks.createResume.mockImplementation(async () => resume());
+    mocks.createVersion.mockImplementation(async () => resumeVersion());
+    mocks.setCurrentVersion.mockImplementation(async () => resume());
+
+    await service.create({
+      candidateProfileId: CANDIDATE_PROFILE_ID,
+      createdByUserId: USER_ID,
+      name: '   ',
+      file: { ...fileInput(), originalFilename: 'C:\\cv\\ Nguyen  Van A.PDF' },
+    });
+
+    expect(mocks.createResume).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Nguyen Van A', nameIsCustom: false }),
+      tx,
+    );
+  });
+
+  it('falls back to a neutral name when the file name is unusable', async () => {
+    const { service, mocks } = createMocks();
+    mocks.lockCandidateProfile.mockImplementation(async () => true);
+    mocks.countActiveByCandidateProfileId.mockImplementation(async () => 0);
+    mocks.createResume.mockImplementation(async () => resume());
+    mocks.createVersion.mockImplementation(async () => resumeVersion());
+    mocks.setCurrentVersion.mockImplementation(async () => resume());
+
+    await service.create({
+      candidateProfileId: CANDIDATE_PROFILE_ID,
+      createdByUserId: USER_ID,
+      file: { ...fileInput(), originalFilename: '.pdf' },
+    });
+
+    expect(mocks.createResume).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'CV', nameIsCustom: false }),
+      expect.anything(),
+    );
+  });
+
+  it('switches an automatic name to the new file name and clears the suggestion', async () => {
+    const { tx, service, mocks } = createMocks();
+    mocks.lockActiveOwnedByPublicId.mockImplementation(async () => true);
+    mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
+      resume({ nameIsCustom: false, suggestedName: 'Old Role' }),
+    );
+    mocks.getNextVersionNo.mockImplementation(async () => 2);
+    mocks.createVersion.mockImplementation(async () =>
+      resumeVersion({ id: VERSION_2_ID, versionNo: 2 }),
+    );
+    mocks.switchCurrentVersion.mockImplementation(async () => resume());
+
+    await service.addVersion({
+      resumeId: 'resume-1',
+      candidateProfileId: CANDIDATE_PROFILE_ID,
+      createdByUserId: USER_ID,
+      file: { ...fileInput(), originalFilename: 'new-cv.pdf' },
+    });
+
+    expect(mocks.switchCurrentVersion).toHaveBeenCalledWith(
+      RESUME_ID,
+      VERSION_2_ID,
+      'new-cv',
+      tx,
+    );
+  });
+
+  it('sets a custom name under the resume row lock', async () => {
+    const { tx, service, mocks } = createMocks();
+    mocks.lockActiveOwnedByPublicId.mockImplementation(async () => true);
+    mocks.setName.mockImplementation(async (_id, data) =>
+      resume({ ...data, suggestedName: 'Suggested' }),
+    );
+
+    const result = await service.setName(
+      'resume-1',
+      CANDIDATE_PROFILE_ID,
+      '  My   CV ',
+    );
+
+    expect(mocks.lockActiveOwnedByPublicId).toHaveBeenCalledWith(
+      'resume-1',
+      CANDIDATE_PROFILE_ID,
+      tx,
+    );
+    expect(mocks.setName).toHaveBeenCalledWith(
+      RESUME_ID,
+      { name: 'My CV', nameIsCustom: true },
+      tx,
+    );
+    expect(result.resume.nameIsCustom).toBe(true);
+  });
+
+  it('resets to the suggestion, else to the file name, keeping the suggestion', async () => {
+    const { service, mocks } = createMocks();
+    mocks.lockActiveOwnedByPublicId.mockImplementation(async () => true);
+    mocks.setName.mockImplementation(async (_id, data) => resume(data));
+    mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
+      resume({ suggestedName: 'Frontend Developer' }),
+    );
+    await service.setName('resume-1', CANDIDATE_PROFILE_ID, null);
+    expect(mocks.setName).toHaveBeenLastCalledWith(
+      RESUME_ID,
+      { name: 'Frontend Developer', nameIsCustom: false },
+      expect.anything(),
+    );
+
+    mocks.findActiveOwnedByPublicId.mockImplementation(async () => resume());
+    await service.setName('resume-1', CANDIDATE_PROFILE_ID, null);
+    expect(mocks.setName).toHaveBeenLastCalledWith(
+      RESUME_ID,
+      { name: 'Nguyen Van A CV', nameIsCustom: false },
+      expect.anything(),
+    );
+  });
+
+  it('rejects an invalid custom name and another owner resume', async () => {
+    const { service, mocks } = createMocks();
+    mocks.lockActiveOwnedByPublicId.mockImplementation(async () => true);
+    await expect(
+      service.setName('resume-1', CANDIDATE_PROFILE_ID, 'x'.repeat(121)),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.setName('resume-1', CANDIDATE_PROFILE_ID, '   '),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mocks.setName).not.toHaveBeenCalled();
+
+    mocks.lockActiveOwnedByPublicId.mockImplementation(async () => false);
+    await expect(
+      service.setName('resume-other', CANDIDATE_PROFILE_ID, 'Name'),
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('cleans up the uploaded file when addVersion ownership check fails', async () => {

@@ -14,6 +14,10 @@ export interface CreateResumeExperienceInput {
   experienceMonths?: number | null;
   ordinal: number;
   confidence?: number | null;
+  rawDateRange?: string | null;
+  startDatePrecision?: string | null;
+  endDatePrecision?: string | null;
+  employmentType?: string | null;
 }
 
 @Injectable()
@@ -39,6 +43,10 @@ export class ResumeExperiencesRepository {
         experienceMonths: item.experienceMonths ?? null,
         ordinal: item.ordinal,
         confidence: item.confidence ?? null,
+        rawDateRange: item.rawDateRange ?? null,
+        startDatePrecision: item.startDatePrecision ?? null,
+        endDatePrecision: item.endDatePrecision ?? null,
+        employmentType: item.employmentType ?? null,
       })),
     });
   }

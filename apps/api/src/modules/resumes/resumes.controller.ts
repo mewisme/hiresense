@@ -4,6 +4,8 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   NotFoundException,
   Param,
   Patch,
@@ -18,10 +20,15 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import type { Express, Response } from 'express';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { TokenService } from '../auth/services/token.service';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { CandidatesService } from '../candidates/candidates.service';
 import { CreateResumeDto } from './dto/create-resume.dto';
-import { toResumeVersionResponse } from './mappers/resume-response.mapper';
+import { UpdateResumeNameDto } from './dto/update-resume-name.dto';
+import {
+  toResumeNameResponse,
+  toResumeVersionResponse,
+} from './mappers/resume-response.mapper';
 import { ResumesService } from './resumes.service';
 import {
   createAttachmentDisposition,
@@ -42,6 +49,7 @@ export class ResumesController {
   constructor(
     private readonly candidatesService: CandidatesService,
     private readonly resumesService: ResumesService,
+    private readonly tokenService: TokenService,
   ) {}
 
   @Post()
@@ -74,17 +82,16 @@ export class ResumesController {
 
     return {
       id: result.resume.publicId,
-      name: result.resume.name,
+      ...toResumeNameResponse(result.resume),
       isDefault: result.resume.isDefault,
       currentVersionId: result.version.publicId,
       version: {
         id: result.version.publicId,
         versionNo: result.version.versionNo,
-        fileObjectId: result.version.fileObjectId.toString(),
         createdAt: result.version.createdAt,
       },
       file: {
-        id: result.fileObject.id.toString(),
+        // FileObject has no publicId; omit numeric id (keep sha256/objectKey).
         originalFilename: result.fileObject.originalFilename,
         mimeType: result.fileObject.mimeType,
         sizeBytes: result.fileObject.sizeBytes.toString(),
@@ -125,15 +132,15 @@ export class ResumesController {
 
     return {
       id: result.resume.publicId,
+      ...toResumeNameResponse(result.resume),
       currentVersionId: result.version.publicId,
       version: {
         id: result.version.publicId,
         versionNo: result.version.versionNo,
-        fileObjectId: result.version.fileObjectId.toString(),
         createdAt: result.version.createdAt,
       },
       file: {
-        id: result.fileObject.id.toString(),
+        // FileObject has no publicId; omit numeric id.
         originalFilename: result.fileObject.originalFilename,
         mimeType: result.fileObject.mimeType,
         sizeBytes: result.fileObject.sizeBytes.toString(),
@@ -149,7 +156,7 @@ export class ResumesController {
 
     return items.map(({ resume, currentVersion }) => ({
       id: resume.publicId,
-      name: resume.name,
+      ...toResumeNameResponse(resume),
       isDefault: resume.isDefault,
       currentVersionId: currentVersion?.publicId ?? null,
       currentVersion: currentVersion
@@ -175,7 +182,7 @@ export class ResumesController {
 
     return {
       id: result.resume.publicId,
-      name: result.resume.name,
+      ...toResumeNameResponse(result.resume),
       isDefault: result.resume.isDefault,
       currentVersionId: currentVersion?.publicId ?? null,
       versions: result.versions.map(toResumeVersionResponse),
@@ -239,22 +246,41 @@ export class ResumesController {
     @Param('versionId', ParsePublicIdPipe) versionId: string,
     @Res({ passthrough: true }) response: Response,
   ): Promise<StreamableFile> {
+    return this.openVersionPreview(resumeId, versionId, user.id, response);
+  }
+
+  @Post(':resumeId/versions/:versionId/preview')
+  @HttpCode(HttpStatus.OK)
+  async loadVersionPreview(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
+    @Param('versionId', ParsePublicIdPipe) versionId: string,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<StreamableFile> {
+    return this.openVersionPreview(resumeId, versionId, user.id, response);
+  }
+
+  @Post(':resumeId/versions/:versionId/preview-url')
+  @HttpCode(HttpStatus.OK)
+  async createPreviewUrl(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
+    @Param('versionId', ParsePublicIdPipe) versionId: string,
+  ) {
     const candidate = await this.requireCandidate(user.id);
-    const result = await this.resumesService.openVersion(
+    const detail = await this.resumesService.getDetail(resumeId, candidate.id);
+    const version = detail.versions.find((item) => item.publicId === versionId);
+    if (!version) throw new NotFoundException('Resume version not found');
+    const token = await this.tokenService.signPreviewToken({
+      userId: user.publicId,
+      candidateId: candidate.id,
       resumeId,
       versionId,
-      candidate.id,
-    );
-
-    response.setHeader(
-      'Content-Disposition',
-      createInlineDisposition(result.fileObject.originalFilename),
-    );
-
-    return new StreamableFile(result.stream, {
-      type: result.contentType,
-      length: result.sizeBytes ? Number(result.sizeBytes) : undefined,
     });
+    return {
+      url: `/api/resumes/${resumeId}/versions/${versionId}/preview-stream?token=${token}`,
+      expiresIn: this.tokenService.getPreviewTtlSeconds(),
+    };
   }
 
   @Patch(':resumeId/default')
@@ -267,7 +293,29 @@ export class ResumesController {
 
     return {
       id: result.resume.publicId,
-      name: result.resume.name,
+      ...toResumeNameResponse(result.resume),
+      isDefault: result.resume.isDefault,
+      currentVersionId: result.currentVersion?.publicId ?? null,
+      updatedAt: result.resume.updatedAt,
+    };
+  }
+
+  @Patch(':resumeId/name')
+  async setName(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
+    @Body() dto: UpdateResumeNameDto,
+  ) {
+    const candidate = await this.requireCandidate(user.id);
+    const result = await this.resumesService.setName(
+      resumeId,
+      candidate.id,
+      dto.name,
+    );
+
+    return {
+      id: result.resume.publicId,
+      ...toResumeNameResponse(result.resume),
       isDefault: result.resume.isDefault,
       currentVersionId: result.currentVersion?.publicId ?? null,
       updatedAt: result.resume.updatedAt,
@@ -282,6 +330,27 @@ export class ResumesController {
     const candidate = await this.requireCandidate(user.id);
     const resume = await this.resumesService.delete(resumeId, candidate.id);
     return { id: resume.publicId, deleted: true };
+  }
+
+  private async openVersionPreview(
+    resumeId: string,
+    versionId: string,
+    userId: bigint,
+    response: Response,
+  ): Promise<StreamableFile> {
+    const candidate = await this.requireCandidate(userId);
+    const result = await this.resumesService.openVersion(
+      resumeId,
+      versionId,
+      candidate.id,
+    );
+
+    response.setHeader('Content-Disposition', createInlineDisposition());
+
+    return new StreamableFile(result.stream, {
+      type: 'application/pdf',
+      length: result.sizeBytes ? Number(result.sizeBytes) : undefined,
+    });
   }
 
   private async requireCandidate(userId: bigint) {

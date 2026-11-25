@@ -48,6 +48,27 @@ describe('readResumeIntelligenceProductView', () => {
     });
   });
 
+  it('exposes only string warnings and defaults to none', () => {
+    const base = {
+      version: '2',
+      sections: [],
+      experiences: [],
+      educations: [],
+      experienceSummary: { summedMonths: 0, uniqueMonths: 0 },
+    };
+    expect(
+      readResumeIntelligenceProductView({
+        intelligence: {
+          ...base,
+          warnings: ['LLM_OUTPUT_UNGROUNDED_DROPPED', 7, null],
+        },
+      })?.warnings,
+    ).toEqual(['LLM_OUTPUT_UNGROUNDED_DROPPED']);
+    expect(
+      readResumeIntelligenceProductView({ intelligence: base })?.warnings,
+    ).toEqual([]);
+  });
+
   it('returns null for malformed persisted output', () => {
     expect(
       readResumeIntelligenceProductView({

@@ -31,9 +31,7 @@ describe('createAttachmentDisposition', () => {
     expect(createAttachmentDisposition('')).toContain('filename="resume.pdf"');
   });
 
-  it('creates inline disposition for previews', () => {
-    expect(createInlineDisposition('resume.pdf')).toBe(
-      `inline; filename="resume.pdf"; filename*=UTF-8''resume.pdf`,
-    );
+  it('creates plain inline disposition for previews', () => {
+    expect(createInlineDisposition()).toBe('inline');
   });
 });

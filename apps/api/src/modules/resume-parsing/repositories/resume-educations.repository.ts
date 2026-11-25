@@ -13,6 +13,10 @@ export interface CreateResumeEducationInput {
   description?: string | null;
   ordinal: number;
   confidence?: number | null;
+  rawDateRange?: string | null;
+  startDatePrecision?: string | null;
+  endDatePrecision?: string | null;
+  degreeLevel?: string | null;
 }
 
 @Injectable()
@@ -37,6 +41,10 @@ export class ResumeEducationsRepository {
         description: item.description ?? null,
         ordinal: item.ordinal,
         confidence: item.confidence ?? null,
+        rawDateRange: item.rawDateRange ?? null,
+        startDatePrecision: item.startDatePrecision ?? null,
+        endDatePrecision: item.endDatePrecision ?? null,
+        degreeLevel: item.degreeLevel ?? null,
       })),
     });
   }

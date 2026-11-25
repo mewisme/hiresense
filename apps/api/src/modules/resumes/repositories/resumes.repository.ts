@@ -7,6 +7,7 @@ type DbClient = PrismaService | Prisma.TransactionClient;
 export interface CreateResumeInput {
   candidateProfileId: bigint;
   name: string;
+  nameIsCustom: boolean;
   isDefault?: boolean;
 }
 
@@ -73,6 +74,7 @@ export class ResumesRepository {
       data: {
         candidateProfileId: input.candidateProfileId,
         name: input.name,
+        nameIsCustom: input.nameIsCustom,
         isDefault: input.isDefault ?? false,
       },
     });
@@ -84,6 +86,93 @@ export class ResumesRepository {
     db: DbClient = this.prisma,
   ) {
     return db.resume.update({ where: { id }, data: { currentVersionId } });
+  }
+
+  /**
+   * A new file becomes the current version: the suggestion derived from the
+   * previous file is dropped. An automatic name falls back to the new file
+   * name; a custom name is left alone (`automaticName` null).
+   */
+  switchCurrentVersion(
+    id: bigint,
+    currentVersionId: bigint,
+    automaticName: string | null,
+    db: DbClient = this.prisma,
+  ) {
+    return db.resume.update({
+      where: { id },
+      data: {
+        currentVersionId,
+        suggestedName: null,
+        ...(automaticName === null ? {} : { name: automaticName }),
+      },
+    });
+  }
+
+  setName(
+    id: bigint,
+    data: { name: string; nameIsCustom: boolean },
+    db: DbClient = this.prisma,
+  ) {
+    return db.resume.update({ where: { id }, data });
+  }
+
+  /**
+   * Persists the model-suggested name of a SUCCEEDED parse run. Must run in
+   * the transaction that marked the run succeeded. The resume row lock
+   * serializes it with renames and new versions; it is skipped when the resume
+   * is deleted, the version is no longer current, or a newer SUCCEEDED run of
+   * the same version exists. The suggestion is always stored; the effective
+   * name only changes while the name is not custom. A null suggestion keeps
+   * the best earlier one.
+   */
+  async applySuggestedNameForParseRun(
+    parseRunId: bigint,
+    suggestedName: string | null,
+    db: Prisma.TransactionClient,
+  ): Promise<void> {
+    if (suggestedName === null) return;
+    const run = await db.resumeParseRun.findUnique({
+      where: { id: parseRunId },
+      select: {
+        id: true,
+        status: true,
+        createdAt: true,
+        resumeVersionId: true,
+        resumeVersion: { select: { resumeId: true } },
+      },
+    });
+    if (!run || run.status !== 'SUCCEEDED') return;
+
+    const resumeId = run.resumeVersion.resumeId;
+    const locked = await db.$queryRaw<Array<{ id: bigint }>>(
+      Prisma.sql`SELECT id FROM resumes WHERE id = ${resumeId} AND deleted_at IS NULL FOR UPDATE`,
+    );
+    if (locked.length === 0) return;
+
+    const resume = await db.resume.findUnique({ where: { id: resumeId } });
+    if (!resume || resume.currentVersionId !== run.resumeVersionId) return;
+
+    const newer = await db.resumeParseRun.findFirst({
+      where: {
+        resumeVersionId: run.resumeVersionId,
+        status: 'SUCCEEDED',
+        OR: [
+          { createdAt: { gt: run.createdAt } },
+          { createdAt: run.createdAt, id: { gt: run.id } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (newer) return;
+
+    await db.resume.update({
+      where: { id: resumeId },
+      data: {
+        suggestedName,
+        ...(resume.nameIsCustom ? {} : { name: suggestedName }),
+      },
+    });
   }
 
   clearDefaults(candidateProfileId: bigint, db: DbClient = this.prisma) {

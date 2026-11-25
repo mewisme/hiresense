@@ -1,10 +1,15 @@
 import { Transform } from 'class-transformer';
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class CreateResumeDto {
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  /** Optional custom name; blank is the same as absent (automatic name). */
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed.length === 0 ? undefined : trimmed;
+  })
   @IsString()
-  @MinLength(1)
   @MaxLength(120)
-  name!: string;
+  name?: string;
 }

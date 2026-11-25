@@ -15,8 +15,8 @@ export class ResumeSkillExtractionService {
     private readonly skillDictionaryService: SkillDictionaryService,
   ) {}
 
-  async prepareDictionary(pipelineConfig: unknown) {
-    return this.skillDictionaryService.prepare(pipelineConfig);
+  async prepareDictionary() {
+    return this.skillDictionaryService.prepare();
   }
 
   resolveMatches(

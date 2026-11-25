@@ -1,3 +1,4 @@
+import { readProgress } from '../utils/resume-analysis-state.util';
 import { readResumeIntelligenceProductView } from '../utils/resume-intelligence-output.util';
 
 interface DecimalLike {
@@ -20,6 +21,10 @@ interface ResumeParseStatusSource {
   completedAt: Date | null;
   errorCode: string | null;
   errorMessage: string | null;
+  progressStage?: string | null;
+  progressPercent?: number | null;
+  progressParts?: string[] | null;
+  progressCounts?: unknown;
   createdAt: Date;
   pipelineVersion: {
     id: bigint;
@@ -79,6 +84,15 @@ export function toResumeParseStatusResponse(
     completedAt: run.completedAt,
     errorCode: run.errorCode,
     errorMessage: run.errorMessage,
+    progress:
+      run.status === 'PROCESSING'
+        ? readProgress(
+            run.progressStage,
+            run.progressPercent,
+            run.progressParts,
+            run.progressCounts,
+          )
+        : null,
     createdAt: run.createdAt,
     reused,
   };

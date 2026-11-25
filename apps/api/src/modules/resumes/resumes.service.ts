@@ -1,9 +1,17 @@
 import type { Readable } from 'node:stream';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { FileStorageService } from '../files/file-storage.service';
 import { ResumeVersionsRepository } from './repositories/resume-versions.repository';
 import { ResumesRepository } from './repositories/resumes.repository';
+import {
+  normalizeResumeName,
+  resumeNameFromFilename,
+} from './utils/resume-name.util';
 
 export interface ResumeFileInput {
   bucket: string;
@@ -17,7 +25,8 @@ export interface ResumeFileInput {
 export interface CreateResumeInput {
   candidateProfileId: bigint;
   createdByUserId: bigint;
-  name: string;
+  /** Optional custom name; without one the name follows the CV. */
+  name?: string | null;
   file: ResumeFileInput;
 }
 
@@ -55,10 +64,13 @@ export class ResumesService {
             input.candidateProfileId,
             tx,
           );
+        const customName = normalizeResumeName(input.name);
         const resume = await this.resumesRepository.create(
           {
             candidateProfileId: input.candidateProfileId,
-            name: input.name,
+            name:
+              customName ?? resumeNameFromFilename(input.file.originalFilename),
+            nameIsCustom: customName !== null,
             isDefault: activeCount === 0,
           },
           tx,
@@ -120,9 +132,12 @@ export class ResumesService {
           tx,
         );
 
-        const updatedResume = await this.resumesRepository.setCurrentVersion(
+        const updatedResume = await this.resumesRepository.switchCurrentVersion(
           resume.id,
           version.id,
+          resume.nameIsCustom
+            ? null
+            : resumeNameFromFilename(input.file.originalFilename),
           tx,
         );
         return { resume: updatedResume, version, fileObject };
@@ -216,6 +231,60 @@ export class ResumesService {
             tx,
           )
         : null;
+      return { resume: updated, currentVersion };
+    });
+  }
+
+  /** `name` null returns to the automatic name (suggestion, else filename). */
+  async setName(
+    resumeId: string,
+    candidateProfileId: bigint,
+    name: string | null,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const locked = await this.resumesRepository.lockActiveOwnedByPublicId(
+        resumeId,
+        candidateProfileId,
+        tx,
+      );
+      if (!locked) throw new NotFoundException('Resume not found');
+
+      const resume = await this.resumesRepository.findActiveOwnedByPublicId(
+        resumeId,
+        candidateProfileId,
+        tx,
+      );
+      if (!resume) throw new NotFoundException('Resume not found');
+      const currentVersion = resume.currentVersionId
+        ? await this.resumeVersionsRepository.findOwnedById(
+            resume.currentVersionId,
+            resume.id,
+            tx,
+          )
+        : null;
+
+      let effective: { name: string; nameIsCustom: boolean };
+      if (name !== null) {
+        const custom = normalizeResumeName(name);
+        if (custom === null)
+          throw new BadRequestException('Invalid resume name');
+        effective = { name: custom, nameIsCustom: true };
+      } else {
+        effective = {
+          name:
+            normalizeResumeName(resume.suggestedName) ??
+            resumeNameFromFilename(
+              currentVersion?.fileObject.originalFilename ?? '',
+            ),
+          nameIsCustom: false,
+        };
+      }
+
+      const updated = await this.resumesRepository.setName(
+        resume.id,
+        effective,
+        tx,
+      );
       return { resume: updated, currentVersion };
     });
   }

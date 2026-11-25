@@ -1,9 +1,11 @@
 import {
+  Body,
   Controller,
   Get,
   NotFoundException,
   Param,
   Post,
+  Put,
 } from '@nestjs/common';
 import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
 import { RateLimitExpensiveOperation } from '../../common/decorators/rate-limit-expensive-operation.decorator';
@@ -68,6 +70,37 @@ export class ResumeParsingController {
       candidate.id,
     );
     return parseRun ? toResumeParseStatusResponse(parseRun) : null;
+  }
+
+  @Get(':resumeId/versions/:versionId/profile')
+  async profile(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
+    @Param('versionId', ParsePublicIdPipe) versionId: string,
+  ) {
+    const candidate = await this.requireCandidate(user.id);
+    return this.resumeParsingService.getProfileForCandidate(
+      resumeId,
+      versionId,
+      candidate.id,
+    );
+  }
+
+  @Put(':resumeId/versions/:versionId/profile/corrections')
+  async correctProfile(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('resumeId', ParsePublicIdPipe) resumeId: string,
+    @Param('versionId', ParsePublicIdPipe) versionId: string,
+    @Body() body: unknown,
+  ) {
+    const candidate = await this.requireCandidate(user.id);
+    return this.resumeParsingService.correctProfileForCandidate(
+      resumeId,
+      versionId,
+      candidate.id,
+      user.id,
+      body,
+    );
   }
 
   private async requireCandidate(userId: bigint) {

@@ -1,29 +1,37 @@
 import { Module } from '@nestjs/common';
 import { AiClientModule } from '../../infrastructure/ai/ai-client.module';
+import { RealtimeCoreModule } from '../../infrastructure/realtime/realtime-core.module';
+import { NotificationsCoreModule } from '../notifications/notifications.module';
 import { AuthModule } from '../auth/auth.module';
-import { CandidatesModule } from '../candidates/candidates.module';
+import { CandidatesCoreModule } from '../candidates/candidates.module';
 import { FilesModule } from '../files/files.module';
+import { ResumeProfilesCoreModule } from '../resume-profiles/resume-profiles.module';
+import { ResumesCoreModule } from '../resumes/resumes.module';
 import { ResumeEducationsRepository } from './repositories/resume-educations.repository';
 import { ResumeExperiencesRepository } from './repositories/resume-experiences.repository';
 import { ResumeParseRunsRepository } from './repositories/resume-parse-runs.repository';
 import { ResumeParsingSourceRepository } from './repositories/resume-parsing-source.repository';
 import { ResumeSkillsRepository } from './repositories/resume-skills.repository';
+import { ResumeDocumentProcessor } from './extraction/resume-document-processor.service';
 import { ResumeParsingController } from './resume-parsing.controller';
 import { ResumeParsingService } from './resume-parsing.service';
-import { SkillsModule } from '../skills/skills.module';
+import { SkillsCoreModule } from '../skills/skills.module';
 import { ResumeSkillExtractionService } from './resume-skill-extraction.service';
 
 @Module({
   imports: [
-    AuthModule,
-    CandidatesModule,
+    CandidatesCoreModule,
     AiClientModule,
     FilesModule,
-    SkillsModule,
+    ResumeProfilesCoreModule,
+    ResumesCoreModule,
+    SkillsCoreModule,
+    RealtimeCoreModule,
+    NotificationsCoreModule,
   ],
-  controllers: [ResumeParsingController],
   providers: [
     ResumeParsingService,
+    ResumeDocumentProcessor,
     ResumeSkillExtractionService,
     ResumeParsingSourceRepository,
     ResumeParseRunsRepository,
@@ -39,5 +47,12 @@ import { ResumeSkillExtractionService } from './resume-skill-extraction.service'
     ResumeExperiencesRepository,
     ResumeEducationsRepository,
   ],
+})
+export class ResumeParsingCoreModule {}
+
+@Module({
+  imports: [ResumeParsingCoreModule, AuthModule, CandidatesCoreModule],
+  controllers: [ResumeParsingController],
+  exports: [ResumeParsingCoreModule],
 })
 export class ResumeParsingModule {}
