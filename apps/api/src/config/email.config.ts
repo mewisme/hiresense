@@ -8,13 +8,15 @@ function positiveInteger(value: string | undefined, fallback: number): number {
 
 export const emailConfig = () => ({
   email: {
-    resendApiKey: process.env.RESEND_API_KEY?.trim() ?? '',
-    from: process.env.EMAIL_FROM?.trim() || 'HireSense <onboarding@resend.dev>',
+    resendApiKey: process.env.BACKEND_EMAIL_RESEND_API_KEY?.trim() ?? '',
+    from:
+      process.env.BACKEND_EMAIL_FROM?.trim() ||
+      'HireSense <onboarding@resend.dev>',
     publicWebUrl: (
-      process.env.WEB_PUBLIC_URL ?? 'http://localhost:3000'
+      process.env.BACKEND_EMAIL_WEB_PUBLIC_URL ?? 'http://localhost:3000'
     ).replace(/\/+$/, ''),
     verificationTtlHours: positiveInteger(
-      process.env.EMAIL_VERIFICATION_TTL_HOURS,
+      process.env.API_EMAIL_VERIFICATION_TTL_HOURS,
       24,
     ),
   },
