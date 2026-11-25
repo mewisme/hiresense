@@ -1,22 +1,12 @@
 import { Module } from '@nestjs/common';
 import { MetricsModule } from '../metrics/metrics.module';
-import { DiscordAttachmentUrlCacheService } from './providers/discloud/discord/discord-attachment-url-cache.service';
-import { DiscordClient } from './providers/discloud/discord/discord.client';
-import { DisCloudStorageProvider } from './providers/discloud/discloud-storage.provider';
-import { DiscordChunksRepository } from './providers/discloud/repositories/discord-chunks.repository';
-import { DiscordFilePartsRepository } from './providers/discloud/repositories/discord-file-parts.repository';
+import { SeedStorageProvider } from './providers/seed/seed-storage.provider';
+import { R2StorageProvider } from './providers/r2/r2-storage.provider';
 import { StorageService } from './storage.service';
 
 @Module({
   imports: [MetricsModule],
-  providers: [
-    DiscordAttachmentUrlCacheService,
-    DiscordClient,
-    DiscordChunksRepository,
-    DiscordFilePartsRepository,
-    DisCloudStorageProvider,
-    StorageService,
-  ],
+  providers: [SeedStorageProvider, R2StorageProvider, StorageService],
   exports: [StorageService],
 })
 export class StorageModule {}

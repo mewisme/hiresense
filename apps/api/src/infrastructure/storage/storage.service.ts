@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DisCloudStorageProvider } from './providers/discloud/discloud-storage.provider';
+import { SeedStorageProvider } from './providers/seed/seed-storage.provider';
+import { R2StorageProvider } from './providers/r2/r2-storage.provider';
 import type { StorageProvider } from './storage-provider.interface';
 import type {
   StoredObject,
@@ -16,9 +17,13 @@ export class StorageService {
 
   constructor(
     configService: ConfigService,
-    discloudProvider: DisCloudStorageProvider,
+    seedProvider: SeedStorageProvider,
+    r2Provider: R2StorageProvider,
   ) {
-    this.providers = new Map([[discloudProvider.code, discloudProvider]]);
+    this.providers = new Map<string, StorageProvider>([
+      [seedProvider.code, seedProvider],
+      [r2Provider.code, r2Provider],
+    ]);
     this.defaultProviderCode = configService
       .getOrThrow<string>('storage.provider')
       .trim()

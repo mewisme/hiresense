@@ -1,65 +1,71 @@
 import { describe, expect, it } from '@jest/globals';
-import {
-  DISCLOUD_DEFAULT_CHUNK_SIZE_BYTES,
-  DISCLOUD_MAX_CHUNK_SIZE_BYTES,
-  decodeDiscordBotId,
-  parseDiscloudBots,
-  parseDiscloudChunkSizeBytes,
-} from './storage.config';
-
-function tokenFor(id: string, suffix = 'signature'): string {
-  return `${Buffer.from(id).toString('base64url')}.payload.${suffix}`;
-}
+import * as path from 'node:path';
+import { storageConfig } from './storage.config';
 
 describe('storage config', () => {
-  it('decodes the Discord bot id from the token first segment', () => {
-    expect(decodeDiscordBotId(tokenFor('123456789012345678'))).toBe(
-      '123456789012345678',
-    );
-  });
+  describe('storageConfig provider validation', () => {
+    const originalEnv = process.env;
 
-  it('builds bot config from tokens without separate keys', () => {
-    const first = tokenFor('123456789012345678', 'a');
-    const second = tokenFor('987654321098765432', 'b');
+    beforeEach(() => {
+      process.env = { ...originalEnv };
+    });
 
-    expect(parseDiscloudBots(`${first}, ${second}`)).toEqual([
-      { id: '123456789012345678', token: first },
-      { id: '987654321098765432', token: second },
-    ]);
-  });
+    afterAll(() => {
+      process.env = originalEnv;
+    });
 
-  it('rejects duplicate bot ids even when token signatures differ', () => {
-    const first = tokenFor('123456789012345678', 'a');
-    const second = tokenFor('123456789012345678', 'b');
-    expect(() => parseDiscloudBots(`${first},${second}`)).toThrow(
-      'Duplicate DisCloud bot id',
-    );
-  });
+    it('rejects an invalid storage provider', () => {
+      process.env.BACKEND_STORAGE_PROVIDER = 'unsupported';
+      expect(() => storageConfig()).toThrow(
+        'BACKEND_STORAGE_PROVIDER must be one of: seed, r2',
+      );
+    });
 
-  it('rejects an invalid Discord bot token', () => {
-    expect(() => decodeDiscordBotId('invalid.token.value')).toThrow(
-      'Invalid Discord bot token id',
-    );
-    expect(() => decodeDiscordBotId('missing-segments')).toThrow(
-      'Invalid Discord bot token format',
-    );
-  });
+    it('throws when BACKEND_STORAGE_PROVIDER is unset', () => {
+      delete process.env.BACKEND_STORAGE_PROVIDER;
+      expect(() => storageConfig()).toThrow(
+        'BACKEND_STORAGE_PROVIDER must be one of: seed, r2',
+      );
+    });
 
-  it('uses one 10 MiB threshold for direct uploads and chunk size', () => {
-    expect(parseDiscloudChunkSizeBytes(undefined)).toBe(
-      DISCLOUD_DEFAULT_CHUNK_SIZE_BYTES,
-    );
-    expect(parseDiscloudChunkSizeBytes(String(8 * 1024 * 1024))).toBe(
-      DISCLOUD_DEFAULT_CHUNK_SIZE_BYTES,
-    );
-    expect(parseDiscloudChunkSizeBytes(String(15 * 1024 * 1024))).toBe(
-      15 * 1024 * 1024,
-    );
-  });
+    it('defaults the seed storage dir and honours BACKEND_STORAGE_SEED_DIR', () => {
+      process.env.BACKEND_STORAGE_PROVIDER = 'seed';
+      delete process.env.BACKEND_STORAGE_SEED_DIR;
+      expect(storageConfig().storage.seed.dir).toBe(
+        path.resolve(process.cwd(), '.local/seed-storage'),
+      );
+      process.env.BACKEND_STORAGE_SEED_DIR = path.resolve('tmp-seed-dir');
+      expect(storageConfig().storage.seed.dir).toBe(
+        path.resolve('tmp-seed-dir'),
+      );
+    });
 
-  it('rejects a DisCloud chunk size above 20 MiB', () => {
-    expect(() =>
-      parseDiscloudChunkSizeBytes(String(DISCLOUD_MAX_CHUNK_SIZE_BYTES + 1)),
-    ).toThrow('DISCLOUD_CHUNK_SIZE_BYTES must not exceed');
+    it('fails startup naming missing env var when BACKEND_STORAGE_PROVIDER=r2', () => {
+      process.env.BACKEND_STORAGE_PROVIDER = 'r2';
+      delete process.env.BACKEND_STORAGE_R2_ACCOUNT_ID;
+      expect(() => storageConfig()).toThrow(
+        'BACKEND_STORAGE_R2_ACCOUNT_ID is required when BACKEND_STORAGE_PROVIDER=r2',
+      );
+    });
+
+    it('succeeds with single R2 bucket config', () => {
+      process.env.BACKEND_STORAGE_PROVIDER = 'r2';
+      process.env.BACKEND_STORAGE_R2_ACCOUNT_ID = 'acc123';
+      process.env.BACKEND_STORAGE_R2_ACCESS_KEY_ID = 'key123';
+      process.env.BACKEND_STORAGE_R2_SECRET_ACCESS_KEY = 'secret123';
+      process.env.BACKEND_STORAGE_R2_BUCKET = 'hiresense-storage';
+      process.env.BACKEND_STORAGE_R2_PUBLIC_URL = 'https://cdn.example.com/';
+
+      const result = storageConfig();
+      expect(result.storage.provider).toBe('r2');
+      expect(result.storage.r2).toEqual({
+        accountId: 'acc123',
+        accessKeyId: 'key123',
+        secretAccessKey: 'secret123',
+        bucket: 'hiresense-storage',
+        publicUrl: 'https://cdn.example.com',
+        endpoint: 'https://acc123.r2.cloudflarestorage.com',
+      });
+    });
   });
 });
