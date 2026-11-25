@@ -8,7 +8,6 @@ import type {
   MatchSkillSignal,
   MatchSkillStatus,
 } from '@hiresense/types';
-import { readResumeIntelligenceProductView } from '../../resume-parsing/utils/resume-intelligence-output.util';
 import type { ApplicationMatchRunResult } from '../repositories/application-match-runs.repository';
 
 type JsonRecord = Record<string, unknown>;
@@ -51,13 +50,15 @@ export function toApplicationMatchRunResponse(
     errorCode: run.errorCode,
     errorMessage: run.errorMessage,
     createdAt: run.createdAt.toISOString(),
-    pipeline: {
-      id: run.pipelineVersion.publicId,
-      code: run.pipelineVersion.code,
-      pipelineType: run.pipelineVersion.pipelineType,
-      semanticVersion: run.pipelineVersion.semanticVersion,
-      codeRevision: run.pipelineVersion.codeRevision,
-    },
+    pipeline: options.includeDiagnostics
+      ? {
+          id: run.pipelineVersion.publicId,
+          code: run.pipelineVersion.code,
+          pipelineType: run.pipelineVersion.pipelineType,
+          semanticVersion: run.pipelineVersion.semanticVersion,
+          codeRevision: run.pipelineVersion.codeRevision,
+        }
+      : null,
     explainability: {
       kind: readAnalysisKind(run.pipelineVersion.code),
       scoreMeaning: 'DECISION_SUPPORT_FIT',
@@ -66,18 +67,14 @@ export function toApplicationMatchRunResponse(
     },
     resumeParseRun: {
       id: run.resumeParseRun.publicId,
-      pipelineVersionId: run.resumeParseRun.pipelineVersion.publicId,
       status: run.resumeParseRun.status,
       detectedLanguage: run.resumeParseRun.detectedLanguage,
       startedAt: run.resumeParseRun.startedAt?.toISOString() ?? null,
       completedAt: run.resumeParseRun.completedAt?.toISOString() ?? null,
       createdAt: run.resumeParseRun.createdAt.toISOString(),
-      intelligence: readResumeIntelligenceProductView(
-        run.resumeParseRun.rawOutput,
-      ),
     },
     components: explanations.map(({ component, explanation }) => ({
-      id: component.id.toString(),
+      // No public identity for nested components; key by code + position.
       code: component.componentCode,
       rawScore: component.rawScore == null ? null : Number(component.rawScore),
       weight: Number(component.weight),
@@ -89,7 +86,7 @@ export function toApplicationMatchRunResponse(
       explanation,
     })),
     skills: run.skillResults.map((result) => ({
-      id: result.id.toString(),
+      // No public identity for nested skill results; key by skillId.
       status: readSkillStatus(result.status),
       signal:
         signalByRequirement.get(result.jobVersionSkillId.toString()) ??
@@ -112,7 +109,7 @@ export function toApplicationMatchRunResponse(
       },
       resumeSkill: result.resumeSkill
         ? {
-            id: result.resumeSkill.id.toString(),
+            // No public identity; identify by skillId.
             skillId: result.resumeSkill.skill.publicId,
             name: result.resumeSkill.skill.name,
             normalizedName: result.resumeSkill.skill.normalizedName,

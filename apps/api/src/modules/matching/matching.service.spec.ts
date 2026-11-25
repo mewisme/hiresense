@@ -1,20 +1,20 @@
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { describe, expect, it, jest } from '@jest/globals';
 import { ApplicationsService } from '../applications/applications.service';
+import type { CompanyActor } from '../companies/company-access.service';
 import { MatchingService } from './matching.service';
 import {
   ApplicationMatchRunsRepository,
   type ApplicationMatchRunResult,
 } from './repositories/application-match-runs.repository';
-import { ApplicationBaselineMatchingService } from './services/application-baseline-matching.service';
-import { ApplicationHybridMatchingService } from './services/application-hybrid-matching.service';
-import { ApplicationSemanticSkillMatchingService } from './services/application-semantic-skill-matching.service';
 
 const companyId = 'Company00001';
 const applicationId = 'Applicat0001';
 const matchRunId = 'MatchRun0001';
 const internalApplicationId = 2n;
 const userId = 4n;
+const recruiter: CompanyActor = { id: userId, roles: ['RECRUITER'] };
+const admin: CompanyActor = { id: 5n, roles: ['ADMIN'] };
 
 function createService(
   options: {
@@ -40,24 +40,12 @@ function createService(
       ? ({ id: matchRunId } as ApplicationMatchRunResult)
       : options.run,
   );
-  const run = jest.fn(
-    async () => ({ id: matchRunId }) as ApplicationMatchRunResult,
-  );
-  const runSemantic = jest.fn(
-    async () => ({ id: matchRunId }) as ApplicationMatchRunResult,
-  );
-  const runHybrid = jest.fn(
-    async () => ({ id: matchRunId }) as ApplicationMatchRunResult,
-  );
   const service = new MatchingService(
     { getForRecruiter, getMine } as unknown as ApplicationsService,
     {
       findCurrentByApplicationId,
       findByPublicIdForApplication,
     } as unknown as ApplicationMatchRunsRepository,
-    { run } as unknown as ApplicationBaselineMatchingService,
-    { run: runHybrid } as unknown as ApplicationHybridMatchingService,
-    { run: runSemantic } as unknown as ApplicationSemanticSkillMatchingService,
   );
   return {
     service,
@@ -65,71 +53,20 @@ function createService(
     getMine,
     findCurrentByApplicationId,
     findByPublicIdForApplication,
-    run,
-    runHybrid,
-    runSemantic,
   };
 }
 
 describe('MatchingService', () => {
-  it('authorizes company application access before starting a match run', async () => {
-    const { service, getForRecruiter, run } = createService();
-    await expect(
-      service.runForRecruiter(companyId, applicationId, userId),
-    ).resolves.toMatchObject({ id: matchRunId });
-    expect(getForRecruiter).toHaveBeenCalledWith(
-      companyId,
-      applicationId,
-      userId,
-    );
-    expect(run).toHaveBeenCalledWith(internalApplicationId);
-    expect(getForRecruiter.mock.invocationCallOrder[0]).toBeLessThan(
-      run.mock.invocationCallOrder[0],
-    );
-  });
-
-  it('authorizes company application access before starting a semantic run', async () => {
-    const { service, getForRecruiter, runSemantic } = createService();
-    await expect(
-      service.runSemanticForRecruiter(companyId, applicationId, userId),
-    ).resolves.toMatchObject({ id: matchRunId });
-    expect(getForRecruiter).toHaveBeenCalledWith(
-      companyId,
-      applicationId,
-      userId,
-    );
-    expect(runSemantic).toHaveBeenCalledWith(internalApplicationId);
-    expect(getForRecruiter.mock.invocationCallOrder[0]).toBeLessThan(
-      runSemantic.mock.invocationCallOrder[0],
-    );
-  });
-
-  it('authorizes company application access before starting a hybrid run', async () => {
-    const { service, getForRecruiter, runHybrid } = createService();
-    await expect(
-      service.runHybridForRecruiter(companyId, applicationId, userId),
-    ).resolves.toMatchObject({ id: matchRunId });
-    expect(getForRecruiter).toHaveBeenCalledWith(
-      companyId,
-      applicationId,
-      userId,
-    );
-    expect(runHybrid).toHaveBeenCalledWith(internalApplicationId);
-    expect(getForRecruiter.mock.invocationCallOrder[0]).toBeLessThan(
-      runHybrid.mock.invocationCallOrder[0],
-    );
-  });
-
   it('returns the current match run after recruiter application authorization', async () => {
     const { service, getForRecruiter, findCurrentByApplicationId } =
       createService();
     await expect(
-      service.getCurrentForRecruiter(companyId, applicationId, userId),
+      service.getCurrentForRecruiter(companyId, applicationId, recruiter),
     ).resolves.toMatchObject({ id: matchRunId });
     expect(getForRecruiter).toHaveBeenCalledWith(
       companyId,
       applicationId,
-      userId,
+      recruiter,
     );
     expect(findCurrentByApplicationId).toHaveBeenCalledWith(
       internalApplicationId,
@@ -139,7 +76,12 @@ describe('MatchingService', () => {
   it('returns a specific run only within the requested application', async () => {
     const { service, findByPublicIdForApplication } = createService();
     await expect(
-      service.getRunForRecruiter(companyId, applicationId, matchRunId, userId),
+      service.getRunForRecruiter(
+        companyId,
+        applicationId,
+        matchRunId,
+        recruiter,
+      ),
     ).resolves.toMatchObject({ id: matchRunId });
     expect(findByPublicIdForApplication).toHaveBeenCalledWith(
       matchRunId,
@@ -158,27 +100,126 @@ describe('MatchingService', () => {
     );
   });
 
-  it('rejects missing current and scoped historical match runs', async () => {
+  it('returns null when current match run is missing', async () => {
     await expect(
       createService({ current: null }).service.getCurrentForRecruiter(
         companyId,
         applicationId,
-        userId,
+        recruiter,
       ),
-    ).rejects.toBeInstanceOf(NotFoundException);
+    ).resolves.toBeNull();
     await expect(
       createService({ current: null }).service.getCurrentForCandidate(
         applicationId,
         userId,
       ),
-    ).rejects.toBeInstanceOf(NotFoundException);
+    ).resolves.toBeNull();
+  });
+
+  it('rejects scoped historical match runs when missing', async () => {
     await expect(
       createService({ run: null }).service.getRunForRecruiter(
         companyId,
         applicationId,
         matchRunId,
-        userId,
+        recruiter,
       ),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it.each([recruiter, admin])(
+    'forwards actor $id through every recruiter access path',
+    async (actor) => {
+      const { service, getForRecruiter, getMine } = createService();
+      await service.requireRecruiterApplicationAccess(
+        companyId,
+        applicationId,
+        actor,
+      );
+      await service.getCurrentForRecruiter(companyId, applicationId, actor);
+      await service.getRunForRecruiter(
+        companyId,
+        applicationId,
+        matchRunId,
+        actor,
+      );
+      expect(getForRecruiter).toHaveBeenCalledTimes(3);
+      for (const call of getForRecruiter.mock.calls) {
+        expect(call).toEqual([companyId, applicationId, actor]);
+      }
+      expect(getMine).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([recruiter, admin])(
+    'does not start or read runs after application access fails for actor $id',
+    async (actor) => {
+      const {
+        service,
+        getForRecruiter,
+        findCurrentByApplicationId,
+        findByPublicIdForApplication,
+      } = createService();
+      getForRecruiter.mockRejectedValue(
+        new NotFoundException('Application not found'),
+      );
+      const operations = [
+        () =>
+          service.requireRecruiterApplicationAccess(
+            companyId,
+            applicationId,
+            actor,
+          ),
+        () => service.getCurrentForRecruiter(companyId, applicationId, actor),
+        () =>
+          service.getRunForRecruiter(
+            companyId,
+            applicationId,
+            matchRunId,
+            actor,
+          ),
+      ];
+      for (const operation of operations) {
+        await expect(operation()).rejects.toBeInstanceOf(NotFoundException);
+      }
+      expect(findCurrentByApplicationId).not.toHaveBeenCalled();
+      expect(findByPublicIdForApplication).not.toHaveBeenCalled();
+    },
+  );
+
+  it('preserves application-view permission without adding a matching manage gate', async () => {
+    const { service, getForRecruiter } = createService();
+    await service.requireRecruiterApplicationAccess(
+      companyId,
+      applicationId,
+      recruiter,
+    );
+    expect(getForRecruiter).toHaveBeenCalledWith(
+      companyId,
+      applicationId,
+      recruiter,
+    );
+    getForRecruiter.mockRejectedValueOnce(new ForbiddenException());
+    await expect(
+      service.requireRecruiterApplicationAccess(
+        companyId,
+        applicationId,
+        recruiter,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('does not apply system admin company access to candidate ownership', async () => {
+    const { service, getMine, getForRecruiter, findCurrentByApplicationId } =
+      createService();
+    getMine.mockRejectedValueOnce(
+      new NotFoundException('Application not found'),
+    );
+    await expect(
+      service.getCurrentForCandidate(applicationId, admin.id),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(getMine).toHaveBeenCalledWith(applicationId, admin.id);
+    expect(getForRecruiter).not.toHaveBeenCalled();
+    expect(findCurrentByApplicationId).not.toHaveBeenCalled();
   });
 });

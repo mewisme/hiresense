@@ -2,15 +2,12 @@ import type { EmbeddingProfileIdentity } from '@hiresense/types';
 import { InternalServerErrorException } from '@nestjs/common';
 import { describe, expect, it, jest } from '@jest/globals';
 import { EmbeddingPersistenceService } from '../../../infrastructure/embeddings/embedding-persistence.service';
-import { ResumeParseRunsRepository } from '../../resume-parsing/repositories/resume-parse-runs.repository';
-import { ApplicationMatchRunsRepository } from '../repositories/application-match-runs.repository';
-import { MatchingRepository } from '../repositories/matching.repository';
+import type { ApplicationMatchingInputs } from '../types/application-matching-execution.type';
+import type { SemanticEvidenceMatcherService } from './semantic-evidence-matcher.service';
+import { AiClientError } from '../../../infrastructure/ai/ai-client.error';
 import { BaselineSkillMatchingService } from './baseline-skill-matching.service';
 import { ApplicationSemanticSkillMatchingService } from './application-semantic-skill-matching.service';
-import {
-  JobSkillRequirementsService,
-  type JobSkillRequirementSnapshot,
-} from './job-skill-requirements.service';
+import type { JobSkillRequirementSnapshot } from './job-skill-requirements.service';
 
 const application = {
   id: 1n,
@@ -153,14 +150,9 @@ function createService(
   const snapshot = options.allExact
     ? { ...requirements, skills: requirements.skills.slice(0, 1) }
     : requirements;
-  const findApplicationSource = jest.fn(async () => application);
-  const findActivePipelineByCodeAndType = jest.fn(async () => ({
-    ...pipeline,
-    config: options.config ?? pipeline.config,
-  }));
-  const findLatestSucceededByResumeVersionId = jest.fn(async () => parseRun);
-  const getSnapshot = jest.fn(async () => snapshot);
-  const getProfile = jest.fn(async () => options.profile ?? embeddingProfile);
+  const prepareProfile = jest.fn(
+    async () => options.profile ?? embeddingProfile,
+  );
   const ensure = jest.fn(
     async (_owner, units: Array<{ sourceKey: string }>, _task: string) =>
       units.map((item, index) => ({
@@ -177,53 +169,37 @@ function createService(
       similarity: options.similarity ?? 0.72,
     },
   ]);
-  const createPending = jest.fn(async () => ({ id: 30n }));
-  const markProcessing = jest.fn(async () => true);
-  const persistSucceeded = jest.fn(async () => undefined);
-  const markFailed = jest.fn(async () => true);
-  const findByIdWithResult = jest.fn(async () => ({
-    id: 30n,
-    status: 'SUCCEEDED',
-  }));
+  const semanticMatch = jest.fn<SemanticEvidenceMatcherService['match']>();
+  const inputs = {
+    application,
+    requirements: snapshot,
+    parseRun,
+    pipeline: { ...pipeline, config: options.config ?? pipeline.config },
+  } as unknown as ApplicationMatchingInputs;
   const service = new ApplicationSemanticSkillMatchingService(
-    {
-      findApplicationSource,
-      findActivePipelineByCodeAndType,
-    } as unknown as MatchingRepository,
-    {
-      findLatestSucceededByResumeVersionId,
-    } as unknown as ResumeParseRunsRepository,
-    { getSnapshot } as unknown as JobSkillRequirementsService,
-    {
-      createPending,
-      markProcessing,
-      persistSucceeded,
-      markFailed,
-      findByIdWithResult,
-    } as unknown as ApplicationMatchRunsRepository,
     new BaselineSkillMatchingService(),
     {
-      getProfile,
+      prepareProfile,
       ensure,
       findBestCosineMatches,
     } as unknown as EmbeddingPersistenceService,
+    { match: semanticMatch } as unknown as SemanticEvidenceMatcherService,
   );
   return {
     service,
-    getProfile,
+    prepareProfile,
     ensure,
     findBestCosineMatches,
-    persistSucceeded,
-    markFailed,
-    findActivePipelineByCodeAndType,
+    inputs,
+    semanticMatch,
   };
 }
 
 describe('ApplicationSemanticSkillMatchingService', () => {
   it('keeps exact matches independent and semantically evaluates only exact-missing skills', async () => {
-    const { service, ensure, findBestCosineMatches } = createService();
+    const { service, inputs, ensure, findBestCosineMatches } = createService();
 
-    await expect(service.preview(application.id)).resolves.toMatchObject({
+    await expect(service.calculate(inputs)).resolves.toMatchObject({
       semanticScore: 72,
       results: [
         {
@@ -277,30 +253,25 @@ describe('ApplicationSemanticSkillMatchingService', () => {
   });
 
   it('skips semantic inference when every skill requirement is already exact-matched', async () => {
-    const { service, getProfile } = createService({ allExact: true });
+    const { service, inputs, prepareProfile } = createService({
+      allExact: true,
+    });
 
-    await expect(service.preview(application.id)).resolves.toMatchObject({
+    await expect(service.calculate(inputs)).resolves.toMatchObject({
       semanticScore: null,
       profile: null,
       results: [
         expect.objectContaining({ signal: 'EXACT', status: 'MATCHED' }),
       ],
     });
-    expect(getProfile).not.toHaveBeenCalled();
+    expect(prepareProfile).not.toHaveBeenCalled();
   });
-
-  it('persists semantic results as a detached run without a final overall score', async () => {
-    const { service, persistSucceeded, markFailed } = createService();
-
-    await expect(service.run(application.id)).resolves.toMatchObject({
-      id: 30n,
-      status: 'SUCCEEDED',
-    });
-    expect(persistSucceeded).toHaveBeenCalledWith(
-      30n,
-      application.id,
-      null,
-      [
+  it('returns detached semantic payload and attribution without an overall score', async () => {
+    const { service, inputs } = createService();
+    const result = await service.calculate(inputs);
+    expect(result.persistence).toMatchObject({
+      overallScore: null,
+      components: [
         expect.objectContaining({
           componentCode: 'SKILL_SEMANTIC',
           rawScore: 72,
@@ -312,25 +283,115 @@ describe('ApplicationSemanticSkillMatchingService', () => {
           }),
         }),
       ],
-      expect.arrayContaining([
+      skillResults: expect.arrayContaining([
         expect.objectContaining({
-          jobVersionSkillId: requirements.skills[0]!.jobVersionSkillId,
+          jobVersionSkillId: 10n,
           status: 'MATCHED',
           similarityScore: null,
         }),
         expect.objectContaining({
-          jobVersionSkillId: requirements.skills[1]!.jobVersionSkillId,
+          jobVersionSkillId: 12n,
           status: 'MATCHED',
           similarityScore: 0.72,
         }),
       ]),
-      { makeCurrent: false },
+    });
+  });
+
+  it.each(['AI_UNAVAILABLE', 'AI_TIMEOUT'])(
+    'propagates operational %s for standalone retry',
+    async (code) => {
+      const { service, inputs, prepareProfile, semanticMatch } =
+        createService();
+      prepareProfile.mockRejectedValueOnce(
+        new AiClientError(code, 'unavailable'),
+      );
+      await expect(service.calculate(inputs)).rejects.toMatchObject({ code });
+      expect(semanticMatch).not.toHaveBeenCalled();
+    },
+  );
+
+  it('validates the alternate semantic response profile against the pinned config', async () => {
+    const { service, inputs, prepareProfile, semanticMatch } = createService();
+    prepareProfile.mockRejectedValueOnce(
+      new InternalServerErrorException('Embedding persistence unavailable'),
     );
-    expect(markFailed).not.toHaveBeenCalled();
+    semanticMatch.mockResolvedValueOnce({
+      profile: { ...embeddingProfile, model: 'wrong-model' },
+      results: [],
+    });
+    await expect(service.calculate(inputs)).rejects.toThrow(
+      'Semantic matching embedding profile does not match pipeline config',
+    );
+  });
+  it('falls back to the in-process semantic matcher when persistence is unavailable', async () => {
+    const { service, inputs, prepareProfile, semanticMatch } = createService();
+    prepareProfile.mockRejectedValueOnce(
+      new InternalServerErrorException('Embedding persistence unavailable'),
+    );
+    semanticMatch.mockResolvedValueOnce({
+      profile: embeddingProfile,
+      thresholds: { matched: 0.7, partial: 0.6 },
+      results: [
+        {
+          requirementId: 'job-skill:12',
+          requirementInputHash: '1'.repeat(64),
+          status: 'PARTIAL',
+          similarity: 0.65,
+          normalizedScore: 65,
+          evidence: {
+            id: `resume-skill:${parseRun.skills[1]!.id}`,
+            text: 'Financial reporting. Phân tích tài chính',
+            kind: 'SKILL',
+            inputHash: '2'.repeat(64),
+          },
+        },
+      ],
+    });
+
+    await expect(service.calculate(inputs)).resolves.toMatchObject({
+      semanticScore: 65,
+      profile: embeddingProfile,
+      results: [
+        { signal: 'EXACT', status: 'MATCHED' },
+        {
+          signal: 'SEMANTIC',
+          status: 'PARTIAL',
+          similarityScore: 0.65,
+          normalizedScore: 65,
+          resumeSkillId: parseRun.skills[1]!.id,
+          requirementInputHash: '1'.repeat(64),
+          evidenceInputHash: '2'.repeat(64),
+        },
+      ],
+    });
+    expect(semanticMatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requirements: [
+          {
+            id: 'job-skill:12',
+            text: 'Financial analysis',
+            kind: 'SKILL',
+          },
+        ],
+        matchedThreshold: 0.7,
+        partialThreshold: 0.6,
+      }),
+    );
+  });
+
+  it('does not use the in-process matcher for a profile mismatch', async () => {
+    const { service, inputs, semanticMatch } = createService({
+      profile: { ...embeddingProfile, model: 'other/model' },
+    });
+    await expect(service.calculate(inputs)).rejects.toThrow(
+      'Semantic matching embedding profile does not match pipeline config',
+    );
+    expect(semanticMatch).not.toHaveBeenCalled();
   });
 
   it('rejects invalid semantic thresholds before inference', async () => {
-    const { service, getProfile } = createService({
+    const { service, inputs, prepareProfile } = createService({
       config: {
         ...pipeline.config,
         matchedThreshold: 0.6,
@@ -338,10 +399,10 @@ describe('ApplicationSemanticSkillMatchingService', () => {
       },
     });
 
-    await expect(service.preview(application.id)).rejects.toBeInstanceOf(
+    await expect(service.calculate(inputs)).rejects.toBeInstanceOf(
       InternalServerErrorException,
     );
-    expect(getProfile).not.toHaveBeenCalled();
+    expect(prepareProfile).not.toHaveBeenCalled();
   });
 
   it('rejects a runtime embedding model that does not match the calibrated pipeline', async () => {
@@ -349,9 +410,9 @@ describe('ApplicationSemanticSkillMatchingService', () => {
       ...embeddingProfile,
       model: 'jinaai/jina-embeddings-v3',
     };
-    const { service } = createService({ profile });
+    const { service, inputs } = createService({ profile });
 
-    await expect(service.preview(application.id)).rejects.toThrow(
+    await expect(service.calculate(inputs)).rejects.toThrow(
       'Semantic matching embedding profile does not match pipeline config',
     );
   });

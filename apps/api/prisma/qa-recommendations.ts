@@ -1,10 +1,11 @@
-import 'dotenv/config';
+import { resolveDatabaseUrl } from '../src/config/database.config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client';
 
 async function main() {
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) throw new Error('DATABASE_URL is required');
+  const connectionString = resolveDatabaseUrl();
+  if (!connectionString)
+    throw new Error('DATABASE_URL or BACKEND_DATABASE_* is required');
   const prisma = new PrismaClient({
     adapter: new PrismaPg({ connectionString }),
   });
@@ -47,8 +48,9 @@ async function main() {
         'Design backend APIs, data services, and production platform capabilities.',
       responsibilities:
         'Build APIs, improve reliability, and collaborate across product teams.',
-      requirements:
+      requirements: [
         'TypeScript and PostgreSQL experience. At least one year of relevant experience.',
+      ] as string[],
       employmentType: 'FULL_TIME',
       workplaceType: 'HYBRID',
       experienceMinMonths: 12,

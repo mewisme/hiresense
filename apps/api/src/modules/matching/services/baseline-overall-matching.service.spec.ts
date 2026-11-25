@@ -80,6 +80,26 @@ describe('BaselineOverallMatchingService', () => {
     ]);
   });
 
+  it('excludes NOT_APPLICABLE components and records the supplied formula version', () => {
+    const result = service.score(
+      pipelineConfig,
+      [
+        { code: 'SKILL', score: 80, status: 'SCORED' },
+        { code: 'EXPERIENCE', score: null, status: 'NOT_APPLICABLE' },
+        { code: 'EDUCATION', score: null, status: 'NOT_APPLICABLE' },
+      ],
+      'hybrid-weighted-components-v3',
+    );
+
+    expect(result.formulaVersion).toBe('hybrid-weighted-components-v3');
+    expect(result.score).toBe(80);
+    expect(result.status).toBe('PARTIAL');
+    expect(result.scoredWeightTotal).toBe('0.6');
+    expect(
+      result.components.map((component) => component.effectiveWeight),
+    ).toEqual(['1', '0', '0']);
+  });
+
   it('returns unknown when no configured component has a score', () => {
     const result = service.score(pipelineConfig, [
       { code: 'EXPERIENCE', score: null, status: 'UNKNOWN' },

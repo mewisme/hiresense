@@ -1,5 +1,15 @@
-import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import type {
+  ApplicationMatchRun,
+  AiPipelineVersion,
+} from '../../../generated/prisma/client';
+import { isPrismaUniqueConstraintError } from '../../../common/utils/prisma-error.util';
+import type { CalculatedApplicationMatch } from '../types/application-matching-execution.type';
+import { Injectable, Optional } from '@nestjs/common';
+import { NotificationPublisher } from '../../notifications/notification.publisher';
+import { OPERATIONAL_NOTIFICATION_CODES } from '../../notifications/notification-event.input';
 import { Prisma } from '../../../generated/prisma/client';
+import { MATCHING_HYBRID_PIPELINE_CODE } from '../constants/matching.constants';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 
 const applicationMatchRunResultInclude = {
@@ -51,6 +61,7 @@ export interface CreateApplicationMatchRunInput {
   resumeParseRunId: bigint;
   jobVersionId: bigint;
   pipelineVersionId: bigint;
+  idempotencyKey: string;
 }
 
 export interface PersistMatchScoreComponentInput {
@@ -69,66 +80,183 @@ export interface PersistMatchSkillResultInput {
   evidenceText: string | null;
 }
 
-export interface PersistApplicationMatchRunOptions {
-  makeCurrent?: boolean;
-}
+export type ClaimedApplicationMatchRun = ApplicationMatchRun & {
+  claimToken: string;
+  heartbeatAt: Date;
+  pipelineVersion: AiPipelineVersion;
+};
 
 @Injectable()
 export class ApplicationMatchRunsRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional()
+    private readonly notificationPublisher?: NotificationPublisher,
+  ) {}
 
-  createPending(input: CreateApplicationMatchRunInput) {
-    return this.prisma.applicationMatchRun.create({
-      data: {
-        applicationId: input.applicationId,
-        resumeParseRunId: input.resumeParseRunId,
-        jobVersionId: input.jobVersionId,
-        pipelineVersionId: input.pipelineVersionId,
-        status: 'PENDING',
-      },
+  async createOrReusePending(input: CreateApplicationMatchRunInput) {
+    const existing = await this.findByIdempotencyKey(input.idempotencyKey);
+    if (existing) return existing;
+    try {
+      return await this.prisma.applicationMatchRun.create({
+        data: { ...input, status: 'PENDING' },
+      });
+    } catch (error) {
+      if (isPrismaUniqueConstraintError(error)) {
+        const winner = await this.findByIdempotencyKey(input.idempotencyKey);
+        if (winner) return winner;
+      }
+      throw error;
+    }
+  }
+
+  findByIdempotencyKey(idempotencyKey: string) {
+    return this.prisma.applicationMatchRun.findUnique({
+      where: { idempotencyKey },
     });
   }
 
-  async markProcessing(
-    id: bigint,
-    startedAt: Date = new Date(),
-  ): Promise<boolean> {
+  async findApplicationPublicId(applicationId: bigint): Promise<string | null> {
+    const application = await this.prisma.application.findUnique({
+      where: { id: applicationId },
+      select: { publicId: true },
+    });
+    return application?.publicId ?? null;
+  }
+
+  findByPublicId(publicId: string) {
+    return this.prisma.applicationMatchRun.findUnique({
+      where: { publicId },
+      include: applicationMatchRunResultInclude,
+    });
+  }
+
+  async claim(publicId: string): Promise<ClaimedApplicationMatchRun | null> {
+    const claimToken = randomUUID();
+    const now = new Date();
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.applicationMatchRun.updateMany({
+        where: { publicId, status: 'PENDING' },
+        data: {
+          status: 'PROCESSING',
+          claimToken,
+          heartbeatAt: now,
+          startedAt: now,
+          completedAt: null,
+          errorCode: null,
+          errorMessage: null,
+        },
+      });
+      if (result.count !== 1) return null;
+      const run = await tx.applicationMatchRun.findUniqueOrThrow({
+        where: { publicId },
+        include: { pipelineVersion: true },
+      });
+      return { ...run, claimToken, heartbeatAt: now };
+    });
+  }
+
+  async heartbeat(id: bigint, claimToken: string): Promise<boolean> {
     const result = await this.prisma.applicationMatchRun.updateMany({
-      where: { id, status: 'PENDING' },
-      data: {
+      where: { id, status: 'PROCESSING', claimToken },
+      data: { heartbeatAt: new Date() },
+    });
+    return result.count === 1;
+  }
+
+  async resetStaleProcessingToPending(cutoff: Date): Promise<string[]> {
+    const rows = await this.prisma.applicationMatchRun.updateManyAndReturn({
+      where: {
         status: 'PROCESSING',
-        startedAt,
-        completedAt: null,
-        errorCode: null,
-        errorMessage: null,
+        OR: [
+          { heartbeatAt: { lte: cutoff } },
+          { heartbeatAt: null, startedAt: { lte: cutoff } },
+          { heartbeatAt: null, startedAt: null, createdAt: { lte: cutoff } },
+        ],
       },
+      data: {
+        status: 'PENDING',
+        claimToken: null,
+        heartbeatAt: null,
+        startedAt: null,
+        completedAt: null,
+      },
+      select: { publicId: true },
     });
-    return result.count === 1;
+    return rows.map((row) => row.publicId);
   }
 
-  async markFailed(
+  async findPendingPublicIds(take = 200): Promise<string[]> {
+    const rows = await this.prisma.applicationMatchRun.findMany({
+      where: { status: 'PENDING' },
+      select: { publicId: true },
+      orderBy: { createdAt: 'asc' },
+      take,
+    });
+    return rows.map((row) => row.publicId);
+  }
+
+  markRetryPending(
     id: bigint,
-    errorCode: string,
-    errorMessage: string,
-    completedAt: Date = new Date(),
+    claimToken: string,
+    input: { errorCode: string; errorMessage: string },
   ): Promise<boolean> {
-    const result = await this.prisma.applicationMatchRun.updateMany({
-      where: { id, status: { in: ['PENDING', 'PROCESSING'] } },
-      data: { status: 'FAILED', completedAt, errorCode, errorMessage },
+    return this.withClaim(id, claimToken, async (tx) => {
+      await tx.applicationMatchRun.update({
+        where: { id },
+        data: {
+          ...input,
+          status: 'PENDING',
+          claimToken: null,
+          heartbeatAt: null,
+          startedAt: null,
+          completedAt: null,
+        },
+      });
     });
-    return result.count === 1;
   }
 
-  async persistSucceeded(
+  markFailed(
     id: bigint,
-    applicationId: bigint,
-    overallScore: number | null,
-    components: PersistMatchScoreComponentInput[],
-    skillResults: PersistMatchSkillResultInput[],
-    options: PersistApplicationMatchRunOptions = {},
-    completedAt: Date = new Date(),
-  ): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+    claimToken: string,
+    input: { errorCode: string; errorMessage: string },
+  ): Promise<boolean> {
+    return this.withClaim(id, claimToken, async (tx) => {
+      const updated = await tx.applicationMatchRun.update({
+        where: { id },
+        data: {
+          ...input,
+          status: 'FAILED',
+          claimToken: null,
+          heartbeatAt: null,
+          completedAt: new Date(),
+        },
+      });
+      if (OPERATIONAL_NOTIFICATION_CODES[input.errorCode]) {
+        await this.notificationPublisher?.recordEvent(
+          {
+            eventKey: `processing-failed/APPLICATION_MATCH/${updated.publicId}`,
+            type: 'PROCESSING_FAILED',
+            payload: {
+              sourceType: 'APPLICATION_MATCH',
+              runPublicId: updated.publicId,
+              errorCode: input.errorCode,
+            },
+          },
+          tx,
+        );
+      }
+    });
+  }
+
+  persistSucceeded(
+    id: bigint,
+    claimToken: string,
+    input: CalculatedApplicationMatch,
+    options: { makeCurrent: boolean },
+  ): Promise<boolean> {
+    return this.withClaim(id, claimToken, async (tx) => {
+      const { overallScore, components, skillResults } = input;
       if (components.length > 0) {
         await tx.matchScoreComponent.createMany({
           data: components.map((component) => ({
@@ -165,29 +293,71 @@ export class ApplicationMatchRunsRepository {
           })),
         });
       }
-
-      const completed = await tx.applicationMatchRun.updateMany({
-        where: { id, applicationId, status: 'PROCESSING' },
+      const run = await tx.applicationMatchRun.update({
+        where: { id },
         data: {
           status: 'SUCCEEDED',
           overallScore:
             overallScore == null ? null : new Prisma.Decimal(overallScore),
-          completedAt,
+          completedAt: new Date(),
+          claimToken: null,
+          heartbeatAt: null,
           errorCode: null,
           errorMessage: null,
         },
       });
-      if (completed.count !== 1)
-        throw new Error('Application match run could not be completed');
+      if (!options.makeCurrent) return;
+      await tx.$queryRaw(
+        Prisma.sql`SELECT id FROM applications WHERE id = ${run.applicationId} FOR UPDATE`,
+      );
+      const application = await tx.application.findUniqueOrThrow({
+        where: { id: run.applicationId },
+        include: { currentMatchRun: true },
+      });
+      const [parse, pipeline] = await Promise.all([
+        tx.resumeParseRun.findFirst({
+          where: {
+            resumeVersionId: application.resumeVersionId,
+            status: 'SUCCEEDED',
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        }),
+        tx.aiPipelineVersion.findUnique({
+          where: { id: run.pipelineVersionId },
+        }),
+      ]);
+      const current = application.currentMatchRun;
+      if (
+        application.jobVersionId !== run.jobVersionId ||
+        parse?.id !== run.resumeParseRunId ||
+        !pipeline?.isActive ||
+        pipeline.code !== MATCHING_HYBRID_PIPELINE_CODE ||
+        (current &&
+          (current.createdAt > run.createdAt ||
+            (current.createdAt.getTime() === run.createdAt.getTime() &&
+              current.id > run.id)))
+      )
+        return;
+      await tx.application.update({
+        where: { id: application.id },
+        data: { currentMatchRunId: id },
+      });
+    });
+  }
 
-      if (options.makeCurrent !== false) {
-        const updatedApplication = await tx.application.updateMany({
-          where: { id: applicationId },
-          data: { currentMatchRunId: id },
-        });
-        if (updatedApplication.count !== 1)
-          throw new Error('Application current match run could not be updated');
-      }
+  private withClaim(
+    id: bigint,
+    claimToken: string,
+    callback: (tx: Prisma.TransactionClient) => Promise<void>,
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ id: bigint }>>(Prisma.sql`
+        SELECT id FROM application_match_runs WHERE id = ${id} AND status = 'PROCESSING'
+          AND claim_token = ${claimToken}::uuid FOR UPDATE
+      `);
+      if (rows.length === 0) return false;
+      await callback(tx);
+      return true;
     });
   }
 

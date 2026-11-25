@@ -1,19 +1,15 @@
 import { Transform } from 'class-transformer';
-import {
-  IsInt,
-  IsOptional,
-  IsString,
-  Max,
-  MaxLength,
-  Min,
-} from 'class-validator';
+import { IsArray, IsOptional, IsString, MaxLength } from 'class-validator';
 import { IsPublicId } from '../../../common/validation/is-public-id.validator';
+import { toStringArray } from '../../jobs/dto/job-search-filters.dto';
+import type { RecommendationGenerationInput } from '../candidate-job-recommendations.service';
 
 function trimOptional(value: unknown) {
   return typeof value === 'string' ? value.trim() || undefined : value;
 }
 
-export class CandidateJobRecommendationsQueryDto {
+/** Generation accepts retrieval preferences only; pagination is a cached read concern. */
+export class CreateCandidateRecommendationRunDto implements RecommendationGenerationInput {
   @IsOptional()
   @IsPublicId()
   resumeVersionId?: string;
@@ -31,25 +27,12 @@ export class CandidateJobRecommendationsQueryDto {
   workplaceType?: string;
 
   @IsOptional()
-  @Transform(({ value }) => trimOptional(value))
-  @IsString()
-  @MaxLength(120)
-  location?: string;
-
-  @IsOptional()
   @IsPublicId()
-  industryId?: string;
+  locationId?: string;
 
   @IsOptional()
-  @Transform(({ value }) => (value === undefined ? 1 : Number(value)))
-  @IsInt()
-  @Min(1)
-  page = 1;
-
-  @IsOptional()
-  @Transform(({ value }) => (value === undefined ? 20 : Number(value)))
-  @IsInt()
-  @Min(1)
-  @Max(50)
-  limit = 20;
+  @Transform(({ value }) => toStringArray(value))
+  @IsArray()
+  @IsPublicId('each')
+  industryId?: string[];
 }

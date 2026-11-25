@@ -140,23 +140,14 @@ function matchRun(): ApplicationMatchRunResult {
 
 describe('toApplicationMatchRunResponse', () => {
   it('serializes Decimal scores and exposes explainable component and skill details', () => {
-    const response = toApplicationMatchRunResponse(matchRun());
+    const response = toApplicationMatchRunResponse(matchRun(), {
+      includeDiagnostics: true,
+    });
     expect(response).toMatchObject({
       id: 'MatchRun0001',
       status: 'SUCCEEDED',
       overallScore: 85.29,
       pipeline: { code: 'matching-baseline-v1', pipelineType: 'MATCHING' },
-      resumeParseRun: {
-        intelligence: {
-          experienceSummary: { summedMonths: 44, uniqueMonths: 44 },
-          experiences: [
-            {
-              rawDateRange: 'Jan 2023 - Present',
-              responsibilities: ['Built APIs.'],
-            },
-          ],
-        },
-      },
       components: [
         {
           code: 'SKILL',
@@ -304,13 +295,11 @@ describe('toApplicationMatchRunResponse', () => {
     expect(response.components[0].explanation.status).toBe('SCORED');
   });
 
-  it('omits malformed persisted resume intelligence', () => {
-    const run = matchRun();
-    run.resumeParseRun.rawOutput = {
-      intelligence: { version: '2', sections: 'invalid' },
-    };
-    expect(
-      toApplicationMatchRunResponse(run).resumeParseRun.intelligence,
-    ).toBeNull();
+  it('never exposes parse intelligence or pipeline identity without diagnostics', () => {
+    const response = toApplicationMatchRunResponse(matchRun());
+    expect(response.pipeline).toBeNull();
+    expect(response.resumeParseRun).not.toHaveProperty('intelligence');
+    expect(response.resumeParseRun).not.toHaveProperty('pipelineVersionId');
+    expect(JSON.stringify(response)).not.toContain('Backend Developer');
   });
 });

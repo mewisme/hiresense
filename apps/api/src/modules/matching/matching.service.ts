@@ -1,99 +1,49 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ApplicationsService } from '../applications/applications.service';
+import type { CompanyActor } from '../companies/company-access.service';
 import { ApplicationMatchRunsRepository } from './repositories/application-match-runs.repository';
-import { ApplicationBaselineMatchingService } from './services/application-baseline-matching.service';
-import { ApplicationHybridMatchingService } from './services/application-hybrid-matching.service';
-import { ApplicationSemanticSkillMatchingService } from './services/application-semantic-skill-matching.service';
 
 @Injectable()
 export class MatchingService {
   constructor(
     private readonly applicationsService: ApplicationsService,
     private readonly applicationMatchRunsRepository: ApplicationMatchRunsRepository,
-    private readonly applicationBaselineMatchingService: ApplicationBaselineMatchingService,
-    private readonly applicationHybridMatchingService: ApplicationHybridMatchingService,
-    private readonly applicationSemanticSkillMatchingService: ApplicationSemanticSkillMatchingService,
   ) {}
-
-  async runForRecruiter(
-    companyId: string,
-    applicationId: string,
-    userId: bigint,
-  ) {
-    const application = await this.requireRecruiterApplicationAccess(
-      companyId,
-      applicationId,
-      userId,
-    );
-    return this.applicationBaselineMatchingService.run(application.id);
-  }
-
-  async runSemanticForRecruiter(
-    companyId: string,
-    applicationId: string,
-    userId: bigint,
-  ) {
-    const application = await this.requireRecruiterApplicationAccess(
-      companyId,
-      applicationId,
-      userId,
-    );
-    return this.applicationSemanticSkillMatchingService.run(application.id);
-  }
-
-  async runHybridForRecruiter(
-    companyId: string,
-    applicationId: string,
-    userId: bigint,
-  ) {
-    const application = await this.requireRecruiterApplicationAccess(
-      companyId,
-      applicationId,
-      userId,
-    );
-    return this.applicationHybridMatchingService.run(application.id);
-  }
 
   async getCurrentForRecruiter(
     companyId: string,
     applicationId: string,
-    userId: bigint,
+    actor: CompanyActor,
   ) {
     const application = await this.requireRecruiterApplicationAccess(
       companyId,
       applicationId,
-      userId,
+      actor,
     );
-    const run =
-      await this.applicationMatchRunsRepository.findCurrentByApplicationId(
-        application.id,
-      );
-    if (!run) throw new NotFoundException('Application match result not found');
-    return run;
+    return this.applicationMatchRunsRepository.findCurrentByApplicationId(
+      application.id,
+    );
   }
 
   async getCurrentForCandidate(applicationId: string, userId: bigint) {
     const application = (
       await this.applicationsService.getMine(applicationId, userId)
     ).application;
-    const run =
-      await this.applicationMatchRunsRepository.findCurrentByApplicationId(
-        application.id,
-      );
-    if (!run) throw new NotFoundException('Application match result not found');
-    return run;
+    return this.applicationMatchRunsRepository.findCurrentByApplicationId(
+      application.id,
+    );
   }
 
   async getRunForRecruiter(
     companyId: string,
     applicationId: string,
     matchRunId: string,
-    userId: bigint,
+    actor: CompanyActor,
   ) {
     const application = await this.requireRecruiterApplicationAccess(
       companyId,
       applicationId,
-      userId,
+      actor,
     );
     const run =
       await this.applicationMatchRunsRepository.findByPublicIdForApplication(
@@ -104,16 +54,16 @@ export class MatchingService {
     return run;
   }
 
-  private async requireRecruiterApplicationAccess(
+  async requireRecruiterApplicationAccess(
     companyId: string,
     applicationId: string,
-    userId: bigint,
+    actor: CompanyActor,
   ) {
     return (
       await this.applicationsService.getForRecruiter(
         companyId,
         applicationId,
-        userId,
+        actor,
       )
     ).application;
   }

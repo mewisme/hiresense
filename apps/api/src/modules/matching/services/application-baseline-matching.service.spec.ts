@@ -1,21 +1,11 @@
-import {
-  BadRequestException,
-  InternalServerErrorException,
-  NotFoundException,
-} from '@nestjs/common';
-import { describe, expect, it, jest } from '@jest/globals';
-import { ResumeParseRunsRepository } from '../../resume-parsing/repositories/resume-parse-runs.repository';
-import { ApplicationMatchRunsRepository } from '../repositories/application-match-runs.repository';
-import { MatchingRepository } from '../repositories/matching.repository';
+import { describe, expect, it } from '@jest/globals';
+import type { ApplicationMatchingInputs } from '../types/application-matching-execution.type';
 import { ApplicationBaselineMatchingService } from './application-baseline-matching.service';
 import { BaselineEducationMatchingService } from './baseline-education-matching.service';
 import { BaselineExperienceMatchingService } from './baseline-experience-matching.service';
 import { BaselineOverallMatchingService } from './baseline-overall-matching.service';
 import { BaselineSkillMatchingService } from './baseline-skill-matching.service';
-import {
-  JobSkillRequirementsService,
-  type JobSkillRequirementSnapshot,
-} from './job-skill-requirements.service';
+import type { JobSkillRequirementSnapshot } from './job-skill-requirements.service';
 
 interface MockApplicationSource {
   id: bigint;
@@ -114,98 +104,30 @@ function pipeline(): MockPipeline {
 
 function createService(
   options: {
-    application?: MockApplicationSource | null;
-    requirements?: JobSkillRequirementSnapshot | null;
-    parseRun?: MockParseRun | null;
-    pipeline?: MockPipeline | null;
-    persistError?: Error;
+    requirements?: JobSkillRequirementSnapshot;
+    parseRun?: MockParseRun;
+    pipeline?: MockPipeline;
   } = {},
 ) {
-  const findApplicationSource =
-    jest.fn<(applicationId: bigint) => Promise<MockApplicationSource | null>>();
-  const findActivePipelineByCodeAndType =
-    jest.fn<(code: string, type: string) => Promise<MockPipeline | null>>();
-  const findLatestSucceededByResumeVersionId =
-    jest.fn<(resumeVersionId: bigint) => Promise<MockParseRun | null>>();
-  const getSnapshot =
-    jest.fn<
-      (jobVersionId: bigint) => Promise<JobSkillRequirementSnapshot | null>
-    >();
-  const createPending = jest.fn<() => Promise<{ id: bigint }>>();
-  const markProcessing = jest.fn<() => Promise<boolean>>();
-  const persistSucceeded = jest.fn<() => Promise<void>>();
-  const markFailed = jest.fn<() => Promise<boolean>>();
-  const findByIdWithResult =
-    jest.fn<() => Promise<{ id: bigint; status: string } | null>>();
-  findApplicationSource.mockImplementation(async () =>
-    options.application === undefined ? application() : options.application,
-  );
-  findActivePipelineByCodeAndType.mockImplementation(async () =>
-    options.pipeline === undefined ? pipeline() : options.pipeline,
-  );
-  findLatestSucceededByResumeVersionId.mockImplementation(async () =>
-    options.parseRun === undefined ? parseRun() : options.parseRun,
-  );
-  getSnapshot.mockImplementation(async () =>
-    options.requirements === undefined ? requirements() : options.requirements,
-  );
-  createPending.mockImplementation(async () => ({
-    id: 10n,
-  }));
-  markProcessing.mockImplementation(async () => true);
-  persistSucceeded.mockImplementation(async () => {
-    if (options.persistError) throw options.persistError;
-  });
-  markFailed.mockImplementation(async () => true);
-  findByIdWithResult.mockImplementation(async () => ({
-    id: 10n,
-    status: 'SUCCEEDED',
-  }));
-
   const service = new ApplicationBaselineMatchingService(
-    {
-      findApplicationSource,
-      findActivePipelineByCodeAndType,
-    } as unknown as MatchingRepository,
-    {
-      findLatestSucceededByResumeVersionId,
-    } as unknown as ResumeParseRunsRepository,
-    { getSnapshot } as unknown as JobSkillRequirementsService,
-    {
-      createPending,
-      markProcessing,
-      persistSucceeded,
-      markFailed,
-      findByIdWithResult,
-    } as unknown as ApplicationMatchRunsRepository,
     new BaselineSkillMatchingService(),
     new BaselineExperienceMatchingService(),
     new BaselineEducationMatchingService(),
     new BaselineOverallMatchingService(),
   );
-  return {
-    service,
-    findApplicationSource,
-    findActivePipelineByCodeAndType,
-    findLatestSucceededByResumeVersionId,
-    getSnapshot,
-    createPending,
-    markProcessing,
-    persistSucceeded,
-    markFailed,
-    findByIdWithResult,
-  };
+  const inputs = {
+    application: application(),
+    requirements: options.requirements ?? requirements(),
+    parseRun: options.parseRun ?? parseRun(),
+    pipeline: options.pipeline ?? pipeline(),
+  } as unknown as ApplicationMatchingInputs;
+  return { service, inputs };
 }
 
 describe('ApplicationBaselineMatchingService', () => {
   it('calculates skill, experience, education and overall score from the exact application snapshot', async () => {
-    const {
-      service,
-      findActivePipelineByCodeAndType,
-      findLatestSucceededByResumeVersionId,
-      getSnapshot,
-    } = createService();
-    await expect(service.preview(1n)).resolves.toMatchObject({
+    const { service, inputs } = createService();
+    await expect(service.calculate(inputs)).toMatchObject({
       applicationId: 1n,
       jobVersionId: 2n,
       resumeVersionId: 3n,
@@ -251,12 +173,6 @@ describe('ApplicationBaselineMatchingService', () => {
         scoredWeightTotal: '1',
       },
     });
-    expect(getSnapshot).toHaveBeenCalledWith(2n);
-    expect(findLatestSucceededByResumeVersionId).toHaveBeenCalledWith(3n);
-    expect(findActivePipelineByCodeAndType).toHaveBeenCalledWith(
-      'matching-baseline-v1',
-      'MATCHING',
-    );
   });
 
   it('uses V2 unique experience months when employment periods overlap', async () => {
@@ -271,12 +187,12 @@ describe('ApplicationBaselineMatchingService', () => {
         experienceSummary: { summedMonths: 48, uniqueMonths: 30 },
       },
     };
-    const { service } = createService({
+    const { service, inputs } = createService({
       requirements: { ...requirements(), experienceMinMonths: 36 },
       parseRun: overlapping,
     });
 
-    const result = await service.preview(application().id);
+    const result = await service.calculate(inputs);
 
     expect(result.experienceScore).toMatchObject({
       score: 83.33,
@@ -288,8 +204,8 @@ describe('ApplicationBaselineMatchingService', () => {
   });
 
   it('excludes unknown experience from the weighted score instead of treating it as zero', async () => {
-    const { service } = createService({ parseRun: parseRun(null) });
-    const result = await service.preview(1n);
+    const { service, inputs } = createService({ parseRun: parseRun(null) });
+    const result = await service.calculate(inputs);
     expect(result.experienceScore).toMatchObject({
       score: null,
       status: 'UNKNOWN',
@@ -302,14 +218,14 @@ describe('ApplicationBaselineMatchingService', () => {
   });
 
   it('scores education against the job minimum degree requirement', async () => {
-    const { service } = createService({
+    const { service, inputs } = createService({
       requirements: {
         ...requirements(),
         educationMinDegree: 'MASTER',
       },
       parseRun: parseRun(12, [{ degree: 'Bachelor of Science' }]),
     });
-    const result = await service.preview(1n);
+    const result = await service.calculate(inputs);
     expect(result.educationScore).toMatchObject({
       score: 75,
       status: 'PARTIAL',
@@ -322,32 +238,12 @@ describe('ApplicationBaselineMatchingService', () => {
       scoredWeightTotal: '1',
     });
   });
-
-  it('persists a succeeded match run from the exact immutable inputs', async () => {
-    const {
-      service,
-      createPending,
-      markProcessing,
-      persistSucceeded,
-      markFailed,
-      findByIdWithResult,
-    } = createService();
-    await expect(service.run(application().id)).resolves.toEqual({
-      id: 10n,
-      status: 'SUCCEEDED',
-    });
-    expect(createPending).toHaveBeenCalledWith({
-      applicationId: application().id,
-      resumeParseRunId: 7n,
-      jobVersionId: application().jobVersionId,
-      pipelineVersionId: 9n,
-    });
-    expect(markProcessing).toHaveBeenCalledWith(10n);
-    expect(persistSucceeded).toHaveBeenCalledWith(
-      10n,
-      application().id,
-      87.5,
-      expect.arrayContaining([
+  it('returns complete persistence payload without owning lifecycle', () => {
+    const { service, inputs } = createService();
+    const result = service.calculate(inputs);
+    expect(result.persistence).toMatchObject({
+      overallScore: 87.5,
+      components: expect.arrayContaining([
         expect.objectContaining({
           componentCode: 'SKILL',
           rawScore: 100,
@@ -372,7 +268,7 @@ describe('ApplicationBaselineMatchingService', () => {
           weightedScore: 15,
         }),
       ]),
-      [
+      skillResults: [
         {
           jobVersionSkillId: 5n,
           resumeSkillId: 8n,
@@ -381,39 +277,6 @@ describe('ApplicationBaselineMatchingService', () => {
           evidenceText: 'TypeScript',
         },
       ],
-    );
-    expect(markFailed).not.toHaveBeenCalled();
-    expect(findByIdWithResult).toHaveBeenCalledWith(10n);
-  });
-
-  it('marks a processing run failed when persistence fails', async () => {
-    const error = new Error('database write failed');
-    const { service, markFailed, findByIdWithResult } = createService({
-      persistError: error,
     });
-    await expect(service.run(application().id)).rejects.toThrow(
-      'database write failed',
-    );
-    expect(markFailed).toHaveBeenCalledWith(
-      10n,
-      'MATCHING_FAILED',
-      'database write failed',
-    );
-    expect(findByIdWithResult).not.toHaveBeenCalled();
-  });
-
-  it('rejects missing immutable matching inputs', async () => {
-    await expect(
-      createService({ application: null }).service.preview(999n),
-    ).rejects.toBeInstanceOf(NotFoundException);
-    await expect(
-      createService({ requirements: null }).service.preview(application().id),
-    ).rejects.toBeInstanceOf(NotFoundException);
-    await expect(
-      createService({ parseRun: null }).service.preview(application().id),
-    ).rejects.toBeInstanceOf(BadRequestException);
-    await expect(
-      createService({ pipeline: null }).service.preview(application().id),
-    ).rejects.toBeInstanceOf(InternalServerErrorException);
   });
 });

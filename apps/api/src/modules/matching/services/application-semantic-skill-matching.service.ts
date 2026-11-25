@@ -2,34 +2,44 @@ import type {
   EmbeddingProfileIdentity,
   SemanticEvidence,
 } from '@hiresense/types';
-import {
-  BadRequestException,
-  Injectable,
-  InternalServerErrorException,
-  NotFoundException,
-} from '@nestjs/common';
+import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
 import { EmbeddingPersistenceService } from '../../../infrastructure/embeddings/embedding-persistence.service';
 import { sha256 } from '../../../infrastructure/embeddings/embedding.types';
-import { ResumeParseRunsRepository } from '../../resume-parsing/repositories/resume-parse-runs.repository';
+import { SemanticEvidenceMatcherService } from './semantic-evidence-matcher.service';
 import { readResumeIntelligenceProductView } from '../../resume-parsing/utils/resume-intelligence-output.util';
-import {
-  MATCHING_PIPELINE_TYPE,
-  MATCHING_SEMANTIC_PIPELINE_CODE,
-} from '../constants/matching.constants';
+import type {
+  ApplicationMatchingInputs,
+  CalculatedApplicationMatch,
+} from '../types/application-matching-execution.type';
 import type { PersistMatchSkillResultInput } from '../repositories/application-match-runs.repository';
-import { ApplicationMatchRunsRepository } from '../repositories/application-match-runs.repository';
-import { MatchingRepository } from '../repositories/matching.repository';
 import {
   BASELINE_SKILL_MATCH_FORMULA_VERSION,
   BaselineSkillMatchingService,
 } from './baseline-skill-matching.service';
-import {
-  JobSkillRequirementsService,
-  type JobSkillRequirement,
-} from './job-skill-requirements.service';
+import type { JobSkillRequirement } from './job-skill-requirements.service';
 
 export const SEMANTIC_SKILL_MATCH_FORMULA_VERSION = 'skill-semantic-cosine-v1';
+export interface ApplicationSemanticCalculation {
+  applicationId: bigint;
+  jobVersionId: bigint;
+  resumeVersionId: bigint;
+  resumeParseRunId: bigint;
+  pipelineVersionId: bigint;
+  pipelineCode: string;
+  publicIdentity: {
+    applicationId: string;
+    jobVersionId: string;
+    resumeVersionId: string;
+    resumeParseRunId: string;
+    pipelineVersionId: string;
+  };
+  thresholds: { matchedThreshold: number; partialThreshold: number };
+  profile: EmbeddingProfileIdentity | null;
+  semanticScore: number | null;
+  results: SemanticSkillResult[];
+  persistence: CalculatedApplicationMatch;
+}
 
 interface SemanticPipelineConfig {
   matchedThreshold: number;
@@ -69,153 +79,18 @@ interface PersistedSemanticMatchResult {
 @Injectable()
 export class ApplicationSemanticSkillMatchingService {
   constructor(
-    private readonly matchingRepository: MatchingRepository,
-    private readonly resumeParseRunsRepository: ResumeParseRunsRepository,
-    private readonly jobSkillRequirementsService: JobSkillRequirementsService,
-    private readonly applicationMatchRunsRepository: ApplicationMatchRunsRepository,
     private readonly baselineSkillMatchingService: BaselineSkillMatchingService,
     private readonly embeddingPersistence: EmbeddingPersistenceService,
+    private readonly semanticEvidenceMatcher: SemanticEvidenceMatcherService,
   ) {}
 
-  async preview(applicationId: bigint) {
-    return this.calculate(await this.loadInputs(applicationId));
-  }
-
-  async run(applicationId: bigint) {
-    const inputs = await this.loadInputs(applicationId);
-    const run = await this.applicationMatchRunsRepository.createPending({
-      applicationId: inputs.application.id,
-      resumeParseRunId: inputs.parseRun.id,
-      jobVersionId: inputs.application.jobVersionId,
-      pipelineVersionId: inputs.pipeline.id,
-    });
-    if (!(await this.applicationMatchRunsRepository.markProcessing(run.id)))
-      throw new InternalServerErrorException(
-        'Semantic match run could not be started',
-      );
-
-    try {
-      const result = await this.calculate(inputs);
-      const components =
-        result.semanticScore == null
-          ? []
-          : [
-              {
-                componentCode: 'SKILL_SEMANTIC',
-                rawScore: result.semanticScore,
-                weight: '1',
-                weightedScore: result.semanticScore,
-                details: {
-                  formulaVersion: SEMANTIC_SKILL_MATCH_FORMULA_VERSION,
-                  exactFormulaVersion: BASELINE_SKILL_MATCH_FORMULA_VERSION,
-                  matchedThreshold: result.thresholds.matchedThreshold,
-                  partialThreshold: result.thresholds.partialThreshold,
-                  profile: result.profile ? { ...result.profile } : null,
-                  exactMatchedCount: result.results.filter(
-                    (item) => item.signal === 'EXACT',
-                  ).length,
-                  semanticEvaluatedCount: result.results.filter(
-                    (item) =>
-                      item.signal === 'SEMANTIC' &&
-                      item.normalizedScore != null,
-                  ).length,
-                  unknownCount: result.results.filter(
-                    (item) => item.status === 'UNKNOWN',
-                  ).length,
-                  attribution: result.results.map((item) => ({
-                    jobVersionSkillId: item.jobVersionSkillId.toString(),
-                    signal: item.signal,
-                    status: item.status,
-                    requirementInputHash: item.requirementInputHash,
-                    evidenceInputHash: item.evidenceInputHash,
-                  })),
-                },
-              },
-            ];
-      await this.applicationMatchRunsRepository.persistSucceeded(
-        run.id,
-        inputs.application.id,
-        null,
-        components,
-        result.results.map(
-          ({
-            jobVersionSkillId,
-            resumeSkillId,
-            status,
-            similarityScore,
-            evidenceText,
-          }) => ({
-            jobVersionSkillId,
-            resumeSkillId,
-            status,
-            similarityScore,
-            evidenceText,
-          }),
-        ),
-        { makeCurrent: false },
-      );
-    } catch (error) {
-      await this.applicationMatchRunsRepository.markFailed(
-        run.id,
-        'SEMANTIC_MATCHING_FAILED',
-        error instanceof Error
-          ? error.message
-          : 'Unknown semantic matching error',
-      );
-      throw error;
-    }
-
-    const persisted =
-      await this.applicationMatchRunsRepository.findByIdWithResult(run.id);
-    if (!persisted)
-      throw new InternalServerErrorException(
-        'Semantic match run result could not be loaded',
-      );
-    return persisted;
-  }
-
-  private async loadInputs(applicationId: bigint) {
-    const application =
-      await this.matchingRepository.findApplicationSource(applicationId);
-    if (!application) throw new NotFoundException('Application not found');
-    const [requirements, parseRun, pipeline] = await Promise.all([
-      this.jobSkillRequirementsService.getSnapshot(application.jobVersionId),
-      this.resumeParseRunsRepository.findLatestSucceededByResumeVersionId(
-        application.resumeVersionId,
-      ),
-      this.matchingRepository.findActivePipelineByCodeAndType(
-        MATCHING_SEMANTIC_PIPELINE_CODE,
-        MATCHING_PIPELINE_TYPE,
-      ),
-    ]);
-    if (!requirements)
-      throw new NotFoundException('Application job version not found');
-    if (!parseRun)
-      throw new BadRequestException(
-        'Application resume has no successful parse result',
-      );
-    if (!pipeline)
-      throw new InternalServerErrorException(
-        'Active semantic matching pipeline is not configured',
-      );
-    return {
-      application,
-      requirements,
-      parseRun,
-      pipeline,
-      pipelineConfig: this.readPipelineConfig(pipeline.config),
-    };
-  }
-
-  private async calculate({
+  async calculate({
     application,
     requirements,
     parseRun,
     pipeline,
-    pipelineConfig,
-  }: Awaited<
-    ReturnType<ApplicationSemanticSkillMatchingService['loadInputs']>
-  >) {
+  }: ApplicationMatchingInputs): Promise<ApplicationSemanticCalculation> {
+    const pipelineConfig = this.readPipelineConfig(pipeline.config);
     const exact = this.baselineSkillMatchingService.score(
       requirements.skills,
       parseRun.skills.map((skill) => ({
@@ -237,21 +112,85 @@ export class ApplicationSemanticSkillMatchingService {
     );
     const missing = exact.results.filter((item) => item.status === 'MISSING');
     const evidence = this.buildEvidence(parseRun);
-    const semantic =
-      missing.length === 0
-        ? null
-        : await this.matchWithPersistedEmbeddings(
-            application.jobVersionId,
-            parseRun.id,
-            missing.map((item) => ({
-              id: item.jobVersionSkillId,
+    let semantic: Awaited<
+      ReturnType<
+        ApplicationSemanticSkillMatchingService['matchWithPersistedEmbeddings']
+      >
+    > | null = null;
+    if (missing.length > 0) {
+      try {
+        semantic = await this.matchWithPersistedEmbeddings(
+          application.jobVersionId,
+          parseRun.id,
+          missing.map((item) => ({
+            id: item.jobVersionSkillId,
+            text:
+              requirementById.get(item.jobVersionSkillId)?.name ??
+              item.skillId.toString(),
+          })),
+          evidence,
+          pipelineConfig,
+        );
+      } catch (error) {
+        if (
+          error instanceof InternalServerErrorException &&
+          !error.message.startsWith('Semantic matching embedding profile')
+        ) {
+          const aiSemantic = await this.semanticEvidenceMatcher.match({
+            requirements: missing.map((item) => ({
+              id: `job-skill:${item.jobVersionSkillId}`,
               text:
                 requirementById.get(item.jobVersionSkillId)?.name ??
                 item.skillId.toString(),
+              kind: 'SKILL' as const,
             })),
-            evidence,
-            pipelineConfig,
+            evidence: evidence.map((item) => ({
+              id: item.id,
+              text: item.text,
+              kind: item.kind,
+            })),
+            matchedThreshold: pipelineConfig.matchedThreshold,
+            partialThreshold: pipelineConfig.partialThreshold,
+          });
+          this.assertCompatibleEmbeddingProfile(
+            aiSemantic.profile,
+            pipelineConfig.embeddingProfile,
           );
+          const evidenceById = new Map(
+            evidence.map((item) => [item.id, item] as const),
+          );
+          semantic = {
+            profile: aiSemantic.profile,
+            results: aiSemantic.results.map((result) => {
+              const matchedEvidence =
+                result.evidence != null
+                  ? evidenceById.get(result.evidence.id)
+                  : null;
+              return {
+                requirementId:
+                  typeof result.requirementId === 'string'
+                    ? BigInt(result.requirementId.replace('job-skill:', ''))
+                    : result.requirementId,
+                requirementInputHash: result.requirementInputHash,
+                status: result.status,
+                similarity: result.similarity,
+                normalizedScore: result.normalizedScore,
+                evidence: matchedEvidence
+                  ? {
+                      id: matchedEvidence.id,
+                      text: matchedEvidence.text,
+                      kind: matchedEvidence.kind,
+                      inputHash: result.evidence?.inputHash ?? '',
+                    }
+                  : null,
+              };
+            }),
+          };
+        } else {
+          throw error;
+        }
+      }
+    }
     const semanticByRequirement = new Map(
       semantic?.results.map((item) => [item.requirementId, item] as const) ??
         [],
@@ -278,10 +217,21 @@ export class ApplicationSemanticSkillMatchingService {
         };
       }
       const semanticResult = semanticByRequirement.get(item.jobVersionSkillId);
-      if (!semanticResult)
-        throw new Error(
-          `Missing semantic result for job skill requirement: ${item.jobVersionSkillId}`,
-        );
+      if (!semanticResult) {
+        return {
+          jobVersionSkillId: item.jobVersionSkillId,
+          skillId: item.skillId,
+          name: requirement.name,
+          resumeSkillId: null,
+          status: 'MISSING',
+          signal: 'SEMANTIC',
+          similarityScore: null,
+          normalizedScore: null,
+          evidenceText: null,
+          requirementInputHash: null,
+          evidenceInputHash: null,
+        };
+      }
       const resumeSkill = semanticResult.evidence
         ? resumeSkillByEvidenceId.get(semanticResult.evidence.id)
         : null;
@@ -291,7 +241,7 @@ export class ApplicationSemanticSkillMatchingService {
         resumeSkill?.id ?? null,
       );
     });
-    return {
+    const result = {
       applicationId: application.id,
       jobVersionId: application.jobVersionId,
       resumeVersionId: application.resumeVersionId,
@@ -313,14 +263,67 @@ export class ApplicationSemanticSkillMatchingService {
       semanticScore: this.calculateSemanticScore(requirements.skills, results),
       results,
     };
+    const components =
+      result.semanticScore == null
+        ? []
+        : [
+            {
+              componentCode: 'SKILL_SEMANTIC',
+              rawScore: result.semanticScore,
+              weight: '1',
+              weightedScore: result.semanticScore,
+              details: {
+                formulaVersion: SEMANTIC_SKILL_MATCH_FORMULA_VERSION,
+                exactFormulaVersion: BASELINE_SKILL_MATCH_FORMULA_VERSION,
+                matchedThreshold: result.thresholds.matchedThreshold,
+                partialThreshold: result.thresholds.partialThreshold,
+                profile: result.profile ? { ...result.profile } : null,
+                exactMatchedCount: result.results.filter(
+                  (item) => item.signal === 'EXACT',
+                ).length,
+                semanticEvaluatedCount: result.results.filter(
+                  (item) =>
+                    item.signal === 'SEMANTIC' && item.normalizedScore != null,
+                ).length,
+                unknownCount: result.results.filter(
+                  (item) => item.status === 'UNKNOWN',
+                ).length,
+                attribution: result.results.map((item) => ({
+                  jobVersionSkillId: item.jobVersionSkillId.toString(),
+                  signal: item.signal,
+                  status: item.status,
+                  requirementInputHash: item.requirementInputHash,
+                  evidenceInputHash: item.evidenceInputHash,
+                })),
+              },
+            },
+          ];
+    return {
+      ...result,
+      persistence: {
+        overallScore: null,
+        components,
+        skillResults: result.results.map(
+          ({
+            jobVersionSkillId,
+            resumeSkillId,
+            status,
+            similarityScore,
+            evidenceText,
+          }) => ({
+            jobVersionSkillId,
+            resumeSkillId,
+            status,
+            similarityScore,
+            evidenceText,
+          }),
+        ),
+      } satisfies CalculatedApplicationMatch,
+    };
   }
 
   private buildEvidence(
-    parseRun: Awaited<
-      ReturnType<
-        ResumeParseRunsRepository['findLatestSucceededByResumeVersionId']
-      >
-    > & {},
+    parseRun: ApplicationMatchingInputs['parseRun'],
   ): SemanticEvidence[] {
     const evidence: SemanticEvidence[] = parseRun.skills.map((item) => ({
       id: `resume-skill:${item.id}`,
@@ -361,7 +364,7 @@ export class ApplicationSemanticSkillMatchingService {
     profile: EmbeddingProfileIdentity;
     results: PersistedSemanticMatchResult[];
   }> {
-    const profile = await this.embeddingPersistence.getProfile();
+    const profile = await this.embeddingPersistence.prepareProfile();
     this.assertCompatibleEmbeddingProfile(profile, config.embeddingProfile);
     const queryRecords = await this.embeddingPersistence.ensure(
       { sourceType: 'JOB_VERSION', jobVersionId, resumeParseRunId: null },

@@ -1,7 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { AiClientError } from '../../../infrastructure/ai/ai-client.error';
-import { ApplicationMatchRunsRepository } from '../repositories/application-match-runs.repository';
-import { MatchingRepository } from '../repositories/matching.repository';
+import type { HybridApplicationMatchingInputs } from '../types/application-matching-execution.type';
 import { ApplicationBaselineMatchingService } from './application-baseline-matching.service';
 import { ApplicationHybridMatchingService } from './application-hybrid-matching.service';
 import { ApplicationSemanticSkillMatchingService } from './application-semantic-skill-matching.service';
@@ -15,9 +14,9 @@ const resumeParseRunId = 4n;
 const pipeline = {
   id: 5n,
   publicId: 'Pipeline0003',
-  code: 'matching-hybrid-v2',
+  code: 'matching-hybrid-v3',
   config: {
-    formulaVersion: 'hybrid-weighted-components-v2',
+    formulaVersion: 'hybrid-weighted-components-v3',
     components: {
       skill_exact: 0.45,
       skill_semantic: 0.15,
@@ -156,53 +155,38 @@ function createService(
     semanticError?: Error;
   } = {},
 ) {
-  const baselinePreview = jest.fn(async () => options.baseline ?? baseline);
-  const semanticPreview = jest.fn(async () => {
+  const baselineCalculate = jest.fn(() => options.baseline ?? baseline);
+  const semanticCalculate = jest.fn(async () => {
     if (options.semanticError) throw options.semanticError;
     return options.semantic ?? semantic;
   });
-  const findActivePipelineByCodeAndType = jest.fn(async () => pipeline);
-  const createPending = jest.fn(async () => ({ id: 8n }));
-  const markProcessing = jest.fn(async () => true);
-  const persistSucceeded = jest.fn(async () => undefined);
-  const markFailed = jest.fn(async () => true);
-  const findByIdWithResult = jest.fn(async () => ({
-    id: 8n,
-    status: 'SUCCEEDED',
-  }));
+  const inputs = {
+    application: { id: applicationId },
+    parseRun: { id: resumeParseRunId },
+    requirements: { jobVersionId },
+    pipeline,
+    baselinePipeline: { id: 6n, isActive: false },
+    semanticPipeline: { id: 7n, isActive: false },
+  } as unknown as HybridApplicationMatchingInputs;
   const service = new ApplicationHybridMatchingService(
-    { findActivePipelineByCodeAndType } as unknown as MatchingRepository,
     {
-      createPending,
-      markProcessing,
-      persistSucceeded,
-      markFailed,
-      findByIdWithResult,
-    } as unknown as ApplicationMatchRunsRepository,
-    {
-      preview: baselinePreview,
+      calculate: baselineCalculate,
     } as unknown as ApplicationBaselineMatchingService,
     {
-      preview: semanticPreview,
+      calculate: semanticCalculate,
     } as unknown as ApplicationSemanticSkillMatchingService,
     new BaselineOverallMatchingService(),
   );
-  return {
-    service,
-    baselinePreview,
-    semanticPreview,
-    persistSucceeded,
-    markFailed,
-  };
+  return { service, inputs, baselineCalculate, semanticCalculate };
 }
 
 describe('ApplicationHybridMatchingService', () => {
   it('combines exact, semantic, experience and education with configured weights', async () => {
-    const { service } = createService();
-    const result = await service.preview(applicationId);
+    const { service, inputs } = createService();
+    const result = await service.calculate(inputs);
 
     expect(result.overall).toMatchObject({
-      formulaVersion: 'hybrid-weighted-components-v2',
+      formulaVersion: 'hybrid-weighted-components-v3',
       score: 70.3,
       status: 'COMPLETE',
     });
@@ -246,11 +230,11 @@ describe('ApplicationHybridMatchingService', () => {
       skillScore: { ...baseline.skillScore, score: 100, matchedWeight: '2' },
       educationScore: { ...baseline.educationScore, score: 100 },
     };
-    const { service } = createService({
+    const { service, inputs } = createService({
       baseline: perfectBaseline,
       semantic: allExact,
     });
-    const result = await service.preview(applicationId);
+    const result = await service.calculate(inputs);
 
     expect(result.overall.score).toBe(100);
     expect(result.overall.status).toBe('PARTIAL');
@@ -267,11 +251,185 @@ describe('ApplicationHybridMatchingService', () => {
     );
   });
 
+  const noRequirementBaseline = {
+    ...baseline,
+    skillScore: {
+      ...baseline.skillScore,
+      score: 100,
+      matchedWeight: '0',
+      totalWeight: '0',
+    },
+    experienceScore: {
+      ...baseline.experienceScore,
+      status: 'NOT_REQUIRED',
+      score: 100,
+      requiredMinMonths: null,
+    },
+    educationScore: {
+      ...baseline.educationScore,
+      status: 'NOT_REQUIRED',
+      score: 100,
+      requiredMinDegree: null,
+    },
+  } as unknown as typeof baseline;
+  const noSemantic = {
+    ...semantic,
+    semanticScore: null,
+    profile: null,
+    results: [],
+  } as unknown as typeof semantic;
+
+  it('excludes not-required components from the overall and renormalizes (v3)', async () => {
+    const { service, inputs } = createService({
+      baseline: {
+        ...noRequirementBaseline,
+        skillScore: { ...baseline.skillScore, score: 50 },
+      } as unknown as typeof baseline,
+      semantic: noSemantic,
+    });
+    const result = await service.calculate(inputs);
+
+    expect(result.overall.score).toBe(50);
+    expect(result.overall.status).toBe('PARTIAL');
+    expect(result.components).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          componentCode: 'EXPERIENCE',
+          rawScore: null,
+          weight: '0',
+          weightedScore: null,
+          details: expect.objectContaining({
+            status: 'NOT_APPLICABLE',
+            notRequired: true,
+          }),
+        }),
+        expect.objectContaining({
+          componentCode: 'EDUCATION',
+          rawScore: null,
+          weight: '0',
+          details: expect.objectContaining({
+            status: 'NOT_APPLICABLE',
+            notRequired: true,
+          }),
+        }),
+        expect.objectContaining({
+          componentCode: 'SKILL_EXACT',
+          rawScore: 50,
+          weight: '1',
+          weightedScore: 50,
+        }),
+      ]),
+    );
+  });
+
+  it('excludes exact skills with zero requirement weight (v3)', async () => {
+    const { service, inputs } = createService({
+      baseline: {
+        ...noRequirementBaseline,
+        experienceScore: baseline.experienceScore,
+        educationScore: baseline.educationScore,
+      } as unknown as typeof baseline,
+      semantic: noSemantic,
+    });
+    const result = await service.calculate(inputs);
+
+    // experience 100 * 0.25/0.4 + education 80 * 0.15/0.4 = 92.5
+    expect(result.overall.score).toBe(92.5);
+    expect(result.components).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          componentCode: 'SKILL_EXACT',
+          rawScore: null,
+          weight: '0',
+          details: expect.objectContaining({
+            status: 'NOT_APPLICABLE',
+            notRequired: true,
+          }),
+        }),
+      ]),
+    );
+  });
+
+  it('returns a null overall when no component has a requirement', async () => {
+    const { service, inputs } = createService({
+      baseline: noRequirementBaseline,
+      semantic: noSemantic,
+    });
+    const result = await service.calculate(inputs);
+
+    expect(result.overall).toMatchObject({ score: null, status: 'UNKNOWN' });
+    expect(result.persistence.overallScore).toBeNull();
+    expect(result.components.every((c) => c.rawScore === null)).toBe(true);
+  });
+
+  it('still counts a real experience zero when other components are not required', async () => {
+    const { service, inputs } = createService({
+      baseline: {
+        ...noRequirementBaseline,
+        experienceScore: {
+          ...baseline.experienceScore,
+          status: 'MISSING',
+          score: 0,
+          knownExperienceMonths: 0,
+        },
+      } as unknown as typeof baseline,
+      semantic: noSemantic,
+    });
+    const result = await service.calculate(inputs);
+
+    expect(result.overall).toMatchObject({ score: 0, status: 'PARTIAL' });
+    expect(result.components).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          componentCode: 'EXPERIENCE',
+          rawScore: 0,
+          weight: '1',
+        }),
+      ]),
+    );
+  });
+
+  it('keeps legacy v2 semantics: NOT_REQUIRED components count as 100', async () => {
+    const { service, inputs } = createService({
+      baseline: noRequirementBaseline,
+      semantic: noSemantic,
+    });
+    const legacy = {
+      ...inputs,
+      pipeline: {
+        ...inputs.pipeline,
+        config: {
+          ...(inputs.pipeline.config as Record<string, unknown>),
+          formulaVersion: 'hybrid-weighted-components-v2',
+        },
+      },
+    } as HybridApplicationMatchingInputs;
+    const result = await service.calculate(legacy);
+
+    expect(result.overall).toMatchObject({
+      formulaVersion: 'hybrid-weighted-components-v2',
+      score: 100,
+    });
+  });
+
+  it('rejects pipelines with an unsupported hybrid formula version', async () => {
+    const { service, inputs } = createService();
+    await expect(
+      service.calculate({
+        ...inputs,
+        pipeline: {
+          ...inputs.pipeline,
+          config: { components: { skill_exact: 1 } },
+        },
+      } as HybridApplicationMatchingInputs),
+    ).rejects.toThrow('unsupported formula version');
+  });
+
   it('degrades to deterministic scoring when the AI service is unavailable', async () => {
-    const { service } = createService({
+    const { service, inputs } = createService({
       semanticError: new AiClientError('AI_UNAVAILABLE', 'fetch failed'),
     });
-    const result = await service.preview(applicationId);
+    const result = await service.calculate(inputs);
 
     expect(result.overall).toMatchObject({ score: 70, status: 'PARTIAL' });
     expect(result.components).toEqual(
@@ -289,87 +447,69 @@ describe('ApplicationHybridMatchingService', () => {
       ]),
     );
   });
-
-  it('persists baseline skill evidence when semantic scoring is temporarily unavailable', async () => {
-    const { service, persistSucceeded, markFailed } = createService({
+  it('does not downgrade invalid semantic responses into a successful hybrid run', async () => {
+    const { service, inputs } = createService({
+      semanticError: new AiClientError(
+        'AI_INVALID_RESPONSE',
+        'invalid semantic response',
+      ),
+    });
+    await expect(service.calculate(inputs)).rejects.toThrow(
+      'invalid semantic response',
+    );
+  });
+  it('returns baseline evidence when semantic is unavailable', async () => {
+    const { service, inputs } = createService({
       semanticError: new AiClientError('AI_TIMEOUT', 'timed out'),
     });
-
-    await expect(service.run(applicationId)).resolves.toMatchObject({
-      id: 8n,
-      status: 'SUCCEEDED',
-    });
-    expect(persistSucceeded).toHaveBeenCalledWith(
-      8n,
-      applicationId,
-      70,
-      expect.arrayContaining([
+    const result = await service.calculate(inputs);
+    expect(result.persistence).toMatchObject({
+      overallScore: 70,
+      skillResults: baseline.skillResults.persistence,
+      components: expect.arrayContaining([
         expect.objectContaining({
           componentCode: 'SKILL_SEMANTIC',
           rawScore: null,
           weight: '0',
         }),
       ]),
-      baseline.skillResults.persistence,
-    );
-    expect(markFailed).not.toHaveBeenCalled();
+    });
   });
 
-  it('does not downgrade invalid semantic responses into a successful hybrid run', async () => {
-    const { service } = createService({
-      semanticError: new AiClientError(
-        'AI_INVALID_RESPONSE',
-        'invalid semantic response',
+  it('rejects mixed parse snapshots rather than publishing evidence from another parse', async () => {
+    const { service, inputs } = createService({
+      semantic: { ...semantic, resumeParseRunId: 99n },
+    });
+    await expect(service.calculate(inputs)).rejects.toThrow(
+      'Hybrid matching inputs changed while the run was being calculated',
+    );
+  });
+
+  it('returns every component and semantic evidence using the exact supplied inactive dependencies', async () => {
+    const { service, inputs, baselineCalculate, semanticCalculate } =
+      createService();
+    const result = await service.calculate(inputs);
+    expect(baselineCalculate).toHaveBeenCalledWith({
+      ...inputs,
+      pipeline: inputs.baselinePipeline,
+    });
+    expect(semanticCalculate).toHaveBeenCalledWith({
+      ...inputs,
+      pipeline: inputs.semanticPipeline,
+    });
+    expect(result.persistence).toMatchObject({
+      overallScore: 70.3,
+      components: expect.arrayContaining(
+        ['SKILL_EXACT', 'SKILL_SEMANTIC', 'EXPERIENCE', 'EDUCATION'].map(
+          (componentCode) => expect.objectContaining({ componentCode }),
+        ),
       ),
-    });
-    await expect(service.preview(applicationId)).rejects.toThrow(
-      'invalid semantic response',
-    );
-  });
-
-  it('fails the run instead of mixing different resume parse snapshots', async () => {
-    const changedSemantic = {
-      ...semantic,
-      resumeParseRunId: 99n,
-    };
-    const { service, persistSucceeded, markFailed } = createService({
-      semantic: changedSemantic,
-    });
-
-    await expect(service.run(applicationId)).rejects.toThrow(
-      'Hybrid matching inputs changed while the run was being calculated',
-    );
-    expect(persistSucceeded).not.toHaveBeenCalled();
-    expect(markFailed).toHaveBeenCalledWith(
-      8n,
-      'HYBRID_MATCHING_FAILED',
-      'Hybrid matching inputs changed while the run was being calculated',
-    );
-  });
-
-  it('persists all components and makes the coherent hybrid run current', async () => {
-    const { service, persistSucceeded, markFailed } = createService();
-    await expect(service.run(applicationId)).resolves.toMatchObject({
-      id: 8n,
-      status: 'SUCCEEDED',
-    });
-    expect(persistSucceeded).toHaveBeenCalledWith(
-      8n,
-      applicationId,
-      70.3,
-      expect.arrayContaining([
-        expect.objectContaining({ componentCode: 'SKILL_EXACT' }),
-        expect.objectContaining({ componentCode: 'SKILL_SEMANTIC' }),
-        expect.objectContaining({ componentCode: 'EXPERIENCE' }),
-        expect.objectContaining({ componentCode: 'EDUCATION' }),
-      ]),
-      expect.arrayContaining([
+      skillResults: expect.arrayContaining([
         expect.objectContaining({
-          jobVersionSkillId: semantic.results[1]!.jobVersionSkillId,
+          jobVersionSkillId: 13n,
           similarityScore: 0.72,
         }),
       ]),
-    );
-    expect(markFailed).not.toHaveBeenCalled();
+    });
   });
 });

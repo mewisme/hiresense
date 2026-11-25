@@ -1,139 +1,118 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
 import { AiClientError } from '../../../infrastructure/ai/ai-client.error';
-import {
-  MATCHING_HYBRID_PIPELINE_CODE,
-  MATCHING_PIPELINE_TYPE,
-} from '../constants/matching.constants';
-import { ApplicationMatchRunsRepository } from '../repositories/application-match-runs.repository';
-import { MatchingRepository } from '../repositories/matching.repository';
+import type {
+  ApplicationMatchingInputs,
+  HybridApplicationMatchingInputs,
+  CalculatedApplicationMatch,
+} from '../types/application-matching-execution.type';
 import { ApplicationBaselineMatchingService } from './application-baseline-matching.service';
 import { ApplicationSemanticSkillMatchingService } from './application-semantic-skill-matching.service';
 import { BaselineOverallMatchingService } from './baseline-overall-matching.service';
+import type { ApplicationBaselineCalculation } from './application-baseline-matching.service';
+import type { ApplicationSemanticCalculation } from './application-semantic-skill-matching.service';
+import type { BaselineOverallMatchScore } from './baseline-overall-matching.service';
+import type { PersistMatchScoreComponentInput } from '../repositories/application-match-runs.repository';
+import type { EmbeddingProfileIdentity } from '@hiresense/types';
 
+export interface ApplicationHybridCalculation {
+  overall: BaselineOverallMatchScore;
+  components: PersistMatchScoreComponentInput[];
+  sourceIdentity: {
+    applicationId: string;
+    jobVersionId: string;
+    resumeVersionId: string;
+    resumeParseRunId: string;
+    baselinePipeline: { id: string; code: string };
+    semanticPipeline: { id: string | null; code: string | null };
+    semanticProfile: EmbeddingProfileIdentity | null;
+    semanticUnavailable: { code: string; message: string } | null;
+  };
+  persistence: CalculatedApplicationMatch;
+}
+
+/** Current formula: components without a requirement are excluded (N/A). */
 export const HYBRID_OVERALL_MATCH_FORMULA_VERSION =
+  'hybrid-weighted-components-v3';
+/**
+ * Legacy formula kept readable/recomputable: NOT_REQUIRED components and
+ * requirement-less exact skills contribute a baseline score of 100.
+ */
+export const LEGACY_HYBRID_OVERALL_MATCH_FORMULA_VERSION =
   'hybrid-weighted-components-v2';
+
+function readHybridFormulaVersion(config: unknown): string {
+  const value =
+    config && typeof config === 'object' && !Array.isArray(config)
+      ? (config as Record<string, unknown>).formulaVersion
+      : undefined;
+  if (
+    value === HYBRID_OVERALL_MATCH_FORMULA_VERSION ||
+    value === LEGACY_HYBRID_OVERALL_MATCH_FORMULA_VERSION
+  )
+    return value;
+  throw new InternalServerErrorException(
+    'Hybrid matching pipeline has an unsupported formula version',
+  );
+}
 
 @Injectable()
 export class ApplicationHybridMatchingService {
   constructor(
-    private readonly matchingRepository: MatchingRepository,
-    private readonly applicationMatchRunsRepository: ApplicationMatchRunsRepository,
     private readonly applicationBaselineMatchingService: ApplicationBaselineMatchingService,
     private readonly applicationSemanticSkillMatchingService: ApplicationSemanticSkillMatchingService,
     private readonly overallMatchingService: BaselineOverallMatchingService,
   ) {}
 
-  async preview(applicationId: bigint) {
-    const [baseline, pipeline] = await Promise.all([
-      this.applicationBaselineMatchingService.preview(applicationId),
-      this.matchingRepository.findActivePipelineByCodeAndType(
-        MATCHING_HYBRID_PIPELINE_CODE,
-        MATCHING_PIPELINE_TYPE,
-      ),
-    ]);
-    if (!pipeline)
-      throw new InternalServerErrorException(
-        'Active hybrid matching pipeline is not configured',
-      );
-    const semantic = await this.loadSemantic(applicationId);
+  async calculate(
+    inputs: HybridApplicationMatchingInputs,
+  ): Promise<ApplicationHybridCalculation> {
+    const baseline = this.applicationBaselineMatchingService.calculate({
+      ...inputs,
+      pipeline: inputs.baselinePipeline,
+    });
+    const semantic = await this.loadSemantic({
+      ...inputs,
+      pipeline: inputs.semanticPipeline,
+    });
     if (semantic.result) this.assertSameSources(baseline, semantic.result);
-    return this.calculate(
+    const result = this.combine(
       baseline,
       semantic.result,
-      pipeline,
+      inputs.pipeline,
       semantic.unavailable,
     );
-  }
-
-  async run(applicationId: bigint) {
-    const [baseline, pipeline] = await Promise.all([
-      this.applicationBaselineMatchingService.preview(applicationId),
-      this.matchingRepository.findActivePipelineByCodeAndType(
-        MATCHING_HYBRID_PIPELINE_CODE,
-        MATCHING_PIPELINE_TYPE,
-      ),
-    ]);
-    if (!pipeline)
-      throw new InternalServerErrorException(
-        'Active hybrid matching pipeline is not configured',
-      );
-    const run = await this.applicationMatchRunsRepository.createPending({
-      applicationId: baseline.applicationId,
-      resumeParseRunId: baseline.resumeParseRunId,
-      jobVersionId: baseline.jobVersionId,
-      pipelineVersionId: pipeline.id,
-    });
-    if (!(await this.applicationMatchRunsRepository.markProcessing(run.id)))
-      throw new InternalServerErrorException(
-        'Hybrid match run could not be started',
-      );
-
-    try {
-      const semantic = await this.loadSemantic(applicationId);
-      if (semantic.result) this.assertSameSources(baseline, semantic.result);
-      const result = this.calculate(
-        baseline,
-        semantic.result,
-        pipeline,
-        semantic.unavailable,
-      );
-      if (result.overall.score == null)
-        throw new Error('Hybrid application match score is unavailable');
-      const skillResults = semantic.result
-        ? semantic.result.results.map(
-            ({
-              jobVersionSkillId,
-              resumeSkillId,
-              status,
-              similarityScore,
-              evidenceText,
-            }) => ({
-              jobVersionSkillId,
-              resumeSkillId,
-              status,
-              similarityScore,
-              evidenceText,
-            }),
-          )
-        : baseline.skillResults.persistence;
-      await this.applicationMatchRunsRepository.persistSucceeded(
-        run.id,
-        baseline.applicationId,
-        result.overall.score,
-        result.components,
+    const skillResults = semantic.result
+      ? semantic.result.results.map(
+          ({
+            jobVersionSkillId,
+            resumeSkillId,
+            status,
+            similarityScore,
+            evidenceText,
+          }) => ({
+            jobVersionSkillId,
+            resumeSkillId,
+            status,
+            similarityScore,
+            evidenceText,
+          }),
+        )
+      : baseline.skillResults.persistence;
+    return {
+      ...result,
+      persistence: {
+        overallScore: result.overall.score,
+        components: result.components,
         skillResults,
-      );
-    } catch (error) {
-      await this.applicationMatchRunsRepository.markFailed(
-        run.id,
-        'HYBRID_MATCHING_FAILED',
-        error instanceof Error
-          ? error.message
-          : 'Unknown hybrid matching error',
-      );
-      throw error;
-    }
-
-    const persisted =
-      await this.applicationMatchRunsRepository.findByIdWithResult(run.id);
-    if (!persisted)
-      throw new InternalServerErrorException(
-        'Hybrid match run result could not be loaded',
-      );
-    return persisted;
+      } satisfies CalculatedApplicationMatch,
+    };
   }
 
-  private calculate(
-    baseline: Awaited<
-      ReturnType<ApplicationBaselineMatchingService['preview']>
-    >,
-    semantic: Awaited<
-      ReturnType<ApplicationSemanticSkillMatchingService['preview']>
-    > | null,
-    pipeline: NonNullable<
-      Awaited<ReturnType<MatchingRepository['findActivePipelineByCodeAndType']>>
-    >,
+  private combine(
+    baseline: ApplicationBaselineCalculation,
+    semantic: ApplicationSemanticCalculation | null,
+    pipeline: HybridApplicationMatchingInputs['pipeline'],
     semanticUnavailable: { code: string; message: string } | null = null,
   ) {
     const semanticEvaluated = (semantic?.results ?? []).filter(
@@ -146,13 +125,24 @@ export class ApplicationHybridMatchingService {
         : semantic?.semanticScore == null
           ? 'UNKNOWN'
           : 'SCORED';
+    const formulaVersion = readHybridFormulaVersion(pipeline.config);
+    // v3+: a component nobody asked for must not lift (or sink) the overall.
+    const excludeUnrequired =
+      formulaVersion === HYBRID_OVERALL_MATCH_FORMULA_VERSION;
+    const skillNotRequired =
+      excludeUnrequired &&
+      new Prisma.Decimal(baseline.skillScore.totalWeight).isZero();
+    const experienceNotRequired =
+      excludeUnrequired && baseline.experienceScore.status === 'NOT_REQUIRED';
+    const educationNotRequired =
+      excludeUnrequired && baseline.educationScore.status === 'NOT_REQUIRED';
     const overall = this.overallMatchingService.score(
       pipeline.config,
       [
         {
           code: 'SKILL_EXACT',
-          score: baseline.skillScore.score,
-          status: 'SCORED',
+          score: skillNotRequired ? null : baseline.skillScore.score,
+          status: skillNotRequired ? 'NOT_APPLICABLE' : 'SCORED',
         },
         {
           code: 'SKILL_SEMANTIC',
@@ -161,16 +151,20 @@ export class ApplicationHybridMatchingService {
         },
         {
           code: 'EXPERIENCE',
-          score: baseline.experienceScore.score,
-          status: baseline.experienceScore.status,
+          score: experienceNotRequired ? null : baseline.experienceScore.score,
+          status: experienceNotRequired
+            ? 'NOT_APPLICABLE'
+            : baseline.experienceScore.status,
         },
         {
           code: 'EDUCATION',
-          score: baseline.educationScore.score,
-          status: baseline.educationScore.status,
+          score: educationNotRequired ? null : baseline.educationScore.score,
+          status: educationNotRequired
+            ? 'NOT_APPLICABLE'
+            : baseline.educationScore.status,
         },
       ],
-      HYBRID_OVERALL_MATCH_FORMULA_VERSION,
+      formulaVersion,
     );
     const sourceIdentity = {
       applicationId: baseline.publicIdentity.applicationId,
@@ -195,6 +189,7 @@ export class ApplicationHybridMatchingService {
               formulaVersion: baseline.skillScore.formulaVersion,
               matchedWeight: baseline.skillScore.matchedWeight,
               totalWeight: baseline.skillScore.totalWeight,
+              ...(skillNotRequired ? { notRequired: true } : {}),
             }
           : component.code === 'SKILL_SEMANTIC'
             ? {
@@ -230,12 +225,14 @@ export class ApplicationHybridMatchingService {
                     baseline.experienceScore.knownExperienceMonths,
                   experienceMonthsSource:
                     baseline.experienceScore.experienceMonthsSource,
+                  ...(experienceNotRequired ? { notRequired: true } : {}),
                 }
               : {
                   formulaVersion: baseline.educationScore.formulaVersion,
                   status: baseline.educationScore.status,
                   requiredMinDegree: baseline.educationScore.requiredMinDegree,
                   highestDegree: baseline.educationScore.highestDegree,
+                  ...(educationNotRequired ? { notRequired: true } : {}),
                 };
       return {
         componentCode: component.code,
@@ -255,19 +252,19 @@ export class ApplicationHybridMatchingService {
     return { overall, components, sourceIdentity };
   }
 
-  private async loadSemantic(applicationId: bigint) {
+  private async loadSemantic(inputs: ApplicationMatchingInputs) {
     try {
       return {
         result:
-          await this.applicationSemanticSkillMatchingService.preview(
-            applicationId,
-          ),
+          await this.applicationSemanticSkillMatchingService.calculate(inputs),
         unavailable: null,
       };
     } catch (error) {
       if (
         error instanceof AiClientError &&
-        (error.code === 'AI_UNAVAILABLE' || error.code === 'AI_TIMEOUT')
+        (error.code === 'AI_UNAVAILABLE' ||
+          error.code === 'AI_TIMEOUT' ||
+          error.code === 'EMBEDDINGS_DISABLED')
       )
         return {
           result: null,
@@ -278,12 +275,8 @@ export class ApplicationHybridMatchingService {
   }
 
   private assertSameSources(
-    baseline: Awaited<
-      ReturnType<ApplicationBaselineMatchingService['preview']>
-    >,
-    semantic: Awaited<
-      ReturnType<ApplicationSemanticSkillMatchingService['preview']>
-    >,
+    baseline: ApplicationBaselineCalculation,
+    semantic: ApplicationSemanticCalculation,
   ) {
     if (
       baseline.applicationId !== semantic.applicationId ||
