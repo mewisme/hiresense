@@ -57,23 +57,6 @@ export class SkillsService {
     return skill;
   }
 
-  async resolveCanonicalSkill(name: string): Promise<SkillWithCategory> {
-    const normalizedName = normalizeSkillName(name);
-
-    if (!normalizedName) {
-      throw new BadRequestException('Skill name cannot be empty');
-    }
-
-    const skill =
-      await this.skillsRepository.findByNormalizedName(normalizedName);
-
-    if (!skill || !skill.isActive) {
-      throw new NotFoundException('Canonical skill not found');
-    }
-
-    return skill;
-  }
-
   async createCanonicalSkill(
     input: CreateCanonicalSkillInput,
   ): Promise<SkillWithCategory> {
@@ -92,6 +75,10 @@ export class SkillsService {
       if (!category) {
         throw new NotFoundException('Skill category not found');
       }
+    }
+
+    if (await this.skillsRepository.findAliasByNormalized(normalizedName)) {
+      throw new ConflictException('Skill name is already an alias');
     }
 
     try {
@@ -125,6 +112,7 @@ export class SkillsService {
       normalizedName: skill.normalizedName,
       description: skill.description,
       isActive: skill.isActive,
+      aliases: skill.aliases.map((item) => item.alias),
       category: skill.category
         ? {
             id: skill.category.publicId,

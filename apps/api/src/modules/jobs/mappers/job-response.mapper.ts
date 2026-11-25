@@ -1,8 +1,13 @@
 import type { Job, JobVersion, Prisma } from '../../../generated/prisma/client';
+import { joinLines } from '../../../common/utils/lines';
+import {
+  type jobVersionLocationInclude,
+  toLocationId,
+} from '../repositories/job-version-location.include';
 
 type JobVersionWithSkills = Prisma.JobVersionGetPayload<{
   include: {
-    locations: true;
+    locations: { include: typeof jobVersionLocationInclude };
     skills: {
       include: { skill: true };
     };
@@ -36,8 +41,9 @@ export function toJobVersionResponse(version: JobVersion | null) {
     summary: version.summary,
     description: version.description,
     responsibilities: version.responsibilities,
-    requirements: version.requirements,
-    benefits: version.benefits,
+    requirements: joinLines(version.requirements),
+    benefits: joinLines(version.benefits),
+    softSkills: version.softSkills,
     employmentType: version.employmentType,
     workplaceType: version.workplaceType,
     experienceMinMonths: version.experienceMinMonths,
@@ -60,15 +66,17 @@ export function toJobVersionWithSkillsResponse(
   return {
     ...toJobVersionResponse(version),
     locations: version.locations.map((item) => ({
-      id: item.id.toString(),
+      publicId: item.publicId,
+      locationId: toLocationId(item),
       displayName: item.displayName,
+      addressText: item.addressText,
       city: item.city,
       region: item.region,
       countryCode: item.countryCode,
       ordinal: item.ordinal,
     })),
     skills: version.skills.map((item) => ({
-      id: item.id.toString(),
+      publicId: item.publicId,
       skillId: item.skill.publicId,
       name: item.skill.name,
       importance: item.importance,

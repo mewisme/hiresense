@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import {
+  HARD_JOB_VERSION_SKILL_WHERE,
+  SOFT_SKILL_CATEGORY_CODE,
+} from '../../skills/skill-kind';
 
 type DbClient = PrismaService | Prisma.TransactionClient;
 
@@ -19,16 +23,49 @@ export class JobVersionSkillsRepository {
 
   findByJobVersionId(jobVersionId: bigint, db: DbClient = this.prisma) {
     return db.jobVersionSkill.findMany({
-      where: { jobVersionId },
+      where: { jobVersionId, ...HARD_JOB_VERSION_SKILL_WHERE },
       include: { skill: true },
       orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
     });
   }
 
-  findActiveByPublicIds(publicIds: string[], db: DbClient = this.prisma) {
-    return db.skill.findMany({
-      where: { publicId: { in: publicIds }, isActive: true },
-      select: { id: true, publicId: true },
+  /**
+   * Resolves submitted skill public IDs to active canonical skills. A retired
+   * variant resolves to its canonical row; the result keeps the submitted
+   * public ID so callers can map their input. `isSoft` marks soft skills,
+   * which do not belong in a job's skill requirements.
+   */
+  async findActiveByPublicIds(
+    publicIds: string[],
+    db: DbClient = this.prisma,
+  ): Promise<{ id: bigint; publicId: string; isSoft: boolean }[]> {
+    const rows = await db.skill.findMany({
+      where: { publicId: { in: publicIds } },
+      select: {
+        id: true,
+        publicId: true,
+        isActive: true,
+        category: { select: { code: true } },
+        canonical: {
+          select: {
+            id: true,
+            isActive: true,
+            category: { select: { code: true } },
+          },
+        },
+      },
+    });
+    return rows.flatMap((row) => {
+      const target = row.canonical ?? row;
+      return target.isActive
+        ? [
+            {
+              publicId: row.publicId,
+              id: target.id,
+              isSoft: target.category?.code === SOFT_SKILL_CATEGORY_CODE,
+            },
+          ]
+        : [];
     });
   }
 

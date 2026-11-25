@@ -10,10 +10,6 @@ import { SkillsController } from './skills.controller';
 import { SkillsService } from './skills.service';
 
 @Module({
-  imports: [AuthModule],
-
-  controllers: [SkillCategoriesController, SkillsController],
-
   providers: [
     SkillsService,
     SkillDictionaryService,
@@ -27,5 +23,12 @@ import { SkillsService } from './skills.service';
     SkillCategoriesRepository,
     SkillsRepository,
   ],
+})
+export class SkillsCoreModule {}
+
+@Module({
+  imports: [SkillsCoreModule, AuthModule],
+  controllers: [SkillCategoriesController, SkillsController],
+  exports: [SkillsCoreModule],
 })
 export class SkillsModule {}

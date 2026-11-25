@@ -1,22 +1,11 @@
-import 'dotenv/config';
+import { resolveDatabaseUrl } from '../src/config/database.config';
+import { setTimeout as delay } from 'node:timers/promises';
 import * as argon2 from 'argon2';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '../src/generated/prisma/client';
+import { Prisma, PrismaClient } from '../src/generated/prisma/client';
+import { SKILLS } from './skills.data';
 
 const DEMO_PASSWORD = 'Password123!';
-
-const SKILLS: Array<{ name: string; categoryCode: string }> = [
-  { name: 'TypeScript', categoryCode: 'PROGRAMMING_LANGUAGE' },
-  { name: 'JavaScript', categoryCode: 'PROGRAMMING_LANGUAGE' },
-  { name: 'Python', categoryCode: 'PROGRAMMING_LANGUAGE' },
-  { name: 'React', categoryCode: 'FRONTEND' },
-  { name: 'Next.js', categoryCode: 'FRONTEND' },
-  { name: 'Node.js', categoryCode: 'BACKEND' },
-  { name: 'NestJS', categoryCode: 'BACKEND' },
-  { name: 'PostgreSQL', categoryCode: 'DATABASE' },
-  { name: 'Docker', categoryCode: 'DEVOPS' },
-  { name: 'Git', categoryCode: 'DEVOPS' },
-];
 
 function normalizeSkillName(value: string): string {
   return value
@@ -62,42 +51,93 @@ async function upsertUser(
 }
 
 async function main() {
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) throw new Error('DATABASE_URL is required');
+  const connectionString = resolveDatabaseUrl();
+  if (!connectionString)
+    throw new Error('DATABASE_URL or BACKEND_DATABASE_* is required');
+  const batchSize = Number(process.env.OPS_SEED_BATCH_SIZE ?? 50);
+  const batchDelayMs = Number(process.env.OPS_SEED_BATCH_DELAY_MS ?? 250);
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
+    throw new Error('OPS_SEED_BATCH_SIZE must be a positive integer');
+  }
+  if (
+    !Number.isSafeInteger(batchDelayMs) ||
+    batchDelayMs < 0 ||
+    batchDelayMs > 2_147_483_647
+  ) {
+    throw new Error(
+      'OPS_SEED_BATCH_DELAY_MS must be an integer from 0 to 2147483647',
+    );
+  }
 
   const prisma = new PrismaClient({
     adapter: new PrismaPg({ connectionString }),
   });
+  const startedAt = performance.now();
+  let stage = 'Preparing demo seed';
+  const reportProgress = () => {
+    const elapsed = Math.floor((performance.now() - startedAt) / 1000);
+    process.stderr.write(`[seed:demo] ${stage} | elapsed=${elapsed}s\n`);
+  };
+  const setStage = (value: string) => {
+    stage = value;
+    reportProgress();
+  };
+  const progressTimer = setInterval(reportProgress, 5000);
+  progressTimer.unref();
 
   try {
+    setStage('Hashing demo password');
     const passwordHash = await argon2.hash(DEMO_PASSWORD, {
       type: argon2.argon2id,
     });
 
+    let completedSkills = 0;
+    setStage(`Canonical skills: 0/${SKILLS.length}`);
     const categories = await prisma.skillCategory.findMany();
     const categoryByCode = new Map(categories.map((c) => [c.code, c.id]));
 
-    for (const skill of SKILLS) {
-      const categoryId = categoryByCode.get(skill.categoryCode);
-      if (!categoryId)
-        throw new Error(`Missing skill category ${skill.categoryCode}`);
-      const normalizedName = normalizeSkillName(skill.name);
-      await prisma.skill.upsert({
-        where: { normalizedName },
-        create: {
-          name: skill.name,
-          normalizedName,
-          categoryId,
-          isActive: true,
-        },
-        update: {
-          name: skill.name,
-          categoryId,
-          isActive: true,
-        },
+    const skillBatchCount = Math.ceil(SKILLS.length / batchSize);
+    for (let offset = 0; offset < SKILLS.length; offset += batchSize) {
+      const batch = SKILLS.slice(offset, offset + batchSize);
+      const batchNumber = Math.floor(offset / batchSize) + 1;
+      setStage(`Canonical skills batch ${batchNumber}/${skillBatchCount}`);
+      const rows = batch.map((skill) => {
+        const categoryId = categoryByCode.get(skill.categoryCode);
+        if (!categoryId) {
+          throw new Error(`Missing skill category ${skill.categoryCode}`);
+        }
+        const normalizedName = normalizeSkillName(skill.name);
+        return Prisma.sql`(${skill.name}, ${normalizedName}, ${categoryId}::bigint, TRUE)`;
       });
+      // Names whose match key already belongs to another canonical skill are
+      // spelling variants; they are not inserted (see skills.canonical_skill_id).
+      await prisma.$executeRaw(Prisma.sql`
+        INSERT INTO public.skills (name, normalized_name, category_id, is_active)
+        SELECT DISTINCT ON (public.skill_match_key(v.normalized_name))
+          v.name, v.normalized_name, v.category_id, v.is_active
+        FROM (VALUES ${Prisma.join(rows)}) AS v(name, normalized_name, category_id, is_active)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM public.skills s
+          WHERE s.canonical_skill_id IS NULL
+            AND s.normalized_name <> v.normalized_name
+            AND public.skill_match_key(s.normalized_name) = public.skill_match_key(v.normalized_name)
+        )
+        ORDER BY public.skill_match_key(v.normalized_name), v.normalized_name
+        ON CONFLICT (normalized_name) DO UPDATE
+        SET name = EXCLUDED.name,
+            category_id = EXCLUDED.category_id,
+            is_active = (public.skills.canonical_skill_id IS NULL),
+            updated_at = CURRENT_TIMESTAMP
+      `);
+      completedSkills += batch.length;
+      setStage(`Canonical skills: ${completedSkills}/${SKILLS.length}`);
+      if (offset + batchSize < SKILLS.length && batchDelayMs > 0) {
+        setStage(`Pausing ${batchDelayMs}ms before next skills batch`);
+        await delay(batchDelayMs);
+      }
     }
 
+    setStage('Demo accounts and profiles');
     await upsertUser(prisma, 'admin@hiresense.life', 'ADMIN', passwordHash);
     const recruiter = await upsertUser(
       prisma,
@@ -150,6 +190,7 @@ async function main() {
       },
     });
 
+    setStage('Demo company and membership');
     let company = await prisma.company.findUnique({
       where: { slug: 'hiresense-demo' },
     });
@@ -173,20 +214,6 @@ async function main() {
           },
         },
       });
-    } else {
-      await prisma.companyMembership.upsert({
-        where: {
-          companyId_userId: { companyId: company.id, userId: recruiter.id },
-        },
-        create: {
-          companyId: company.id,
-          userId: recruiter.id,
-          role: 'OWNER',
-          status: 'ACTIVE',
-          joinedAt: new Date(),
-        },
-        update: { role: 'OWNER', status: 'ACTIVE' },
-      });
     }
 
     const skillRows = await prisma.skill.findMany({
@@ -198,6 +225,7 @@ async function main() {
     });
     const skillByName = new Map(skillRows.map((s) => [s.normalizedName, s]));
 
+    setStage('Demo published job');
     let job = await prisma.job.findUnique({
       where: {
         companyId_slug: { companyId: company.id, slug: 'fullstack-engineer' },
@@ -286,6 +314,7 @@ async function main() {
     if (!job.currentPublishedVersionId)
       throw new Error('Demo job has no published version');
 
+    setStage('Demo CV and parsing result');
     const publishedJobVersion = await prisma.jobVersion.findUniqueOrThrow({
       where: { id: job.currentPublishedVersionId },
     });
@@ -414,6 +443,7 @@ async function main() {
       });
     }
 
+    setStage('Demo skills, experience and education');
     await prisma.resumeSkill.deleteMany({ where: { parseRunId: parseRun.id } });
     await prisma.resumeExperience.deleteMany({
       where: { parseRunId: parseRun.id },
@@ -453,6 +483,7 @@ async function main() {
       },
     });
 
+    setStage('Demo application and stage history');
     if (!application) {
       application = await prisma.application.create({
         data: {
@@ -473,6 +504,7 @@ async function main() {
           resumeVersionId: demoResumeVersion.id,
           currentStageId: appliedStage.id,
           currentMatchRunId: null,
+          appliedAt: new Date(),
           withdrawnAt: null,
           coverLetter: 'Synthetic browser QA application for Internship V1.',
         },
@@ -490,6 +522,7 @@ async function main() {
       },
     });
 
+    setStage('Demo seed completed');
     console.log('Demo seed ready.');
     console.log('  admin@hiresense.life / Password123!');
     console.log('  recruiter@hiresense.life / Password123!');
@@ -498,7 +531,11 @@ async function main() {
     console.log('  published job slug: fullstack-engineer');
     console.log(`  browser QA application: ${application.id}`);
   } finally {
-    await prisma.$disconnect();
+    try {
+      await prisma.$disconnect();
+    } finally {
+      clearInterval(progressTimer);
+    }
   }
 }
 

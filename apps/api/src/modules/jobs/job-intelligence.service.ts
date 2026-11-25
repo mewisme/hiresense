@@ -1,18 +1,19 @@
 import { createHash } from 'node:crypto';
 import type { JobIntelligenceV1Response } from '@hiresense/types';
 import {
-  ForbiddenException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
+import { joinLines } from '../../common/utils/lines';
 import { AiClientError } from '../../infrastructure/ai/ai-client.error';
-import { AiClientService } from '../../infrastructure/ai/ai-client.service';
+import { JobIntelligenceExtractorService } from './job-intelligence-extractor.service';
 import { AiRunPolicyService } from '../../infrastructure/ai/ai-run-policy.service';
 import { AiPipelineVersionsRepository } from '../../infrastructure/ai/repositories/ai-pipeline-versions.repository';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
+import { DomainRealtimePublisher } from '../../infrastructure/realtime/domain-realtime.publisher';
 import { AsyncJobQueueService } from '../../infrastructure/queue/async-job-queue.service';
 import { QueuedWorkloadError } from '../../infrastructure/queue/queued-workload.error';
 import { SkillDictionaryService } from '../skills/skill-dictionary.service';
@@ -20,12 +21,13 @@ import {
   JOB_INTELLIGENCE_PIPELINE_CODE,
   JOB_INTELLIGENCE_PIPELINE_TYPE,
 } from './constants/job-intelligence.constants';
-import { JobCompanyMembershipsRepository } from './repositories/job-company-memberships.repository';
+import { CompanyAccessService } from '../companies/company-access.service';
+import type { CompanyActor } from '../companies/company-access.service';
 import { JobIntelligenceRunsRepository } from './repositories/job-intelligence-runs.repository';
 import { JobVersionsRepository } from './repositories/job-versions.repository';
 import { JobsRepository } from './repositories/jobs.repository';
 
-const JOB_INTELLIGENCE_ROLES = new Set(['OWNER', 'ADMIN', 'RECRUITER']);
+const JOB_INTELLIGENCE_ROLES = ['OWNER', 'ADMIN', 'RECRUITER'] as const;
 
 interface JobIntelligenceSourceSnapshot {
   title: string;
@@ -39,29 +41,30 @@ interface JobIntelligenceSourceSnapshot {
 export class JobIntelligenceService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly aiClientService: AiClientService,
+    private readonly jobIntelligenceExtractor: JobIntelligenceExtractorService,
     private readonly aiRunPolicyService: AiRunPolicyService,
     private readonly queue: AsyncJobQueueService,
     private readonly aiPipelineVersionsRepository: AiPipelineVersionsRepository,
     private readonly skillDictionaryService: SkillDictionaryService,
     private readonly jobsRepository: JobsRepository,
     private readonly jobVersionsRepository: JobVersionsRepository,
-    private readonly membershipsRepository: JobCompanyMembershipsRepository,
+    private readonly companyAccessService: CompanyAccessService,
     private readonly jobIntelligenceRunsRepository: JobIntelligenceRunsRepository,
+    private readonly realtime: DomainRealtimePublisher,
   ) {}
 
   async analyze(
     companyId: string,
     jobId: string,
     jobVersionId: string,
-    userId: bigint,
+    actor: CompanyActor,
     options: { force?: boolean } = {},
   ) {
     const prepared = await this.prepareRun(
       companyId,
       jobId,
       jobVersionId,
-      userId,
+      actor,
       options.force ?? false,
     );
 
@@ -101,14 +104,41 @@ export class JobIntelligenceService {
         false,
       );
     if (run.status === 'SUCCEEDED' || run.status === 'FAILED') return;
-    if (run.status === 'PROCESSING')
-      await this.jobIntelligenceRunsRepository.resetProcessingToPending(run.id);
+
+    // New parser semantics must never run under an older pipeline identity.
+    const activePipeline =
+      await this.aiPipelineVersionsRepository.findActiveByCodeAndType(
+        JOB_INTELLIGENCE_PIPELINE_CODE,
+        JOB_INTELLIGENCE_PIPELINE_TYPE,
+      );
+    if (!activePipeline)
+      return this.failQueuedRun(
+        run.id,
+        run.publicId,
+        'PARSER_PIPELINE_NOT_CONFIGURED',
+        'Processing configuration is unavailable',
+      );
+    if (activePipeline.id !== run.pipelineVersionId)
+      return this.failQueuedRun(
+        run.id,
+        run.publicId,
+        'PARSER_PIPELINE_SUPERSEDED',
+        'Analysis needs to be requested again after a processing update',
+      );
+    if (
+      run.status === 'PROCESSING' &&
+      (await this.jobIntelligenceRunsRepository.resetProcessingToPending(
+        run.id,
+      ))
+    )
+      await this.realtime.jobIntelligenceChanged(run.publicId);
 
     const source = await this.jobVersionsRepository.findById(run.jobVersionId);
     const snapshot = this.readSourceSnapshot(run.sourceSnapshot);
     if (!source || !snapshot)
       return this.failQueuedRun(
         run.id,
+        run.publicId,
         'AI_INPUT_STALE',
         'Job intelligence source is no longer available',
       );
@@ -117,27 +147,28 @@ export class JobIntelligenceService {
       summary: source.summary,
       description: source.description,
       responsibilities: source.responsibilities,
-      requirements: source.requirements,
+      requirements: joinLines(source.requirements),
     };
     if (this.hashJson(currentSource) !== run.sourceHash)
       return this.failQueuedRun(
         run.id,
+        run.publicId,
         'AI_INPUT_STALE',
         'Job intelligence source changed while queued',
       );
 
-    const dictionary = await this.skillDictionaryService.prepare(
-      run.pipelineVersion.config,
-    );
+    const dictionary = await this.skillDictionaryService.prepare();
     if (this.hashDictionary(dictionary) !== run.dictionaryHash)
       return this.failQueuedRun(
         run.id,
+        run.publicId,
         'AI_INPUT_STALE',
         'Canonical skill dictionary changed while queued',
       );
 
     await this.processRun(
       run.id,
+      run.publicId,
       snapshot,
       dictionary,
       options.finalAttempt ?? false,
@@ -148,11 +179,15 @@ export class JobIntelligenceService {
     companyId: string,
     jobId: string,
     jobVersionId: string,
-    userId: bigint,
+    actor: CompanyActor,
   ) {
-    const membership = await this.requireManageMembership(companyId, userId);
+    const access = await this.companyAccessService.requireCompanyAccess(
+      actor,
+      companyId,
+      JOB_INTELLIGENCE_ROLES,
+    );
     const sourceVersion = await this.requireOwnedVersion(
-      membership.company.id,
+      access.company.id,
       jobId,
       jobVersionId,
     );
@@ -172,29 +207,30 @@ export class JobIntelligenceService {
     };
   }
 
-  private prepareRun(
+  private async prepareRun(
     companyId: string,
     jobId: string,
     jobVersionId: string,
-    userId: bigint,
+    actor: CompanyActor,
     force: boolean,
   ) {
-    return this.prisma.$transaction(async (tx) => {
-      const membership = await this.requireManageMembership(
+    const prepared = await this.prisma.$transaction(async (tx) => {
+      const access = await this.companyAccessService.requireCompanyAccess(
+        actor,
         companyId,
-        userId,
+        JOB_INTELLIGENCE_ROLES,
         tx,
       );
       const locked = await this.jobsRepository.lockActiveOwnedByPublicId(
         jobId,
-        membership.company.id,
+        access.company.id,
         tx,
       );
       if (!locked) throw new NotFoundException('Job not found');
 
       const job = await this.jobsRepository.findActiveOwnedByPublicId(
         jobId,
-        membership.company.id,
+        access.company.id,
         tx,
       );
       if (!job) throw new NotFoundException('Job not found');
@@ -249,7 +285,7 @@ export class JobIntelligenceService {
         {
           jobVersionId: sourceVersion.id,
           pipelineVersionId: identity.pipeline.id,
-          requestedByUserId: userId,
+          requestedByUserId: actor.id,
           sourceSnapshot: identity.source as unknown as Prisma.InputJsonValue,
           sourceHash: identity.sourceHash,
           dictionaryHash: identity.dictionaryHash,
@@ -264,6 +300,11 @@ export class JobIntelligenceService {
         shouldProcess: true as const,
       };
     });
+    // The PENDING run (and any stale run it superseded) is committed even if
+    // the enqueue that follows fails.
+    if (prepared.shouldProcess)
+      await this.realtime.jobIntelligenceChanged(prepared.run.publicId);
+    return prepared;
   }
 
   private async prepareIdentity(
@@ -272,7 +313,7 @@ export class JobIntelligenceService {
       summary: string | null;
       description: string;
       responsibilities: string | null;
-      requirements: string | null;
+      requirements: readonly string[];
     },
     db?: Prisma.TransactionClient,
   ) {
@@ -287,16 +328,13 @@ export class JobIntelligenceService {
         'Active job intelligence pipeline is not configured',
       );
 
-    const dictionary = await this.skillDictionaryService.prepare(
-      pipeline.config,
-      db,
-    );
+    const dictionary = await this.skillDictionaryService.prepare(db);
     const source: JobIntelligenceSourceSnapshot = {
       title: sourceVersion.title,
       summary: sourceVersion.summary,
       description: sourceVersion.description,
       responsibilities: sourceVersion.responsibilities,
-      requirements: sourceVersion.requirements,
+      requirements: joinLines(sourceVersion.requirements),
     };
     return {
       pipeline,
@@ -309,6 +347,7 @@ export class JobIntelligenceService {
 
   private async processRun(
     runId: bigint,
+    runPublicId: string,
     source: JobIntelligenceSourceSnapshot,
     dictionary: Awaited<ReturnType<SkillDictionaryService['prepare']>>,
     finalAttempt: boolean,
@@ -317,8 +356,9 @@ export class JobIntelligenceService {
       const processing =
         await this.jobIntelligenceRunsRepository.markProcessing(runId);
       if (!processing) return;
+      await this.realtime.jobIntelligenceChanged(runPublicId);
 
-      const intelligence = await this.aiClientService.extractJobIntelligence({
+      const intelligence = this.jobIntelligenceExtractor.extract({
         ...source,
         skills: dictionary.skills,
         aliases: dictionary.aliases,
@@ -339,35 +379,38 @@ export class JobIntelligenceService {
         );
     } catch (error) {
       const failure = this.resolveFailure(error);
-      if (failure.retryable && !finalAttempt)
-        await this.jobIntelligenceRunsRepository.markRetryPending(runId, {
-          errorCode: failure.code,
-          errorMessage: failure.message,
-        });
-      else
-        await this.jobIntelligenceRunsRepository.markFailed(runId, {
-          errorCode: failure.code,
-          errorMessage: failure.message,
-        });
+      const changed =
+        failure.retryable && !finalAttempt
+          ? await this.jobIntelligenceRunsRepository.markRetryPending(runId, {
+              errorCode: failure.code,
+              errorMessage: failure.message,
+            })
+          : await this.jobIntelligenceRunsRepository.markFailed(runId, {
+              errorCode: failure.code,
+              errorMessage: failure.message,
+            });
+      if (changed) await this.realtime.jobIntelligenceChanged(runPublicId);
       throw new QueuedWorkloadError(
         failure.code,
         failure.message,
         failure.retryable,
       );
     }
+    // Reached only after markSucceeded committed.
+    await this.realtime.jobIntelligenceChanged(runPublicId);
   }
 
   private validateSkillReferences(
     intelligence: JobIntelligenceV1Response,
     canonicalById: ReadonlyMap<string, unknown>,
   ): void {
-    const unknown = intelligence.skills.find(
+    const unknown = [...intelligence.skills, ...intelligence.softSkills].find(
       (skill) => !canonicalById.has(skill.skillId),
     );
     if (unknown)
       throw new AiClientError(
         'AI_INVALID_RESPONSE',
-        `AI service returned unknown canonical skill: ${unknown.skillId}`,
+        `Job intelligence extractor returned unknown canonical skill: ${unknown.skillId}`,
       );
   }
 
@@ -387,28 +430,6 @@ export class JobIntelligenceService {
     );
     if (!version) throw new NotFoundException('Job version not found');
     return version;
-  }
-
-  private async requireManageMembership(
-    companyId: string,
-    userId: bigint,
-    db?: Prisma.TransactionClient,
-  ) {
-    const membership =
-      await this.membershipsRepository.findByCompanyPublicIdAndUser(
-        companyId,
-        userId,
-        db,
-      );
-    if (
-      !membership ||
-      membership.status !== 'ACTIVE' ||
-      !JOB_INTELLIGENCE_ROLES.has(membership.role)
-    )
-      throw new ForbiddenException(
-        'You do not have permission to analyze jobs for this company',
-      );
-    return membership;
   }
 
   private resolveFailure(error: unknown): {
@@ -433,13 +454,15 @@ export class JobIntelligenceService {
 
   private async failQueuedRun(
     runId: bigint,
+    runPublicId: string,
     code: string,
     message: string,
   ): Promise<never> {
-    await this.jobIntelligenceRunsRepository.markFailed(runId, {
+    const failed = await this.jobIntelligenceRunsRepository.markFailed(runId, {
       errorCode: code,
       errorMessage: message,
     });
+    if (failed) await this.realtime.jobIntelligenceChanged(runPublicId);
     throw new QueuedWorkloadError(code, message, false);
   }
 

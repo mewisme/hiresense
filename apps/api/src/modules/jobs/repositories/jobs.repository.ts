@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import type { JobStatus } from '../types/job-status.type';
+import { publicJobCompanyInclude } from './public-job-version.include';
 
 type DbClient = PrismaService | Prisma.TransactionClient;
 
@@ -87,7 +88,10 @@ export class JobsRepository {
       },
       include: {
         company: {
-          include: { industries: true },
+          include: {
+            ...publicJobCompanyInclude.company.include,
+            industries: true,
+          },
         },
       },
     });

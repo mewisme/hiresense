@@ -1,16 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import {
+  publicJobsFromSql,
+  publicJobsWhereSql,
+  type JobFacetsFilters,
+} from './public-jobs-sql';
+
+export type { JobFacetsFilters };
 
 interface NamedFacetRow {
   id: string;
   name: string;
-  count: bigint;
-}
-
-interface LocationFacetRow {
-  name: string;
-  countryCode: string | null;
   count: bigint;
 }
 
@@ -23,21 +24,8 @@ interface ValueFacetRow {
 export class PublicDiscoveryRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getJobFacets(now: Date) {
-    const baseFrom = Prisma.sql`
-      FROM jobs j
-      JOIN companies c ON c.id = j.company_id
-      JOIN job_versions jv ON jv.id = j.current_published_version_id AND jv.job_id = j.id
-    `;
-    const publicWhere = Prisma.sql`
-      WHERE j.status = 'PUBLISHED'
-        AND j.deleted_at IS NULL
-        AND c.status = 'ACTIVE'
-        AND c.deleted_at IS NULL
-        AND jv.version_status = 'PUBLISHED'
-        AND jv.published_at IS NOT NULL
-        AND (jv.application_deadline IS NULL OR jv.application_deadline > ${now})
-    `;
+  async getJobFacets(now: Date, filters: JobFacetsFilters = {}) {
+    const baseFrom = publicJobsFromSql;
     const [industries, locations, employmentTypes, workplaceTypes, skills] =
       await Promise.all([
         this.prisma.$queryRaw<NamedFacetRow[]>(Prisma.sql`
@@ -45,25 +33,25 @@ export class PublicDiscoveryRepository {
         ${baseFrom}
         JOIN company_industries ci ON ci.company_id = c.id
         JOIN industries i ON i.id = ci.industry_id AND i.is_active = TRUE
-        ${publicWhere}
+        ${publicJobsWhereSql(now, filters, 'industryId')}
         GROUP BY i.id, i.public_id, i.name
         ORDER BY count DESC, i.name ASC
         LIMIT 50
       `),
-        this.prisma.$queryRaw<LocationFacetRow[]>(Prisma.sql`
-        SELECT COALESCE(NULLIF(jvl.city, ''), NULLIF(jvl.region, ''), jvl.display_name) AS name,
-               jvl.country_code AS "countryCode", COUNT(DISTINCT j.id)::bigint AS count
+        this.prisma.$queryRaw<NamedFacetRow[]>(Prisma.sql`
+        SELECT l.public_id AS id, l.name, COUNT(DISTINCT j.id)::bigint AS count
         ${baseFrom}
         JOIN job_version_locations jvl ON jvl.job_version_id = jv.id
-        ${publicWhere}
-        GROUP BY COALESCE(NULLIF(jvl.city, ''), NULLIF(jvl.region, ''), jvl.display_name), jvl.country_code
-        ORDER BY count DESC, name ASC
-        LIMIT 50
+        JOIN locations l ON l.id = jvl.province_id AND l.is_deprecated = FALSE
+        ${publicJobsWhereSql(now, filters, 'locationId')}
+        GROUP BY l.id, l.public_id, l.name
+        ORDER BY count DESC, l.name ASC
+        LIMIT 100
       `),
         this.prisma.$queryRaw<ValueFacetRow[]>(Prisma.sql`
         SELECT jv.employment_type AS value, COUNT(DISTINCT j.id)::bigint AS count
         ${baseFrom}
-        ${publicWhere}
+        ${publicJobsWhereSql(now, filters, 'employmentType')}
         AND jv.employment_type IS NOT NULL
         GROUP BY jv.employment_type
         ORDER BY count DESC, value ASC
@@ -71,7 +59,7 @@ export class PublicDiscoveryRepository {
         this.prisma.$queryRaw<ValueFacetRow[]>(Prisma.sql`
         SELECT jv.workplace_type AS value, COUNT(DISTINCT j.id)::bigint AS count
         ${baseFrom}
-        ${publicWhere}
+        ${publicJobsWhereSql(now, filters, 'workplaceType')}
         AND jv.workplace_type IS NOT NULL
         GROUP BY jv.workplace_type
         ORDER BY count DESC, value ASC
@@ -81,7 +69,9 @@ export class PublicDiscoveryRepository {
         ${baseFrom}
         JOIN job_version_skills jvs ON jvs.job_version_id = jv.id
         JOIN skills s ON s.id = jvs.skill_id AND s.is_active = TRUE
-        ${publicWhere}
+        LEFT JOIN skill_categories sc ON sc.id = s.category_id
+        ${publicJobsWhereSql(now, filters, 'skillId')}
+        AND (sc.code IS NULL OR sc.code <> 'SOFT_SKILL')
         GROUP BY s.id, s.public_id, s.name
         ORDER BY count DESC, s.name ASC
         LIMIT 40

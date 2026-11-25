@@ -6,7 +6,13 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
-import { JobCompanyMembershipsRepository } from './repositories/job-company-memberships.repository';
+import { CompanyAccessService } from '../companies/company-access.service';
+import type { CompanyActor } from '../companies/company-access.service';
+import type {
+  CompaniesRepository,
+  CompanyForAccess,
+} from '../companies/repositories/companies.repository';
+import type { LocationsService } from '../locations/locations.service';
 import { JobVersionLocationsRepository } from './repositories/job-version-locations.repository';
 import { JobVersionSkillsRepository } from './repositories/job-version-skills.repository';
 import { JobVersionsRepository } from './repositories/job-versions.repository';
@@ -16,17 +22,16 @@ import { JobsService } from './jobs.service';
 interface MockMembership {
   id: string;
   companyId: string;
-  userId: string;
+  userId: bigint;
   role: string;
   status: string;
-  company: { id: bigint };
 }
 
 interface MockJob {
   id: string;
   publicId: string;
   companyId: string;
-  createdByUserId: string;
+  createdByUserId: bigint;
   slug: string;
   status: string;
   currentPublishedVersionId: string | null;
@@ -46,8 +51,8 @@ interface MockJobVersion {
   summary: string | null;
   description: string;
   responsibilities: string | null;
-  requirements: string | null;
-  benefits: string | null;
+  requirements: string[];
+  benefits: string[];
   employmentType: string | null;
   workplaceType: string | null;
   experienceMinMonths: number | null;
@@ -57,7 +62,7 @@ interface MockJobVersion {
   salaryMax: Prisma.Decimal | null;
   salaryCurrency: string | null;
   applicationDeadline: Date | null;
-  createdByUserId: string;
+  createdByUserId: bigint;
   publishedAt: Date | null;
   createdAt: Date;
 }
@@ -90,12 +95,24 @@ function membership(overrides: Partial<MockMembership> = {}): MockMembership {
   return {
     id: 'membership-1',
     companyId: '0198c8e8-0000-7000-8000-000000000001',
-    userId: '0198c8e8-0000-7000-8000-000000000002',
+    userId,
     role: 'RECRUITER',
     status: 'ACTIVE',
-    company: { id: 1n },
     ...overrides,
   };
+}
+
+function companyForAccess(
+  member: MockMembership | null = membership(),
+): CompanyForAccess {
+  return {
+    id: 1n,
+    publicId: companyId,
+    status: 'ACTIVE',
+    deletedAt: null,
+    industries: [],
+    memberships: member?.status === 'ACTIVE' ? [member] : [],
+  } as unknown as CompanyForAccess;
 }
 
 function job(overrides: Partial<MockJob> = {}): MockJob {
@@ -103,7 +120,7 @@ function job(overrides: Partial<MockJob> = {}): MockJob {
     id: '0198c8e8-0000-7000-8000-000000000010',
     publicId: jobId,
     companyId: '0198c8e8-0000-7000-8000-000000000001',
-    createdByUserId: '0198c8e8-0000-7000-8000-000000000002',
+    createdByUserId: userId,
     slug: 'backend-developer-12345678',
     status: 'DRAFT',
     currentPublishedVersionId: null,
@@ -126,8 +143,8 @@ function version(overrides: Partial<MockJobVersion> = {}): MockJobVersion {
     summary: 'Backend position',
     description: 'Develop backend services.',
     responsibilities: null,
-    requirements: null,
-    benefits: null,
+    requirements: [],
+    benefits: [],
     employmentType: 'FULL_TIME',
     workplaceType: 'HYBRID',
     experienceMinMonths: 12,
@@ -137,7 +154,7 @@ function version(overrides: Partial<MockJobVersion> = {}): MockJobVersion {
     salaryMax: new Prisma.Decimal('30000000'),
     salaryCurrency: 'VND',
     applicationDeadline: null,
-    createdByUserId: '0198c8e8-0000-7000-8000-000000000002',
+    createdByUserId: userId,
     publishedAt: null,
     createdAt: new Date('2026-08-16T00:00:00.000Z'),
     ...overrides,
@@ -183,14 +200,7 @@ function createMocks() {
     >();
   transaction.mockImplementation(async (callback) => callback(tx));
 
-  const findMembership =
-    jest.fn<
-      (
-        companyId: string,
-        userId: string,
-        db?: unknown,
-      ) => Promise<MockMembership | null>
-    >();
+  const findForAccess = jest.fn<CompaniesRepository['findForAccess']>();
   const createJob =
     jest.fn<(input: unknown, db?: unknown) => Promise<MockJob>>();
   const lockActiveOwnedByPublicId =
@@ -295,7 +305,7 @@ function createMocks() {
       (jobVersionId: string, db?: unknown) => Promise<{ count: number }>
     >();
 
-  findMembership.mockImplementation(async () => membership());
+  findForAccess.mockResolvedValue(companyForAccess());
   createJob.mockImplementation(async () => job());
   lockActiveOwnedByPublicId.mockImplementation(async () => true);
   findActiveOwnedByPublicId.mockImplementation(async () => job());
@@ -363,9 +373,9 @@ function createMocks() {
     deleteByJobVersionId: deleteLocationsByVersionId,
   } as unknown as JobVersionLocationsRepository;
 
-  const membershipsRepository = {
-    findByCompanyPublicIdAndUser: findMembership,
-  } as unknown as JobCompanyMembershipsRepository;
+  const companyAccessService = new CompanyAccessService({
+    findForAccess,
+  } as unknown as CompaniesRepository);
 
   const service = new JobsService(
     prisma,
@@ -373,7 +383,10 @@ function createMocks() {
     jobVersionsRepository,
     jobVersionLocationsRepository,
     jobVersionSkillsRepository,
-    membershipsRepository,
+    companyAccessService,
+    {
+      resolveForJobLocations: async () => new Map(),
+    } as unknown as LocationsService,
   );
 
   return {
@@ -381,7 +394,7 @@ function createMocks() {
     service,
     mocks: {
       transaction,
-      findMembership,
+      findForAccess,
       createJob,
       lockActiveOwnedByPublicId,
       findActiveOwnedByPublicId,
@@ -411,7 +424,9 @@ function createMocks() {
 }
 
 const companyId = '0198c8e8-0000-7000-8000-000000000001';
-const userId = '0198c8e8-0000-7000-8000-000000000002';
+const userId = 2n;
+const actor: CompanyActor = { id: userId, roles: ['RECRUITER'] };
+const adminActor: CompanyActor = { id: 3n, roles: ['ADMIN'] };
 const jobId = '0198c8e8-0000-7000-8000-000000000010';
 const skillId = '0198c8e8-0000-7000-8000-000000000031';
 
@@ -420,10 +435,10 @@ describe('JobsService', () => {
     it('creates Job, v1 DRAFT and skills in one transaction', async () => {
       const { tx, service, mocks } = createMocks();
 
-      const result = await service.create(companyId, userId, {
+      const result = await service.create(companyId, actor, {
         title: 'Backend Developer',
         description: 'Develop backend services.',
-        requirements: 'TypeScript is required.',
+        requirements: 'TypeScript is required.\r\n\r\n  Node.js  ',
         employmentType: 'FULL_TIME',
         workplaceType: 'HYBRID',
         experienceMinMonths: 12,
@@ -451,7 +466,7 @@ describe('JobsService', () => {
       });
 
       expect(mocks.transaction).toHaveBeenCalledTimes(1);
-      expect(mocks.findMembership).toHaveBeenCalledWith(companyId, userId, tx);
+      expect(mocks.findForAccess).toHaveBeenCalledWith(companyId, actor.id, tx);
       expect(mocks.findActiveByPublicIds).toHaveBeenCalledWith([skillId], tx);
 
       expect(mocks.createJob).toHaveBeenCalledWith(
@@ -469,7 +484,7 @@ describe('JobsService', () => {
           versionNo: 1,
           title: 'Backend Developer',
           description: 'Develop backend services.',
-          requirements: 'TypeScript is required.',
+          requirements: ['TypeScript is required.', 'Node.js'],
           applicationDeadline: new Date('2027-01-31T17:00:00.000Z'),
           createdByUserId: userId,
         }),
@@ -495,7 +510,11 @@ describe('JobsService', () => {
             displayName: 'Ho Chi Minh City',
             city: 'Ho Chi Minh City',
             region: null,
+            ward: null,
             countryCode: 'VN',
+            provinceId: null,
+            wardId: null,
+            addressText: null,
             ordinal: 0,
           },
         ],
@@ -509,12 +528,12 @@ describe('JobsService', () => {
     it('rejects a user without an ACTIVE manage membership', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findMembership.mockImplementation(async () =>
-        membership({ status: 'SUSPENDED' }),
+      mocks.findForAccess.mockResolvedValue(
+        companyForAccess(membership({ status: 'SUSPENDED' })),
       );
 
       await expect(
-        service.create(companyId, userId, {
+        service.create(companyId, actor, {
           title: 'Backend Developer',
           description: 'Description',
         }),
@@ -527,12 +546,12 @@ describe('JobsService', () => {
     it('rejects REVIEWER from creating jobs', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findMembership.mockImplementation(async () =>
-        membership({ role: 'REVIEWER' }),
+      mocks.findForAccess.mockResolvedValue(
+        companyForAccess(membership({ role: 'REVIEWER' })),
       );
 
       await expect(
-        service.create(companyId, userId, {
+        service.create(companyId, actor, {
           title: 'Backend Developer',
           description: 'Description',
         }),
@@ -545,7 +564,7 @@ describe('JobsService', () => {
       const { service, mocks } = createMocks();
 
       await expect(
-        service.create(companyId, userId, {
+        service.create(companyId, actor, {
           title: 'Backend Developer',
           description: 'Description',
           skills: [{ skillId }, { skillId }],
@@ -560,7 +579,7 @@ describe('JobsService', () => {
       const { service, mocks } = createMocks();
 
       await expect(
-        service.create(companyId, userId, {
+        service.create(companyId, actor, {
           title: 'Backend Developer',
           description: 'Description',
           locations: [
@@ -579,7 +598,7 @@ describe('JobsService', () => {
       mocks.findActiveByPublicIds.mockImplementation(async () => []);
 
       await expect(
-        service.create(companyId, userId, {
+        service.create(companyId, actor, {
           title: 'Backend Developer',
           description: 'Description',
           skills: [{ skillId }],
@@ -589,11 +608,45 @@ describe('JobsService', () => {
       expect(mocks.createJob).not.toHaveBeenCalled();
     });
 
+    it('rejects a soft skill sent as a job skill requirement', async () => {
+      const { service, mocks } = createMocks();
+
+      mocks.findActiveByPublicIds.mockImplementation(async () => [
+        { publicId: skillId, id: 31n, isSoft: true },
+      ]);
+
+      await expect(
+        service.create(companyId, actor, {
+          title: 'Backend Developer',
+          description: 'Description',
+          skills: [{ skillId }],
+        }),
+      ).rejects.toThrow('send them in softSkills');
+
+      expect(mocks.createJob).not.toHaveBeenCalled();
+    });
+
+    it('stores cleaned soft skills on the version, not as skills', async () => {
+      const { tx, service, mocks } = createMocks();
+
+      await service.create(companyId, actor, {
+        title: 'Backend Developer',
+        description: 'Description',
+        softSkills: ['  Làm việc   nhóm ', 'làm việc nhóm', '', 'Chủ động'],
+      });
+
+      expect(mocks.createVersion).toHaveBeenCalledWith(
+        expect.objectContaining({ softSkills: ['Làm việc nhóm', 'Chủ động'] }),
+        tx,
+      );
+      expect(mocks.createManySkills).toHaveBeenCalledWith([], tx);
+    });
+
     it('rejects invalid experience range', async () => {
       const { service, mocks } = createMocks();
 
       await expect(
-        service.create(companyId, userId, {
+        service.create(companyId, actor, {
           title: 'Backend Developer',
           description: 'Description',
           experienceMinMonths: 36,
@@ -608,7 +661,7 @@ describe('JobsService', () => {
       const { service, mocks } = createMocks();
 
       await expect(
-        service.create(companyId, userId, {
+        service.create(companyId, actor, {
           title: 'Backend Developer',
           description: 'Description',
           salaryMin: '30000000',
@@ -624,7 +677,7 @@ describe('JobsService', () => {
       const { service, mocks } = createMocks();
 
       await expect(
-        service.create(companyId, userId, {
+        service.create(companyId, actor, {
           title: 'Backend Developer',
           description: 'Description',
           salaryMin: '15000000',
@@ -650,7 +703,7 @@ describe('JobsService', () => {
         skills: [skill()],
       }));
 
-      const result = await service.update(companyId, jobId, userId, {
+      const result = await service.update(companyId, jobId, actor, {
         title: 'Senior Backend Developer',
       });
 
@@ -701,7 +754,7 @@ describe('JobsService', () => {
         skills: [skill({ jobVersionId: v2.id })],
       }));
 
-      const result = await service.update(companyId, jobId, userId, {
+      const result = await service.update(companyId, jobId, actor, {
         title: 'Senior Backend Developer',
       });
 
@@ -752,7 +805,7 @@ describe('JobsService', () => {
         skills: [],
       }));
 
-      await service.update(companyId, jobId, userId, {
+      await service.update(companyId, jobId, actor, {
         skills: [
           {
             skillId,
@@ -790,7 +843,7 @@ describe('JobsService', () => {
         skills: [],
       }));
 
-      await service.update(companyId, jobId, userId, {
+      await service.update(companyId, jobId, actor, {
         locations: [
           {
             displayName: 'Da Nang',
@@ -811,7 +864,11 @@ describe('JobsService', () => {
             displayName: 'Da Nang',
             city: 'Da Nang',
             region: null,
+            ward: null,
             countryCode: 'VN',
+            provinceId: null,
+            wardId: null,
+            addressText: null,
             ordinal: 0,
           },
         ],
@@ -822,9 +879,9 @@ describe('JobsService', () => {
     it('rejects an empty PATCH payload', async () => {
       const { service, mocks } = createMocks();
 
-      await expect(
-        service.update(companyId, jobId, userId, {}),
-      ).rejects.toThrow('At least one job field must be provided');
+      await expect(service.update(companyId, jobId, actor, {})).rejects.toThrow(
+        'At least one job field must be provided',
+      );
 
       expect(mocks.transaction).not.toHaveBeenCalled();
     });
@@ -837,7 +894,7 @@ describe('JobsService', () => {
       );
 
       await expect(
-        service.update(companyId, jobId, userId, {
+        service.update(companyId, jobId, actor, {
           title: 'Updated',
         }),
       ).rejects.toThrow('Archived job cannot be edited');
@@ -851,7 +908,7 @@ describe('JobsService', () => {
       mocks.lockActiveOwnedByPublicId.mockImplementation(async () => false);
 
       await expect(
-        service.update(companyId, jobId, userId, {
+        service.update(companyId, jobId, actor, {
           title: 'Updated',
         }),
       ).rejects.toBeInstanceOf(NotFoundException);
@@ -885,7 +942,7 @@ describe('JobsService', () => {
         skills: [skill()],
       }));
 
-      const result = await service.publish(companyId, jobId, userId);
+      const result = await service.publish(companyId, jobId, actor);
 
       expect(mocks.publishDraft).toHaveBeenCalledWith(
         draft.id,
@@ -935,7 +992,7 @@ describe('JobsService', () => {
         skills: [],
       }));
 
-      await service.publish(companyId, jobId, userId);
+      await service.publish(companyId, jobId, actor);
 
       expect(mocks.publishJob).toHaveBeenCalledWith(
         jobId,
@@ -954,7 +1011,7 @@ describe('JobsService', () => {
       );
       mocks.findLatestDraftByJobId.mockImplementation(async () => null);
 
-      await expect(service.publish(companyId, jobId, userId)).rejects.toThrow(
+      await expect(service.publish(companyId, jobId, actor)).rejects.toThrow(
         'Job has no draft version to publish',
       );
 
@@ -972,11 +1029,26 @@ describe('JobsService', () => {
       mocks.findLatestDraftByJobId.mockImplementation(async () => draft);
       mocks.findLatestByJobId.mockImplementation(async () => draft);
 
-      await expect(service.publish(companyId, jobId, userId)).rejects.toThrow(
+      await expect(service.publish(companyId, jobId, actor)).rejects.toThrow(
         'applicationDeadline must be in the future before publishing',
       );
 
       expect(mocks.publishDraft).not.toHaveBeenCalled();
+      expect(mocks.publishJob).not.toHaveBeenCalled();
+    });
+
+    it('rejects publishing a SUSPENDED job', async () => {
+      const { service, mocks } = createMocks();
+
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
+        job({ status: 'SUSPENDED' }),
+      );
+
+      await expect(service.publish(companyId, jobId, actor)).rejects.toThrow(
+        'Suspended job cannot be published',
+      );
+
+      expect(mocks.findLatestDraftByJobId).not.toHaveBeenCalled();
       expect(mocks.publishJob).not.toHaveBeenCalled();
     });
 
@@ -987,7 +1059,7 @@ describe('JobsService', () => {
         job({ status: 'CLOSED' }),
       );
 
-      await expect(service.publish(companyId, jobId, userId)).rejects.toThrow(
+      await expect(service.publish(companyId, jobId, actor)).rejects.toThrow(
         'Closed job must be reopened before publishing',
       );
 
@@ -1001,7 +1073,7 @@ describe('JobsService', () => {
         job({ status: 'ARCHIVED' }),
       );
 
-      await expect(service.publish(companyId, jobId, userId)).rejects.toThrow(
+      await expect(service.publish(companyId, jobId, actor)).rejects.toThrow(
         'Archived job cannot be published',
       );
 
@@ -1021,7 +1093,7 @@ describe('JobsService', () => {
           job({ status: 'PAUSED', currentPublishedVersionId: version().id }),
         );
 
-      const result = await service.pause(companyId, jobId, userId);
+      const result = await service.pause(companyId, jobId, actor);
 
       expect(mocks.pausePublished).toHaveBeenCalledWith(
         jobId,
@@ -1037,7 +1109,7 @@ describe('JobsService', () => {
         job({ status: 'DRAFT' }),
       );
 
-      await expect(service.pause(companyId, jobId, userId)).rejects.toThrow(
+      await expect(service.pause(companyId, jobId, actor)).rejects.toThrow(
         'Only a published job can be paused',
       );
 
@@ -1056,7 +1128,7 @@ describe('JobsService', () => {
           }),
         );
 
-      const result = await service.close(companyId, jobId, userId);
+      const result = await service.close(companyId, jobId, actor);
 
       expect(mocks.closePublishedOrPaused).toHaveBeenCalledWith(
         jobId,
@@ -1075,7 +1147,7 @@ describe('JobsService', () => {
           job({ status: 'CLOSED', closedAt: new Date() }),
         );
 
-      const result = await service.close(companyId, jobId, userId);
+      const result = await service.close(companyId, jobId, actor);
 
       expect(result.status).toBe('CLOSED');
     });
@@ -1099,7 +1171,7 @@ describe('JobsService', () => {
           }),
         );
 
-      const result = await service.reopen(companyId, jobId, userId);
+      const result = await service.reopen(companyId, jobId, actor);
 
       expect(mocks.reopenPausedOrClosed).toHaveBeenCalledWith(
         jobId,
@@ -1119,7 +1191,7 @@ describe('JobsService', () => {
         }),
       );
 
-      await expect(service.reopen(companyId, jobId, userId)).rejects.toThrow(
+      await expect(service.reopen(companyId, jobId, actor)).rejects.toThrow(
         'Job has no published version to reopen',
       );
 
@@ -1133,7 +1205,7 @@ describe('JobsService', () => {
         .mockImplementationOnce(async () => job({ status: 'DRAFT' }))
         .mockImplementationOnce(async () => job({ status: 'ARCHIVED' }));
 
-      const result = await service.archive(companyId, jobId, userId);
+      const result = await service.archive(companyId, jobId, actor);
 
       expect(mocks.archiveDraftOrClosed).toHaveBeenCalledWith(
         jobId,
@@ -1149,7 +1221,7 @@ describe('JobsService', () => {
         .mockImplementationOnce(async () => job({ status: 'CLOSED' }))
         .mockImplementationOnce(async () => job({ status: 'ARCHIVED' }));
 
-      const result = await service.archive(companyId, jobId, userId);
+      const result = await service.archive(companyId, jobId, actor);
 
       expect(result.status).toBe('ARCHIVED');
     });
@@ -1161,7 +1233,7 @@ describe('JobsService', () => {
         job({ status: 'PUBLISHED' }),
       );
 
-      await expect(service.archive(companyId, jobId, userId)).rejects.toThrow(
+      await expect(service.archive(companyId, jobId, actor)).rejects.toThrow(
         'Only a draft or closed job can be archived',
       );
 
@@ -1175,7 +1247,7 @@ describe('JobsService', () => {
         job({ status: 'DRAFT' }),
       );
 
-      const result = await service.delete(companyId, jobId, userId);
+      const result = await service.delete(companyId, jobId, actor);
 
       expect(mocks.softDeleteDraftClosedOrArchived).toHaveBeenCalledWith(
         jobId,
@@ -1195,7 +1267,7 @@ describe('JobsService', () => {
         job({ status: 'PUBLISHED' }),
       );
 
-      await expect(service.delete(companyId, jobId, userId)).rejects.toThrow(
+      await expect(service.delete(companyId, jobId, actor)).rejects.toThrow(
         'Published or paused job must be closed before deletion',
       );
 
@@ -1209,11 +1281,149 @@ describe('JobsService', () => {
         job({ status: 'PAUSED' }),
       );
 
-      await expect(service.delete(companyId, jobId, userId)).rejects.toThrow(
+      await expect(service.delete(companyId, jobId, actor)).rejects.toThrow(
         'Published or paused job must be closed before deletion',
       );
 
       expect(mocks.softDeleteDraftClosedOrArchived).not.toHaveBeenCalled();
     });
   });
+});
+
+describe('JobsService system-admin company access', () => {
+  it.each(['NONE', 'REVIEWER'] as const)(
+    'creates jobs with real actor attribution and %s membership',
+    async (membershipKind) => {
+      const { service, mocks, tx } = createMocks();
+      mocks.findForAccess.mockResolvedValue(
+        companyForAccess(
+          membershipKind === 'NONE'
+            ? null
+            : membership({ userId: adminActor.id, role: 'REVIEWER' }),
+        ),
+      );
+
+      await service.create(companyId, adminActor, {
+        title: 'Admin draft',
+        description: 'Created without an owner membership.',
+      });
+
+      expect(mocks.findForAccess).toHaveBeenCalledWith(
+        companyId,
+        adminActor.id,
+        tx,
+      );
+      expect(mocks.createJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          companyId: 1n,
+          createdByUserId: adminActor.id,
+        }),
+        tx,
+      );
+      expect(mocks.createVersion).toHaveBeenCalledWith(
+        expect.objectContaining({ createdByUserId: adminActor.id }),
+        tx,
+      );
+    },
+  );
+
+  it('attributes a new draft version to the admin, not the previous creator', async () => {
+    const { service, mocks, tx } = createMocks();
+    mocks.findForAccess.mockResolvedValue(companyForAccess(null));
+    mocks.findLatestByJobId.mockResolvedValue(
+      version({ versionStatus: 'PUBLISHED' }),
+    );
+    mocks.getNextVersionNo.mockResolvedValue(2);
+    mocks.findByIdWithSkills.mockResolvedValue({ ...version(), skills: [] });
+
+    await service.update(companyId, jobId, adminActor, {
+      title: 'Admin revision',
+    });
+
+    expect(mocks.createVersion).toHaveBeenCalledWith(
+      expect.objectContaining({ createdByUserId: adminActor.id, versionNo: 2 }),
+      tx,
+    );
+  });
+
+  it.each([
+    'update',
+    'pause',
+    'close',
+    'reopen',
+    'publish',
+    'archive',
+    'delete',
+  ] as const)(
+    '%s still rejects a child job from another company for admin',
+    async (method) => {
+      const { service, mocks, tx } = createMocks();
+      mocks.findForAccess.mockResolvedValue(companyForAccess(null));
+      mocks.lockActiveOwnedByPublicId.mockResolvedValue(false);
+
+      const operation =
+        method === 'update'
+          ? service.update(companyId, jobId, adminActor, { title: 'Updated' })
+          : service[method](companyId, jobId, adminActor);
+
+      await expect(operation).rejects.toBeInstanceOf(NotFoundException);
+      expect(mocks.lockActiveOwnedByPublicId).toHaveBeenCalledWith(
+        jobId,
+        1n,
+        tx,
+      );
+      expect(mocks.findActiveOwnedByPublicId).not.toHaveBeenCalled();
+      expect(mocks.createVersion).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    'update',
+    'pause',
+    'close',
+    'reopen',
+    'publish',
+    'archive',
+    'delete',
+  ] as const)(
+    '%s still denies ordinary REVIEWER before child lookup',
+    async (method) => {
+      const { service, mocks } = createMocks();
+      mocks.findForAccess.mockResolvedValue(
+        companyForAccess(membership({ role: 'REVIEWER' })),
+      );
+
+      const operation =
+        method === 'update'
+          ? service.update(companyId, jobId, actor, { title: 'Updated' })
+          : service[method](companyId, jobId, actor);
+
+      await expect(operation).rejects.toBeInstanceOf(ForbiddenException);
+      expect(mocks.lockActiveOwnedByPublicId).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['pause', 'DRAFT', 'Only a published job can be paused'],
+    ['close', 'DRAFT', 'Only a published or paused job can be closed'],
+    ['reopen', 'DRAFT', 'Only a paused or closed job can be reopened'],
+    ['publish', 'ARCHIVED', 'Archived job cannot be published'],
+    ['archive', 'PUBLISHED', 'Only a draft or closed job can be archived'],
+    [
+      'delete',
+      'PUBLISHED',
+      'Published or paused job must be closed before deletion',
+    ],
+  ] as const)(
+    '%s preserves lifecycle checks for admin',
+    async (method, status, message) => {
+      const { service, mocks } = createMocks();
+      mocks.findForAccess.mockResolvedValue(companyForAccess(null));
+      mocks.findActiveOwnedByPublicId.mockResolvedValue(job({ status }));
+
+      await expect(
+        service[method](companyId, jobId, adminActor),
+      ).rejects.toThrow(message);
+    },
+  );
 });

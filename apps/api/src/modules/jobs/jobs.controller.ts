@@ -6,12 +6,15 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
+import { joinLines } from '../../common/utils/lines';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { CreateJobDto } from './dto/create-job.dto';
+import { ManagedJobsQueryDto } from './dto/managed-jobs-query.dto';
 import { UpdateJobDto } from './dto/update-job.dto';
 import {
   toJobResponse,
@@ -19,6 +22,7 @@ import {
   toJobVersionWithSkillsResponse,
 } from './mappers/job-response.mapper';
 import { JobsService } from './jobs.service';
+import { toLocationId } from './repositories/job-version-location.include';
 
 @Controller('companies/:companyId/jobs')
 @Auth('RECRUITER')
@@ -31,7 +35,7 @@ export class JobsController {
     @Param('companyId', ParsePublicIdPipe) companyId: string,
     @Body() dto: CreateJobDto,
   ) {
-    const result = await this.jobsService.create(companyId, user.id, dto);
+    const result = await this.jobsService.create(companyId, user, dto);
 
     return {
       id: result.job.publicId,
@@ -47,8 +51,9 @@ export class JobsController {
         summary: result.version.summary,
         description: result.version.description,
         responsibilities: result.version.responsibilities,
-        requirements: result.version.requirements,
-        benefits: result.version.benefits,
+        requirements: joinLines(result.version.requirements),
+        benefits: joinLines(result.version.benefits),
+        softSkills: result.version.softSkills,
         employmentType: result.version.employmentType,
         workplaceType: result.version.workplaceType,
         experienceMinMonths: result.version.experienceMinMonths,
@@ -61,8 +66,10 @@ export class JobsController {
         createdAt: result.version.createdAt,
       },
       locations: result.locations.map((item) => ({
-        id: item.id.toString(),
+        publicId: item.publicId,
+        locationId: toLocationId(item),
         displayName: item.displayName,
+        addressText: item.addressText,
         city: item.city,
         region: item.region,
         countryCode: item.countryCode,
@@ -88,12 +95,7 @@ export class JobsController {
     @Param('jobId', ParsePublicIdPipe) jobId: string,
     @Body() dto: UpdateJobDto,
   ) {
-    const result = await this.jobsService.update(
-      companyId,
-      jobId,
-      user.id,
-      dto,
-    );
+    const result = await this.jobsService.update(companyId, jobId, user, dto);
 
     return {
       id: result.job.publicId,
@@ -110,8 +112,9 @@ export class JobsController {
         summary: result.version.summary,
         description: result.version.description,
         responsibilities: result.version.responsibilities,
-        requirements: result.version.requirements,
-        benefits: result.version.benefits,
+        requirements: joinLines(result.version.requirements),
+        benefits: joinLines(result.version.benefits),
+        softSkills: result.version.softSkills,
         employmentType: result.version.employmentType,
         workplaceType: result.version.workplaceType,
         experienceMinMonths: result.version.experienceMinMonths,
@@ -124,8 +127,10 @@ export class JobsController {
         createdAt: result.version.createdAt,
       },
       locations: result.version.locations.map((item) => ({
-        id: item.id.toString(),
+        publicId: item.publicId,
+        locationId: toLocationId(item),
         displayName: item.displayName,
+        addressText: item.addressText,
         city: item.city,
         region: item.region,
         countryCode: item.countryCode,
@@ -148,7 +153,7 @@ export class JobsController {
     @Param('companyId', ParsePublicIdPipe) companyId: string,
     @Param('jobId', ParsePublicIdPipe) jobId: string,
   ) {
-    const result = await this.jobsService.publish(companyId, jobId, user.id);
+    const result = await this.jobsService.publish(companyId, jobId, user);
 
     return {
       id: result.job.publicId,
@@ -163,7 +168,7 @@ export class JobsController {
         publishedAt: result.version.publishedAt,
         title: result.version.title,
         description: result.version.description,
-        requirements: result.version.requirements,
+        requirements: joinLines(result.version.requirements),
         applicationDeadline: result.version.applicationDeadline,
       },
     };
@@ -175,7 +180,7 @@ export class JobsController {
     @Param('companyId', ParsePublicIdPipe) companyId: string,
     @Param('jobId', ParsePublicIdPipe) jobId: string,
   ) {
-    const result = await this.jobsService.pause(companyId, jobId, user.id);
+    const result = await this.jobsService.pause(companyId, jobId, user);
     return toJobResponse(result, result.currentPublishedVersionPublicId);
   }
 
@@ -185,7 +190,7 @@ export class JobsController {
     @Param('companyId', ParsePublicIdPipe) companyId: string,
     @Param('jobId', ParsePublicIdPipe) jobId: string,
   ) {
-    const result = await this.jobsService.close(companyId, jobId, user.id);
+    const result = await this.jobsService.close(companyId, jobId, user);
     return toJobResponse(result, result.currentPublishedVersionPublicId);
   }
 
@@ -195,7 +200,7 @@ export class JobsController {
     @Param('companyId', ParsePublicIdPipe) companyId: string,
     @Param('jobId', ParsePublicIdPipe) jobId: string,
   ) {
-    const result = await this.jobsService.reopen(companyId, jobId, user.id);
+    const result = await this.jobsService.reopen(companyId, jobId, user);
     return toJobResponse(result, result.currentPublishedVersionPublicId);
   }
 
@@ -203,9 +208,9 @@ export class JobsController {
   async list(
     @CurrentUser() user: AuthenticatedUser,
     @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Query() query: ManagedJobsQueryDto,
   ) {
-    const results = await this.jobsService.listManaged(companyId, user.id);
-
+    const results = await this.jobsService.listManaged(companyId, user, query);
     return results.map((result) => ({
       ...toJobResponse(
         result.job,
@@ -227,7 +232,7 @@ export class JobsController {
     const result = await this.jobsService.getManagedDetail(
       companyId,
       jobId,
-      user.id,
+      user,
     );
 
     return {
@@ -251,7 +256,7 @@ export class JobsController {
     @Param('companyId', ParsePublicIdPipe) companyId: string,
     @Param('jobId', ParsePublicIdPipe) jobId: string,
   ) {
-    const result = await this.jobsService.archive(companyId, jobId, user.id);
+    const result = await this.jobsService.archive(companyId, jobId, user);
     return toJobResponse(result, result.currentPublishedVersionPublicId);
   }
 
@@ -261,6 +266,6 @@ export class JobsController {
     @Param('companyId', ParsePublicIdPipe) companyId: string,
     @Param('jobId', ParsePublicIdPipe) jobId: string,
   ) {
-    return this.jobsService.delete(companyId, jobId, user.id);
+    return this.jobsService.delete(companyId, jobId, user);
   }
 }

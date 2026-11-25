@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '../../../generated/prisma/client';
+import { jobVersionLocationInclude } from './job-version-location.include';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 
 type DbClient = PrismaService | Prisma.TransactionClient;
@@ -10,6 +11,12 @@ export interface CreateJobVersionLocationInput {
   city?: string | null;
   region?: string | null;
   countryCode?: string | null;
+  streetAddress?: string | null;
+  ward?: string | null;
+  postalCode?: string | null;
+  addressText?: string | null;
+  provinceId?: bigint | null;
+  wardId?: bigint | null;
   ordinal: number;
 }
 
@@ -28,6 +35,7 @@ export class JobVersionLocationsRepository {
   findByJobVersionId(jobVersionId: bigint, db: DbClient = this.prisma) {
     return db.jobVersionLocation.findMany({
       where: { jobVersionId },
+      include: jobVersionLocationInclude,
       orderBy: { ordinal: 'asc' },
     });
   }

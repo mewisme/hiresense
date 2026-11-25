@@ -338,5 +338,24 @@ describe('Job DTOs', () => {
 
       expect(result.some((error) => error.property === 'skillId')).toBe(true);
     });
+
+    it('parses repeated and comma-separated industry/skill ids into arrays', async () => {
+      const dto = plainToInstance(PublicJobsQueryDto, {
+        industryId: ['Industry0001', 'Industry0002'],
+        skillId: 'Skill0000001,Skill0000002',
+      });
+      expect(await validate(dto)).toHaveLength(0);
+      expect(dto.industryId).toEqual(['Industry0001', 'Industry0002']);
+      expect(dto.skillId).toEqual(['Skill0000001', 'Skill0000002']);
+    });
+
+    it('rejects invalid ids inside arrays', async () => {
+      const result = await errors(PublicJobsQueryDto, {
+        industryId: ['Industry0001', 'bad'],
+      });
+      expect(result.some((error) => error.property === 'industryId')).toBe(
+        true,
+      );
+    });
   });
 });

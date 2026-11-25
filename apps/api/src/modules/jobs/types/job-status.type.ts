@@ -4,6 +4,7 @@ export const JOB_STATUSES = [
   'PAUSED',
   'CLOSED',
   'ARCHIVED',
+  'SUSPENDED',
 ] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 

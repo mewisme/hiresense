@@ -1,7 +1,12 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
-import { JobCompanyMembershipsRepository } from './repositories/job-company-memberships.repository';
+import { CompanyAccessService } from '../companies/company-access.service';
+import type { CompanyActor } from '../companies/company-access.service';
+import type {
+  CompaniesRepository,
+  CompanyForAccess,
+} from '../companies/repositories/companies.repository';
 import { JobVersionLocationsRepository } from './repositories/job-version-locations.repository';
 import { JobVersionSkillsRepository } from './repositories/job-version-skills.repository';
 import { JobVersionsRepository } from './repositories/job-versions.repository';
@@ -11,16 +16,15 @@ import { JobsService } from './jobs.service';
 interface MockMembership {
   id: string;
   companyId: string;
-  userId: string;
+  userId: bigint;
   role: string;
   status: string;
-  company: { id: string };
 }
 
 interface MockJob {
   id: string;
   companyId: string;
-  createdByUserId: string;
+  createdByUserId: bigint;
   slug: string;
   status: string;
   currentPublishedVersionId: string | null;
@@ -40,7 +44,7 @@ interface MockJobVersion {
   summary: string | null;
   description: string;
   responsibilities: string | null;
-  benefits: string | null;
+  benefits: string[];
   employmentType: string | null;
   workplaceType: string | null;
   experienceMinMonths: number | null;
@@ -49,13 +53,15 @@ interface MockJobVersion {
   salaryMin: null;
   salaryMax: null;
   salaryCurrency: string | null;
-  createdByUserId: string;
+  createdByUserId: bigint;
   publishedAt: Date | null;
   createdAt: Date;
 }
 
 const companyId = '0198c8e8-0000-7000-8000-000000000001';
-const userId = '0198c8e8-0000-7000-8000-000000000002';
+const userId = 2n;
+const actor: CompanyActor = { id: userId, roles: ['RECRUITER'] };
+const adminActor: CompanyActor = { id: 3n, roles: ['ADMIN'] };
 const jobId = '0198c8e8-0000-7000-8000-000000000010';
 const publishedVersionId = '0198c8e8-0000-7000-8000-000000000020';
 const draftVersionId = '0198c8e8-0000-7000-8000-000000000021';
@@ -67,9 +73,21 @@ function membership(overrides: Partial<MockMembership> = {}): MockMembership {
     userId,
     role: 'RECRUITER',
     status: 'ACTIVE',
-    company: { id: companyId },
     ...overrides,
   };
+}
+
+function companyForAccess(
+  member: MockMembership | null = membership(),
+): CompanyForAccess {
+  return {
+    id: 1n,
+    publicId: companyId,
+    status: 'ACTIVE',
+    deletedAt: null,
+    industries: [],
+    memberships: member?.status === 'ACTIVE' ? [member] : [],
+  } as unknown as CompanyForAccess;
 }
 
 function job(overrides: Partial<MockJob> = {}): MockJob {
@@ -99,7 +117,7 @@ function version(overrides: Partial<MockJobVersion> = {}): MockJobVersion {
     summary: null,
     description: 'Description',
     responsibilities: null,
-    benefits: null,
+    benefits: [],
     employmentType: 'FULL_TIME',
     workplaceType: 'HYBRID',
     experienceMinMonths: null,
@@ -116,14 +134,7 @@ function version(overrides: Partial<MockJobVersion> = {}): MockJobVersion {
 }
 
 function createMocks() {
-  const findMembership =
-    jest.fn<
-      (
-        companyId: string,
-        userId: string,
-        db?: unknown,
-      ) => Promise<MockMembership | null>
-    >();
+  const findForAccess = jest.fn<CompaniesRepository['findForAccess']>();
   const findByCompanyId =
     jest.fn<(companyId: string, db?: unknown) => Promise<MockJob[]>>();
   const findActiveOwnedByPublicId =
@@ -156,7 +167,7 @@ function createMocks() {
       ) => Promise<(MockJobVersion & { skills: unknown[] }) | null>
     >();
 
-  findMembership.mockImplementation(async () => membership());
+  findForAccess.mockResolvedValue(companyForAccess());
   findByCompanyId.mockImplementation(async () => [job()]);
   findDraftsByJobIds.mockImplementation(async () => []);
   findByIds.mockImplementation(async () => [version()]);
@@ -186,9 +197,9 @@ function createMocks() {
   const jobVersionSkillsRepository = {} as JobVersionSkillsRepository;
   const jobVersionLocationsRepository = {} as JobVersionLocationsRepository;
 
-  const membershipsRepository = {
-    findByCompanyPublicIdAndUser: findMembership,
-  } as unknown as JobCompanyMembershipsRepository;
+  const companyAccessService = new CompanyAccessService({
+    findForAccess,
+  } as unknown as CompaniesRepository);
 
   const service = new JobsService(
     prisma,
@@ -196,13 +207,13 @@ function createMocks() {
     jobVersionsRepository,
     jobVersionLocationsRepository,
     jobVersionSkillsRepository,
-    membershipsRepository,
+    companyAccessService,
   );
 
   return {
     service,
     mocks: {
-      findMembership,
+      findForAccess,
       findByCompanyId,
       findActiveOwnedByPublicId,
       findDraftsByJobIds,
@@ -219,21 +230,25 @@ describe('JobsService management read', () => {
     it('allows ACTIVE RECRUITER to list company jobs', async () => {
       const { service, mocks } = createMocks();
 
-      const result = await service.listManaged(companyId, userId);
+      const result = await service.listManaged(companyId, actor);
 
-      expect(mocks.findMembership).toHaveBeenCalledWith(companyId, userId);
-      expect(mocks.findByCompanyId).toHaveBeenCalledWith(companyId);
+      expect(mocks.findForAccess).toHaveBeenCalledWith(
+        companyId,
+        actor.id,
+        undefined,
+      );
+      expect(mocks.findByCompanyId).toHaveBeenCalledWith(1n);
       expect(result).toHaveLength(1);
     });
 
     it('allows ACTIVE REVIEWER to list company jobs', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findMembership.mockImplementation(async () =>
-        membership({ role: 'REVIEWER' }),
+      mocks.findForAccess.mockResolvedValue(
+        companyForAccess(membership({ role: 'REVIEWER' })),
       );
 
-      const result = await service.listManaged(companyId, userId);
+      const result = await service.listManaged(companyId, actor);
 
       expect(result).toHaveLength(1);
     });
@@ -241,12 +256,12 @@ describe('JobsService management read', () => {
     it('rejects an inactive membership', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findMembership.mockImplementation(async () =>
-        membership({ status: 'SUSPENDED' }),
+      mocks.findForAccess.mockResolvedValue(
+        companyForAccess(membership({ status: 'SUSPENDED' })),
       );
 
       await expect(
-        service.listManaged(companyId, userId),
+        service.listManaged(companyId, actor),
       ).rejects.toBeInstanceOf(ForbiddenException);
 
       expect(mocks.findByCompanyId).not.toHaveBeenCalled();
@@ -255,10 +270,10 @@ describe('JobsService management read', () => {
     it('rejects a user without membership', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findMembership.mockImplementation(async () => null);
+      mocks.findForAccess.mockResolvedValue(companyForAccess(null));
 
       await expect(
-        service.listManaged(companyId, userId),
+        service.listManaged(companyId, actor),
       ).rejects.toBeInstanceOf(ForbiddenException);
 
       expect(mocks.findByCompanyId).not.toHaveBeenCalled();
@@ -269,7 +284,7 @@ describe('JobsService management read', () => {
 
       mocks.findByCompanyId.mockImplementation(async () => []);
 
-      const result = await service.listManaged(companyId, userId);
+      const result = await service.listManaged(companyId, actor);
 
       expect(result).toEqual([]);
       expect(mocks.findDraftsByJobIds).not.toHaveBeenCalled();
@@ -291,7 +306,7 @@ describe('JobsService management read', () => {
       mocks.findDraftsByJobIds.mockImplementation(async () => [draft]);
       mocks.findByIds.mockImplementation(async () => [published]);
 
-      const result = await service.listManaged(companyId, userId);
+      const result = await service.listManaged(companyId, actor);
 
       expect(result[0]?.currentPublishedVersion?.id).toBe(publishedVersionId);
       expect(result[0]?.currentDraftVersion?.id).toBe(draftVersionId);
@@ -318,7 +333,7 @@ describe('JobsService management read', () => {
         return [version()];
       });
 
-      const result = await service.listManaged(companyId, userId);
+      const result = await service.listManaged(companyId, actor);
 
       expect(result[0]?.currentPublishedVersion?.id).toBe(publishedVersionId);
       expect(result[0]?.currentDraftVersion?.id).toBe(draftVersionId);
@@ -349,7 +364,7 @@ describe('JobsService management read', () => {
         skills: [],
       }));
 
-      const result = await service.getManagedDetail(companyId, jobId, userId);
+      const result = await service.getManagedDetail(companyId, jobId, actor);
 
       expect(result.job.id).toBe(jobId);
       expect(result.versions).toHaveLength(2);
@@ -360,7 +375,7 @@ describe('JobsService management read', () => {
     it('queries the exact currentPublishedVersionId', async () => {
       const { service, mocks } = createMocks();
 
-      await service.getManagedDetail(companyId, jobId, userId);
+      await service.getManagedDetail(companyId, jobId, actor);
 
       expect(mocks.findByJobAndIdWithSkills).toHaveBeenCalledWith(
         jobId,
@@ -379,7 +394,7 @@ describe('JobsService management read', () => {
         }),
       );
 
-      const result = await service.getManagedDetail(companyId, jobId, userId);
+      const result = await service.getManagedDetail(companyId, jobId, actor);
 
       expect(result.currentPublishedVersion).toBeNull();
       expect(mocks.findByJobAndIdWithSkills).not.toHaveBeenCalled();
@@ -391,7 +406,7 @@ describe('JobsService management read', () => {
       mocks.findActiveOwnedByPublicId.mockImplementation(async () => null);
 
       await expect(
-        service.getManagedDetail(companyId, jobId, userId),
+        service.getManagedDetail(companyId, jobId, actor),
       ).rejects.toBeInstanceOf(NotFoundException);
 
       expect(mocks.findByJobId).not.toHaveBeenCalled();
@@ -400,11 +415,11 @@ describe('JobsService management read', () => {
     it('allows ACTIVE REVIEWER to view job detail', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findMembership.mockImplementation(async () =>
-        membership({ role: 'REVIEWER' }),
+      mocks.findForAccess.mockResolvedValue(
+        companyForAccess(membership({ role: 'REVIEWER' })),
       );
 
-      const result = await service.getManagedDetail(companyId, jobId, userId);
+      const result = await service.getManagedDetail(companyId, jobId, actor);
 
       expect(result.job.id).toBe(jobId);
     });
@@ -412,15 +427,63 @@ describe('JobsService management read', () => {
     it('rejects LEFT membership from viewing job detail', async () => {
       const { service, mocks } = createMocks();
 
-      mocks.findMembership.mockImplementation(async () =>
-        membership({ status: 'LEFT' }),
+      mocks.findForAccess.mockResolvedValue(
+        companyForAccess(membership({ status: 'LEFT' })),
       );
 
       await expect(
-        service.getManagedDetail(companyId, jobId, userId),
+        service.getManagedDetail(companyId, jobId, actor),
       ).rejects.toBeInstanceOf(ForbiddenException);
 
       expect(mocks.findActiveOwnedByPublicId).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('JobsService admin management reads', () => {
+  it('lists company jobs without a membership', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findForAccess.mockResolvedValue(companyForAccess(null));
+
+    await expect(
+      service.listManaged(companyId, adminActor),
+    ).resolves.toHaveLength(1);
+
+    expect(mocks.findForAccess).toHaveBeenCalledWith(
+      companyId,
+      adminActor.id,
+      undefined,
+    );
+    expect(mocks.findByCompanyId).toHaveBeenCalledWith(1n);
+  });
+
+  it('reads job versions with admin access despite an existing REVIEWER membership', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findForAccess.mockResolvedValue(
+      companyForAccess(membership({ userId: adminActor.id, role: 'REVIEWER' })),
+    );
+
+    const result = await service.getManagedDetail(companyId, jobId, adminActor);
+
+    expect(result.versions).toHaveLength(1);
+    expect(mocks.findActiveOwnedByPublicId).toHaveBeenCalledWith(jobId, 1n);
+    expect(mocks.findByJobAndIdWithSkills).toHaveBeenCalledWith(
+      jobId,
+      publishedVersionId,
+    );
+  });
+
+  it('does not expose another company job or its versions to admin', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findForAccess.mockResolvedValue(companyForAccess(null));
+    mocks.findActiveOwnedByPublicId.mockResolvedValue(null);
+
+    await expect(
+      service.getManagedDetail(companyId, jobId, adminActor),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(mocks.findActiveOwnedByPublicId).toHaveBeenCalledWith(jobId, 1n);
+    expect(mocks.findByJobId).not.toHaveBeenCalled();
+    expect(mocks.findByJobAndIdWithSkills).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { NotificationPublisher } from '../../notifications/notification.publisher';
+import { OPERATIONAL_NOTIFICATION_CODES } from '../../notifications/notification-event.input';
 import type { Prisma } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 
@@ -28,7 +30,11 @@ export interface FailJobIntelligenceRunInput {
 
 @Injectable()
 export class JobIntelligenceRunsRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional()
+    private readonly notificationPublisher?: NotificationPublisher,
+  ) {}
 
   create(input: CreateJobIntelligenceRunInput, db: DbClient = this.prisma) {
     return db.jobIntelligenceRun.create({
@@ -125,16 +131,46 @@ export class JobIntelligenceRunsRepository {
     input: FailJobIntelligenceRunInput,
     db: DbClient = this.prisma,
   ) {
-    const result = await db.jobIntelligenceRun.updateMany({
-      where: { id, status: { in: ['PENDING', 'PROCESSING'] } },
-      data: {
-        status: 'FAILED',
-        errorCode: input.errorCode,
-        errorMessage: input.errorMessage,
-        completedAt: input.completedAt ?? new Date(),
-      },
-    });
-    return result.count === 1;
+    const execute = async (tx: Prisma.TransactionClient) => {
+      const result = await tx.jobIntelligenceRun.updateMany({
+        where: { id, status: { in: ['PENDING', 'PROCESSING'] } },
+        data: {
+          status: 'FAILED',
+          errorCode: input.errorCode,
+          errorMessage: input.errorMessage,
+          completedAt: input.completedAt ?? new Date(),
+        },
+      });
+      if (
+        result.count === 1 &&
+        OPERATIONAL_NOTIFICATION_CODES[input.errorCode]
+      ) {
+        const run = await tx.jobIntelligenceRun.findUnique({
+          where: { id },
+          select: { publicId: true },
+        });
+        if (run) {
+          await this.notificationPublisher?.recordEvent(
+            {
+              eventKey: `processing-failed/JOB_INTELLIGENCE/${run.publicId}`,
+              type: 'PROCESSING_FAILED',
+              payload: {
+                sourceType: 'JOB_INTELLIGENCE',
+                runPublicId: run.publicId,
+                errorCode: input.errorCode,
+              },
+            },
+            tx,
+          );
+        }
+      }
+      return result.count === 1;
+    };
+
+    if ('$transaction' in db) {
+      return (db as PrismaService).$transaction(execute);
+    }
+    return execute(db as Prisma.TransactionClient);
   }
 
   async markRetryPending(
@@ -166,8 +202,8 @@ export class JobIntelligenceRunsRepository {
   async resetStaleProcessingToPending(
     cutoff: Date,
     db: DbClient = this.prisma,
-  ): Promise<number> {
-    const result = await db.jobIntelligenceRun.updateMany({
+  ): Promise<string[]> {
+    const rows = await db.jobIntelligenceRun.updateManyAndReturn({
       where: {
         status: 'PROCESSING',
         OR: [
@@ -176,8 +212,9 @@ export class JobIntelligenceRunsRepository {
         ],
       },
       data: { status: 'PENDING', startedAt: null, completedAt: null },
+      select: { publicId: true },
     });
-    return result.count;
+    return rows.map((row) => row.publicId);
   }
 
   async findPendingIds(

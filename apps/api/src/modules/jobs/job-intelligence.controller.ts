@@ -27,7 +27,7 @@ export class JobIntelligenceController {
       companyId,
       jobId,
       versionId,
-      user.id,
+      user,
     );
     return {
       ...this.toResponse(result.run),
@@ -48,7 +48,7 @@ export class JobIntelligenceController {
       companyId,
       jobId,
       versionId,
-      user.id,
+      user,
       { force: true },
     );
     return {
@@ -69,7 +69,7 @@ export class JobIntelligenceController {
       companyId,
       jobId,
       versionId,
-      user.id,
+      user,
     );
     return {
       run: result

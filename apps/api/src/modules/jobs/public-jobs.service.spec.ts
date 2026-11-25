@@ -62,7 +62,7 @@ interface MockJobVersion {
   summary: string | null;
   description: string;
   responsibilities: string | null;
-  benefits: string | null;
+  benefits: string[];
   employmentType: string | null;
   workplaceType: string | null;
   experienceMinMonths: number | null;
@@ -83,7 +83,7 @@ interface PublicVersionQuery {
   q?: string;
   companyId?: string;
   industryId?: string;
-  location?: string;
+  locationId?: string;
   employmentType?: string;
   workplaceType?: string;
   skillId?: string;
@@ -162,7 +162,7 @@ function version(overrides: Partial<MockJobVersion> = {}): MockJobVersion {
     summary: 'Backend position',
     description: 'Develop backend services.',
     responsibilities: null,
-    benefits: null,
+    benefits: [],
     employmentType: 'FULL_TIME',
     workplaceType: 'HYBRID',
     experienceMinMonths: 12,
@@ -241,11 +241,11 @@ describe('PublicJobsService', () => {
       await service.list({
         q: 'backend',
         companyId,
-        industryId,
-        location: 'Hanoi',
+        industryId: [industryId],
+        locationId: 'AbCdEfGhIjKl',
         employmentType: 'FULL_TIME',
         workplaceType: 'HYBRID',
-        skillId,
+        skillId: [skillId],
         experienceMinMonths: 13,
         experienceMaxMonths: 24,
         salaryCurrency: 'VND',
@@ -257,11 +257,11 @@ describe('PublicJobsService', () => {
       expect(mocks.findPublicCurrentVersions).toHaveBeenCalledWith({
         q: 'backend',
         companyId,
-        industryId,
-        location: 'Hanoi',
+        industryId: [industryId],
+        locationId: 'AbCdEfGhIjKl',
         employmentType: 'FULL_TIME',
         workplaceType: 'HYBRID',
-        skillId,
+        skillId: [skillId],
         experienceMinMonths: 13,
         experienceMaxMonths: 24,
         salaryCurrency: 'VND',
@@ -274,11 +274,11 @@ describe('PublicJobsService', () => {
       expect(mocks.countPublicCurrentVersions).toHaveBeenCalledWith({
         q: 'backend',
         companyId,
-        industryId,
-        location: 'Hanoi',
+        industryId: [industryId],
+        locationId: 'AbCdEfGhIjKl',
         employmentType: 'FULL_TIME',
         workplaceType: 'HYBRID',
-        skillId,
+        skillId: [skillId],
         experienceMinMonths: 13,
         experienceMaxMonths: 24,
         salaryCurrency: 'VND',

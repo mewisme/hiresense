@@ -14,15 +14,20 @@ describe('Job status types', () => {
         'PAUSED',
         'CLOSED',
         'ARCHIVED',
+        'SUSPENDED',
       ]);
     });
 
-    it.each(['DRAFT', 'PUBLISHED', 'PAUSED', 'CLOSED', 'ARCHIVED'])(
-      'accepts %s as a JobStatus',
-      (status) => {
-        expect(isJobStatus(status)).toBe(true);
-      },
-    );
+    it.each([
+      'DRAFT',
+      'PUBLISHED',
+      'PAUSED',
+      'CLOSED',
+      'ARCHIVED',
+      'SUSPENDED',
+    ])('accepts %s as a JobStatus', (status) => {
+      expect(isJobStatus(status)).toBe(true);
+    });
 
     it.each(['', 'ACTIVE', 'DELETED', 'PUBLISHING', 'draft', 'published'])(
       'rejects %s as a JobStatus',

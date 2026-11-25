@@ -126,4 +126,20 @@ export class CreateJobDto {
   @ValidateNested({ each: true })
   @Type(() => CreateJobSkillDto)
   skills?: CreateJobSkillDto[];
+
+  /** Interpersonal traits (not measurable skill requirements). */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(30)
+  @Transform(({ value }) =>
+    Array.isArray(value)
+      ? value.map((item) =>
+          typeof item === 'string' ? item.trim().replace(/\s+/g, ' ') : item,
+        )
+      : value,
+  )
+  @IsString({ each: true })
+  @MinLength(1, { each: true })
+  @MaxLength(100, { each: true })
+  softSkills?: string[];
 }

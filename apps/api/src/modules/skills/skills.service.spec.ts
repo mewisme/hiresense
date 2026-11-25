@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import type { SkillCategoriesRepository } from './repositories/skill-categories.repository';
 import type { SkillsRepository } from './repositories/skills.repository';
 import { SkillsService } from './skills.service';
@@ -8,9 +8,11 @@ describe('SkillsService', () => {
   function createService(input?: {
     category?: Record<string, unknown> | null;
     skill?: Record<string, unknown> | null;
+    alias?: { id: bigint } | null;
   }) {
     const category = input?.category ?? null;
     const skill = input?.skill ?? null;
+    const alias = input?.alias ?? null;
 
     const skillCategoriesRepository = {
       findAll: jest.fn(async () => []),
@@ -20,6 +22,7 @@ describe('SkillsService', () => {
     const skillsRepository = {
       findByPublicId: jest.fn(async () => skill),
       findByNormalizedName: jest.fn(async () => skill),
+      findAliasByNormalized: jest.fn(async () => alias),
       findAllActive: jest.fn(async () => []),
       findActiveByCategoryPublicId: jest.fn(async () => []),
       create: jest.fn(async (data) => ({
@@ -35,56 +38,6 @@ describe('SkillsService', () => {
       skillsRepository,
     };
   }
-
-  it('should resolve a canonical skill by normalized name', async () => {
-    const { service, skillsRepository } = createService({
-      skill: {
-        id: 'skill-id',
-        name: 'PostgreSQL',
-        normalizedName: 'postgresql',
-        isActive: true,
-        category: null,
-      },
-    });
-
-    const result = await service.resolveCanonicalSkill('  PostgreSQL  ');
-
-    expect(result.normalizedName).toBe('postgresql');
-    expect(skillsRepository.findByNormalizedName).toHaveBeenCalledWith(
-      'postgresql',
-    );
-  });
-
-  it('should reject an unknown canonical skill', async () => {
-    const { service } = createService();
-
-    await expect(
-      service.resolveCanonicalSkill('Unknown Skill'),
-    ).rejects.toThrow(NotFoundException);
-  });
-
-  it('should reject an inactive skill', async () => {
-    const { service } = createService({
-      skill: {
-        id: 'skill-id',
-        name: 'Legacy Skill',
-        normalizedName: 'legacy skill',
-        isActive: false,
-      },
-    });
-
-    await expect(service.resolveCanonicalSkill('Legacy Skill')).rejects.toThrow(
-      NotFoundException,
-    );
-  });
-
-  it('should reject an empty normalized name', async () => {
-    const { service } = createService();
-
-    await expect(service.resolveCanonicalSkill('   ')).rejects.toThrow(
-      BadRequestException,
-    );
-  });
 
   it('should create a canonical skill', async () => {
     const { service, skillsRepository } = createService({
@@ -119,5 +72,14 @@ describe('SkillsService', () => {
         categoryId: 'missing-category-id',
       }),
     ).rejects.toThrow(NotFoundException);
+  });
+
+  it('should refuse a skill name that is already an alias of another skill', async () => {
+    const { service, skillsRepository } = createService({ alias: { id: 1n } });
+
+    await expect(
+      service.createCanonicalSkill({ name: ' AI ' }),
+    ).rejects.toThrow(ConflictException);
+    expect(skillsRepository.create).not.toHaveBeenCalled();
   });
 });

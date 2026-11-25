@@ -1,6 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
+import { joinLines } from '../../../common/utils/lines';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import { HARD_JOB_VERSION_SKILL_WHERE } from '../../skills/skill-kind';
+
+import {
+  publicJobCompanyInclude,
+  publicJobVersionInclude,
+} from './public-job-version.include';
+
+import {
+  jobLocationWhere,
+  jobVersionLocationInclude,
+} from './job-version-location.include';
 
 type DbClient = PrismaService | Prisma.TransactionClient;
 
@@ -11,8 +23,9 @@ export interface CreateJobVersionInput {
   summary?: string | null;
   description: string;
   responsibilities?: string | null;
-  requirements?: string | null;
-  benefits?: string | null;
+  requirements?: string[];
+  benefits?: string[];
+  softSkills?: string[];
   employmentType?: string | null;
   workplaceType?: string | null;
   experienceMinMonths?: number | null;
@@ -30,8 +43,9 @@ export interface UpdateDraftJobVersionInput {
   summary?: string | null;
   description?: string;
   responsibilities?: string | null;
-  requirements?: string | null;
-  benefits?: string | null;
+  requirements?: string[];
+  benefits?: string[];
+  softSkills?: string[];
   employmentType?: string | null;
   workplaceType?: string | null;
   experienceMinMonths?: number | null;
@@ -46,11 +60,11 @@ export interface UpdateDraftJobVersionInput {
 export interface PublicJobVersionsQuery {
   q?: string;
   companyId?: string;
-  industryId?: string;
-  location?: string;
+  industryId?: string[];
+  locationId?: string;
   employmentType?: string;
   workplaceType?: string;
-  skillId?: string;
+  skillId?: string[];
   experienceMinMonths?: number;
   experienceMaxMonths?: number;
   salaryCurrency?: string;
@@ -65,10 +79,53 @@ export interface CandidateRecommendationJobQuery {
   candidateProfileId: bigint;
   employmentType?: string;
   workplaceType?: string;
-  location?: string;
-  industryId?: string;
+  locationId?: string;
+  industryId?: string[];
   now: Date;
   take: number;
+  versionIds?: bigint[];
+}
+
+export type RecommendationCorpusQuery = Omit<
+  CandidateRecommendationJobQuery,
+  'take' | 'versionIds'
+>;
+
+export interface RecommendationCorpusManifestEntry {
+  jobVersionId: string;
+  jobVersionPublicId: string;
+  sourceHash: string;
+  publishedAt: string;
+}
+
+export interface RecommendationCorpusSource {
+  id: bigint;
+  publicId: string;
+  publishedAt: Date | null;
+  title: string;
+  summary: string | null;
+  description: string;
+  responsibilities: string | null;
+  requirements: string | null;
+}
+
+const recommendationCorpusSourceSelect = {
+  id: true,
+  publicId: true,
+  publishedAt: true,
+  title: true,
+  summary: true,
+  description: true,
+  responsibilities: true,
+  requirements: true,
+} satisfies Prisma.JobVersionSelect;
+
+function toRecommendationCorpusSource(
+  row: Prisma.JobVersionGetPayload<{
+    select: typeof recommendationCorpusSourceSelect;
+  }>,
+): RecommendationCorpusSource {
+  return { ...row, requirements: joinLines(row.requirements) };
 }
 
 export interface RelatedPublicJobsQuery {
@@ -132,8 +189,12 @@ export class JobVersionsRepository {
     return db.jobVersion.findUnique({
       where: { id },
       include: {
-        locations: { orderBy: { ordinal: 'asc' } },
+        locations: {
+          orderBy: { ordinal: 'asc' },
+          include: jobVersionLocationInclude,
+        },
         skills: {
+          where: HARD_JOB_VERSION_SKILL_WHERE,
           include: { skill: true },
           orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
         },
@@ -165,8 +226,12 @@ export class JobVersionsRepository {
     return db.jobVersion.findFirst({
       where: { id, jobId },
       include: {
-        locations: { orderBy: { ordinal: 'asc' } },
+        locations: {
+          orderBy: { ordinal: 'asc' },
+          include: jobVersionLocationInclude,
+        },
         skills: {
+          where: HARD_JOB_VERSION_SKILL_WHERE,
           include: { skill: true },
           orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
         },
@@ -178,8 +243,12 @@ export class JobVersionsRepository {
     return db.jobVersion.findFirst({
       where: { jobId, versionStatus: 'DRAFT' },
       include: {
-        locations: { orderBy: { ordinal: 'asc' } },
+        locations: {
+          orderBy: { ordinal: 'asc' },
+          include: jobVersionLocationInclude,
+        },
         skills: {
+          where: HARD_JOB_VERSION_SKILL_WHERE,
           include: { skill: true },
           orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
         },
@@ -198,6 +267,7 @@ export class JobVersionsRepository {
         where: { id: { equals: undefined }, jobId },
         include: {
           skills: {
+            where: HARD_JOB_VERSION_SKILL_WHERE,
             include: { skill: true },
             orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
           },
@@ -215,12 +285,8 @@ export class JobVersionsRepository {
     return db.jobVersion.findMany({
       where: this.createPublicWhere(query),
       include: {
-        job: { include: { company: true } },
-        locations: { orderBy: { ordinal: 'asc' } },
-        skills: {
-          include: { skill: true },
-          orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
-        },
+        ...publicJobVersionInclude,
+        job: { include: publicJobCompanyInclude },
       },
       orderBy:
         query.sort === 'oldest'
@@ -248,13 +314,7 @@ export class JobVersionsRepository {
           { applicationDeadline: { gt: now } },
         ],
       },
-      include: {
-        locations: { orderBy: { ordinal: 'asc' } },
-        skills: {
-          include: { skill: true },
-          orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
-        },
-      },
+      include: publicJobVersionInclude,
     });
   }
 
@@ -321,11 +381,16 @@ export class JobVersionsRepository {
           : {}),
       },
       include: {
-        job: { include: { company: { include: { industries: true } } } },
-        locations: { orderBy: { ordinal: 'asc' } },
-        skills: {
-          include: { skill: true },
-          orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
+        ...publicJobVersionInclude,
+        job: {
+          include: {
+            company: {
+              include: {
+                ...publicJobCompanyInclude.company.include,
+                industries: true,
+              },
+            },
+          },
         },
       },
       orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
@@ -340,10 +405,12 @@ export class JobVersionsRepository {
     return db.jobVersion.findMany({
       where: this.createCandidateRecommendationWhere(query),
       include: {
+        ...publicJobVersionInclude,
         job: {
           include: {
             company: {
               include: {
+                ...publicJobCompanyInclude.company.include,
                 industries: {
                   include: { industry: true },
                   orderBy: { ordinal: 'asc' },
@@ -352,8 +419,8 @@ export class JobVersionsRepository {
             },
           },
         },
-        locations: { orderBy: { ordinal: 'asc' } },
         skills: {
+          where: HARD_JOB_VERSION_SKILL_WHERE,
           include: { skill: true },
           orderBy: [
             { isRequired: 'desc' },
@@ -373,6 +440,114 @@ export class JobVersionsRepository {
   ) {
     return db.jobVersion.count({
       where: this.createCandidateRecommendationWhere(query),
+    });
+  }
+
+  /** Freeze IDs and content hashes from one snapshot, without transferring JD text. */
+  async findRecommendationCorpusManifest(
+    query: RecommendationCorpusQuery,
+  ): Promise<RecommendationCorpusManifestEntry[]> {
+    return this.prisma.$transaction(
+      async (db) => {
+        await db.$executeRaw`SET TRANSACTION READ ONLY`;
+        const eligible = await db.jobVersion.findMany({
+          where: this.createCandidateRecommendationWhere(query),
+          select: { id: true },
+          orderBy: { id: 'asc' },
+        });
+        if (eligible.length === 0) return [];
+        // Static sorted keys and JSON string encoding exactly match recommendationHash.
+        // Never strip whitespace: it is part of the authoritative source strings.
+        const rows = await db.$queryRaw<
+          Array<{
+            jobVersionId: bigint;
+            jobVersionPublicId: string;
+            sourceHash: string;
+            publishedAt: Date;
+          }>
+        >(Prisma.sql`
+          SELECT v.id AS "jobVersionId", v.public_id AS "jobVersionPublicId",
+                 v.published_at AS "publishedAt",
+                 encode(sha256(convert_to(
+                   '{"description":' || COALESCE(to_json(v.description)::text, 'null') ||
+                   ',"requirements":' || COALESCE(to_json(NULLIF(array_to_string(v.requirements, E'\n'), ''))::text, 'null') ||
+                   ',"responsibilities":' || COALESCE(to_json(v.responsibilities)::text, 'null') ||
+                   ',"summary":' || COALESCE(to_json(v.summary)::text, 'null') ||
+                   ',"title":' || COALESCE(to_json(v.title)::text, 'null') || '}',
+                   'UTF8'
+                 )), 'hex') AS "sourceHash"
+          FROM job_versions v
+          WHERE v.id IN (${Prisma.join(eligible.map(({ id }) => id))})
+          ORDER BY v.id ASC
+        `);
+        return rows.map((row) => ({
+          ...row,
+          jobVersionId: row.jobVersionId.toString(),
+          publishedAt: row.publishedAt.toISOString(),
+        }));
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        timeout: 30_000,
+        maxWait: 10_000,
+      },
+    );
+  }
+
+  async findRecommendationCorpusPage(
+    query: RecommendationCorpusQuery,
+    afterId: bigint | null,
+    take = 32,
+    db: DbClient = this.prisma,
+  ): Promise<RecommendationCorpusSource[]> {
+    const rows = await db.jobVersion.findMany({
+      where: {
+        ...this.createCandidateRecommendationWhere(query),
+        ...(afterId === null ? {} : { id: { gt: afterId } }),
+      },
+      select: recommendationCorpusSourceSelect,
+      orderBy: { id: 'asc' },
+      take,
+    });
+    return rows.map(toRecommendationCorpusSource);
+  }
+
+  /** Frozen sources deliberately do not reapply live eligibility during indexing. */
+  async findFrozenRecommendationCorpusPage(
+    versionIds: readonly bigint[],
+    afterId: bigint | null,
+    take = 32,
+    db: DbClient = this.prisma,
+  ): Promise<RecommendationCorpusSource[]> {
+    const rows = await db.jobVersion.findMany({
+      where: {
+        id: {
+          in: [...versionIds],
+          ...(afterId === null ? {} : { gt: afterId }),
+        },
+      },
+      select: recommendationCorpusSourceSelect,
+      orderBy: { id: 'asc' },
+      take,
+    });
+    return rows.map(toRecommendationCorpusSource);
+  }
+
+  findSuccessfulRecommendationIntelligence(
+    sources: readonly { jobVersionId: bigint; sourceHash: string }[],
+    db: DbClient = this.prisma,
+  ) {
+    if (sources.length === 0) return Promise.resolve([]);
+    return db.jobIntelligenceRun.findMany({
+      where: { status: 'SUCCEEDED', OR: [...sources] },
+      select: {
+        jobVersionId: true,
+        status: true,
+        sourceHash: true,
+        rawOutput: true,
+      },
+      orderBy: { id: 'desc' },
+      distinct: ['jobVersionId'],
     });
   }
 
@@ -399,8 +574,9 @@ export class JobVersionsRepository {
         summary: input.summary ?? null,
         description: input.description,
         responsibilities: input.responsibilities ?? null,
-        requirements: input.requirements ?? null,
-        benefits: input.benefits ?? null,
+        requirements: input.requirements ?? [],
+        benefits: input.benefits ?? [],
+        softSkills: input.softSkills ?? [],
         employmentType: input.employmentType ?? null,
         workplaceType: input.workplaceType ?? null,
         experienceMinMonths: input.experienceMinMonths ?? null,
@@ -436,7 +612,6 @@ export class JobVersionsRepository {
   private createPublicWhere(
     query: PublicJobVersionsQuery,
   ): Prisma.JobVersionWhereInput {
-    const location = query.location?.trim();
     return {
       versionStatus: 'PUBLISHED',
       publishedAt: { not: null },
@@ -447,11 +622,14 @@ export class JobVersionsRepository {
           ...(query.companyId ? { publicId: query.companyId } : {}),
           status: 'ACTIVE',
           deletedAt: null,
-          ...(query.industryId
+          ...(query.industryId && query.industryId.length > 0
             ? {
                 industries: {
                   some: {
-                    industry: { publicId: query.industryId, isActive: true },
+                    industry: {
+                      publicId: { in: query.industryId },
+                      isActive: true,
+                    },
                   },
                 },
               }
@@ -492,12 +670,6 @@ export class JobVersionsRepository {
                     },
                   },
                   {
-                    requirements: {
-                      contains: query.q,
-                      mode: 'insensitive' as const,
-                    },
-                  },
-                  {
                     job: {
                       company: {
                         name: {
@@ -511,42 +683,24 @@ export class JobVersionsRepository {
               },
             ]
           : []),
-        ...(location
-          ? [
-              {
-                locations: {
-                  some: {
-                    OR: [
-                      {
-                        displayName: {
-                          contains: location,
-                          mode: 'insensitive' as const,
-                        },
-                      },
-                      {
-                        city: {
-                          contains: location,
-                          mode: 'insensitive' as const,
-                        },
-                      },
-                      {
-                        region: {
-                          contains: location,
-                          mode: 'insensitive' as const,
-                        },
-                      },
-                      { countryCode: { equals: location.toUpperCase() } },
-                    ],
-                  },
-                },
-              },
-            ]
-          : []),
+        ...(query.locationId ? [jobLocationWhere(query.locationId)] : []),
       ],
       ...(query.employmentType ? { employmentType: query.employmentType } : {}),
       ...(query.workplaceType ? { workplaceType: query.workplaceType } : {}),
-      ...(query.skillId
-        ? { skills: { some: { skill: { publicId: query.skillId } } } }
+      ...(query.skillId && query.skillId.length > 0
+        ? {
+            skills: {
+              some: {
+                skill: {
+                  // A retired variant ID filters by its canonical skill.
+                  OR: [
+                    { publicId: { in: query.skillId } },
+                    { variants: { some: { publicId: { in: query.skillId } } } },
+                  ],
+                },
+              },
+            },
+          }
         : {}),
       ...(query.experienceMinMonths !== undefined ||
       query.experienceMaxMonths !== undefined
@@ -569,12 +723,12 @@ export class JobVersionsRepository {
   }
 
   private createCandidateRecommendationWhere(
-    query: CandidateRecommendationJobQuery,
+    query: RecommendationCorpusQuery & { versionIds?: bigint[] },
   ): Prisma.JobVersionWhereInput {
-    const location = query.location?.trim();
     return {
       versionStatus: 'PUBLISHED',
       publishedAt: { not: null },
+      ...(query.versionIds ? { id: { in: query.versionIds } } : {}),
       job: {
         status: 'PUBLISHED',
         deletedAt: null,
@@ -584,11 +738,14 @@ export class JobVersionsRepository {
         company: {
           status: 'ACTIVE',
           deletedAt: null,
-          ...(query.industryId
+          ...(query.industryId && query.industryId.length > 0
             ? {
                 industries: {
                   some: {
-                    industry: { publicId: query.industryId, isActive: true },
+                    industry: {
+                      publicId: { in: query.industryId },
+                      isActive: true,
+                    },
                   },
                 },
               }
@@ -609,37 +766,7 @@ export class JobVersionsRepository {
             { applicationDeadline: { gt: query.now } },
           ],
         },
-        ...(location
-          ? [
-              {
-                locations: {
-                  some: {
-                    OR: [
-                      {
-                        displayName: {
-                          contains: location,
-                          mode: 'insensitive' as const,
-                        },
-                      },
-                      {
-                        city: {
-                          contains: location,
-                          mode: 'insensitive' as const,
-                        },
-                      },
-                      {
-                        region: {
-                          contains: location,
-                          mode: 'insensitive' as const,
-                        },
-                      },
-                      { countryCode: { equals: location.toUpperCase() } },
-                    ],
-                  },
-                },
-              },
-            ]
-          : []),
+        ...(query.locationId ? [jobLocationWhere(query.locationId)] : []),
       ],
       ...(query.employmentType ? { employmentType: query.employmentType } : {}),
       ...(query.workplaceType ? { workplaceType: query.workplaceType } : {}),

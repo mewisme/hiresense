@@ -39,8 +39,8 @@ function version() {
     summary: 'Backend position',
     description: 'Develop backend services.',
     responsibilities: 'Build APIs.',
-    requirements: 'TypeScript is required.',
-    benefits: 'Flexible working.',
+    requirements: ['TypeScript is required.'],
+    benefits: ['Flexible working.'],
     employmentType: 'FULL_TIME',
     workplaceType: 'HYBRID',
     experienceMinMonths: 12,
@@ -61,7 +61,7 @@ function versionWithSkills() {
     ...version(),
     locations: [
       {
-        id: 40n,
+        publicId: 'Location00001',
         jobVersionId: 20n,
         displayName: 'Ho Chi Minh City',
         city: 'Ho Chi Minh City',
@@ -73,7 +73,7 @@ function versionWithSkills() {
     ],
     skills: [
       {
-        id: 30n,
+        publicId: 'JobSkill00001',
         jobVersionId: 20n,
         skillId: 31n,
         importance: 5,
@@ -190,7 +190,7 @@ describe('job-response.mapper', () => {
 
       expect(result?.skills).toEqual([
         {
-          id: '30',
+          publicId: 'JobSkill00001',
           skillId: skillPublicId,
           name: 'NestJS',
           importance: 5,
