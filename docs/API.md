@@ -1,52 +1,140 @@
-# API surface notes — Internship V1
+# HTTP API Reference
 
-Status date: **2026-09-12**
+## Transport & Global Conventions (`apps/api`)
 
-HireSense does not currently ship a generated OpenAPI portal for Internship V1. Use this index plus the Hoppscotch collections under `apps/api/test/hoppscotch/` as the working API reference.
+- **Base URL**: `http://localhost:4000` locally; global prefix `/api` (no Nest URI versioning). Browser clients use same-origin `/api/*` via Next.js `beforeFiles` rewrite.
+- **Validation**: Global `ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true })`.
+- **Error format**: Standard NestJS JSON exception payloads (`{ statusCode, message, error, code? }`), parsed by `ApiError` in `apps/web/src/lib/api-client.ts`.
+- **Correlation**: `x-request-id` accepted (validated) or generated, echoed in responses, and forwarded to FastAPI.
+- **Authentication**:
+  - Browser clients use `HttpOnly; SameSite=Lax` cookies (`hiresense.access` Path `/`, `hiresense.refresh` Path `/api/auth`; `Secure` in production) with `credentials: 'include'`.
+  - Non-browser callers may pass `Authorization: Bearer <token>` (checked before cookies).
+  - Authenticated and `/api/auth*` responses set `Cache-Control: private, no-store`.
+- **CSRF Protection**: Global `BrowserOriginGuard` allows `GET`/`HEAD`/`OPTIONS`; rejects `sec-fetch-site: cross-site`, `origin: null`, unknown `Origin` outside `API_CORS_ALLOWED_ORIGINS`, or missing `Origin` when session cookies are attached.
+- **Rate Limiting**: Valkey-backed named throttler `expensive` (`API_RATE_LIMIT_EXPENSIVE_MAX`, default `10` in prod/Jest, `500` in dev; `API_RATE_LIMIT_EXPENSIVE_TTL_MS`, default `60000ms`), applied selectively via `@RateLimitExpensiveOperation()` (marked **`[RL]`** below).
 
-Base URL (local): `http://localhost:4000`
-Health: `GET /api/health` → `{ "status": "ok" }`
+---
 
-## Auth
+## NestJS Public & Domain Endpoints (`/api/*`)
 
-| Method | Path                 | Notes                      |
-| ------ | -------------------- | -------------------------- |
-| POST   | `/api/auth/register` | Creates user + role        |
-| POST   | `/api/auth/login`    | Issues access/refresh pair |
-| POST   | `/api/auth/refresh`  | Rotates tokens             |
-| POST   | `/api/auth/logout`   | Revokes refresh session    |
-| GET    | `/api/auth/me`       | Current user + roles       |
+### Health, Metrics & Realtime
 
-## Candidate
+| Prefix             | Method & Path                                                                   | Access     | Notes                                                                            |
+| ------------------ | ------------------------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------- |
+| `/api/health`      | `GET /`, `GET /ready`                                                           | Public     | `/ready` verifies PostgreSQL, local AI readiness, and BullMQ/Valkey              |
+| `/api/metrics`     | `GET /`                                                                         | Public     | Prometheus text format                                                           |
+| `/api/realtime`    | `GET /config`                                                                   | Public     | Reports WebSocket availability (`no-store`)                                      |
+| `/api/realtime`    | `POST /tickets` **`[RL]`**                                                      | `@Auth()`  | Issues 30s one-use WebSocket ticket bound to `Origin` & session                  |
+| `/api/realtime`    | `POST /verification/status` **`[RL]`**, `POST /verification/tickets` **`[RL]`** | Capability | Email-verification wait capability (15m TTL, `no-store`)                         |
+| `/api/realtime/ws` | `WS` upgrade                                                                    | Ticket     | Invalidation hints only (public IDs); see [AUTHORIZATION.md](./AUTHORIZATION.md) |
 
-| Area          | Key paths                                                             |
-| ------------- | --------------------------------------------------------------------- |
-| Profile       | `/api/candidates/me`                                                  |
-| Resumes       | `/api/resumes`, version upload/download routes                        |
-| Parse         | `POST /api/resumes/:resumeId/versions/:versionId/parse-runs`          |
-| Jobs (public) | `GET /api/jobs`, `GET /api/jobs/:jobId`                               |
-| Applications  | `/api/candidates/me/applications` (+ withdraw)                        |
-| Matching read | `GET /api/candidates/me/applications/:applicationId/matching/current` |
+### Auth & Account
 
-## Recruiter
+| Prefix         | Method & Path                                                                  | Access       | Notes                                                                        |
+| -------------- | ------------------------------------------------------------------------------ | ------------ | ---------------------------------------------------------------------------- |
+| `/api/auth`    | `GET /dev-accounts`                                                            | Public (dev) | Disabled (`401`) when `API_DISABLE_DEV_ENDPOINTS=true`                       |
+| `/api/auth`    | `POST /register` **`[RL]`**, `POST /verify-email`, `POST /resend-verification` | Public       | Resend uses Valkey cooldown/quota limits in production                       |
+| `/api/auth`    | `POST /login` **`[RL]`**, `POST /refresh` **`[RL]`**                           | Public       | Refresh rotates token via CAS (`409 AUTH_REFRESH_CONFLICT` on race)          |
+| `/api/auth`    | `GET /me`, `POST /logout`                                                      | `@Auth()`    | Current user, roles, and ordered `workspaces`                                |
+| `/api/account` | `GET /me`, `GET /avatar`, `POST /avatar`                                       | `@Auth()`    | Avatar max 10 MB (JPEG/PNG/WebP magic-byte validated; `no-store`, `nosniff`) |
+| `/api/account` | `POST /recruiter-request`                                                      | `CANDIDATE`  | Request recruiter role & company creation/attachment                         |
 
-| Area                                | Key paths                                                                       |
-| ----------------------------------- | ------------------------------------------------------------------------------- |
-| Profile                             | `/api/recruiters/me`                                                            |
-| Companies                           | `/api/companies`                                                                |
-| Jobs                                | `/api/companies/:companyId/jobs` (+ publish/pause/close/reopen)                 |
-| Applicants                          | `/api/companies/:companyId/jobs/:jobId/applications`                            |
-| Application detail / resume / stage | `/api/companies/:companyId/applications/:applicationId` (+ `/resume`, `/stage`) |
-| Matching                            | `POST/GET .../matching/runs`, `GET .../matching/current`                        |
+### Public Discovery, Companies, Locations & Taxonomy
 
-## Matching trigger rule
+| Prefix                  | Method & Path                                                              | Access    | Notes                                                 |
+| ----------------------- | -------------------------------------------------------------------------- | --------- | ----------------------------------------------------- |
+| `/api/jobs`             | `GET /`, `GET /:jobId`, `GET /:jobId/related`                              | Public    | Published jobs from `ACTIVE` companies only           |
+| `/api/discovery`        | `GET /job-facets`                                                          | Public    | Cross-filtered discovery facets (`max-age=300`, ETag) |
+| `/api/public/companies` | `GET /`, `GET /:companyId`, `GET /:companyId/logo`, `GET /:companyId/jobs` | Public    | `ACTIVE` companies only                               |
+| `/api/public/locations` | `GET /tree`                                                                | Public    | Vietnam province/ward tree (`max-age=3600`)           |
+| `/api/skills`           | `GET /`, `GET /:skillId`                                                   | `@Auth()` | Active canonical skill catalog                        |
+| `/api/skills`           | `POST /`                                                                   | `ADMIN`   | Create canonical skill                                |
+| `/api/skill-categories` | `GET /`                                                                    | `@Auth()` | Active skill categories                               |
 
-Creating an application does **not** start analysis. Recruiters must call:
+### Candidate Surface
 
-```text
-POST /api/companies/:companyId/applications/:applicationId/matching/runs
-```
+| Prefix                                                      | Method & Path                                                                                                                                                                    | Access       | Notes                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/api/candidates`                                           | `GET /me`, `POST /me`, `PATCH /me`                                                                                                                                               | `CANDIDATE`  | Personal candidate profile                                                                                                                                                                                                                                                                                                                           |
+| `/api/candidates/me/saved-jobs`                             | `GET /`, `GET /:jobId`, `PUT /:jobId`, `DELETE /:jobId`                                                                                                                          | `CANDIDATE`  | Saved jobs bookmarking                                                                                                                                                                                                                                                                                                                               |
+| `/api/resumes`                                              | `POST /`, `POST /:resumeId/versions`, `GET /`, `GET /:resumeId`, `PATCH /:resumeId/default`, `PATCH /:resumeId/name`, `DELETE /:resumeId`                                        | `CANDIDATE`  | PDF max 10 MB (`.pdf`, `%PDF-`); soft delete; optional upload `name`; `PATCH name` body `{ name: string \| null }` (`null` = automatic); responses carry `name` (effective), `suggestedName`, `nameIsCustom`                                                                                                                                         |
+| `/api/resumes`                                              | `GET /:resumeId/download`, `GET /:resumeId/versions/:versionId/download`, `GET`/`POST /:resumeId/versions/:versionId/preview`, `POST /:resumeId/versions/:versionId/preview-url` | `CANDIDATE`  | Own resume bytes & preview URL generation                                                                                                                                                                                                                                                                                                            |
+| `/api/resumes`                                              | `GET /:resumeId/versions/:versionId/preview-stream?token=...`                                                                                                                    | Signed token | Short-lived 300s `typ: 'preview'` JWT bound to candidate/resume/version                                                                                                                                                                                                                                                                              |
+| `/api/resumes`                                              | `POST /:resumeId/versions/:versionId/parse-runs` **`[RL]`**, `POST .../parse-runs/reparse` **`[RL]`**, `GET .../parse-runs/latest`                                               | `CANDIDATE`  | Enqueue/read CV parsing (`resume-parser-v4.0`)                                                                                                                                                                                                                                                                                                       |
+| `/api/resumes`                                              | `GET /:resumeId/versions/:versionId/profile`, `PUT /:resumeId/versions/:versionId/profile/corrections`                                                                           | `CANDIDATE`  | Full `ResumeProfile` (`profile-1`) + candidate-editable overlay                                                                                                                                                                                                                                                                                      |
+| `/api/jobs`                                                 | `POST /:jobId/applications`                                                                                                                                                      | `CANDIDATE`  | Submit application (pins job version, resume version, parse run)                                                                                                                                                                                                                                                                                     |
+| `/api/candidates/me/applications`                           | `GET /`, `GET /filter-options`, `GET /:applicationId`, `POST /:applicationId/withdraw`                                                                                           | `CANDIDATE`  | Own applications                                                                                                                                                                                                                                                                                                                                     |
+| `/api/candidates/me/applications/:applicationId/matching`   | `GET /current`, `POST /requests` **`[RL]`** (`202`)                                                                                                                              | `CANDIDATE`  | Diagnostics-free match view and analysis request                                                                                                                                                                                                                                                                                                     |
+| `/api/candidates/me/applications/:applicationId/interviews` | `GET /`, `POST /:interviewId/confirm`                                                                                                                                            | `CANDIDATE`  | Own interviews (recruiter-only notes omitted)                                                                                                                                                                                                                                                                                                        |
+| `/api/candidates/me/applications/:applicationId/activity`   | `GET /`                                                                                                                                                                          | `CANDIDATE`  | Application timeline                                                                                                                                                                                                                                                                                                                                 |
+| `/api/candidates/me/job-recommendations`                    | `POST /runs` **`[RL]`**, `GET /runs/:runId`, `GET /runs/:runId/items`                                                                                                            | `CANDIDATE`  | Grounded recommendations (`page >= 1`, `limit 1..50`, default `20`)                                                                                                                                                                                                                                                                                  |
+| `/api/candidates/me/jobs`                                   | `GET /` (public filters + `page`/`limit`; no `sort`), `POST /search-signals` **`[RL]`** (`204`), `GET`/`PATCH /preferences`, `DELETE /history` (`204`)                           | `CANDIDATE`  | Personalized `/jobs` relevance over the full filtered set (profile, every current CV, 90-day normalized search interest, saved jobs, applications); no LLM/embedding call, no recommendation run; all responses `private, no-store`; items add `personalization.reasons`, list adds `personalization{status,activityLearningEnabled,pendingCvCount}` |
 
-## Collections
+### Recruiter & Company Surface
 
-Import JSON files from `apps/api/test/hoppscotch/` for auth, profiles, companies, jobs, resumes, parsing, applications, and access-regression flows.
+All company routes check `CompanyAccessService` (see [AUTHORIZATION.md](./AUTHORIZATION.md)).
+
+| Prefix                                                                        | Method & Path                                                                                                                                                                                                                                                                                                       | Access                                | Notes                                                                     |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------- |
+| `/api/recruiters`                                                             | `GET /me`, `POST /me`, `PATCH /me`                                                                                                                                                                                                                                                                                  | `RECRUITER`                           | Recruiter profile                                                         |
+| `/api/companies`                                                              | `POST /`, `GET /me`, `GET /:companyId`, `PATCH /:companyId`                                                                                                                                                                                                                                                         | `RECRUITER`, `ADMIN`                  | Company creation & profile management                                     |
+| `/api/companies/:companyId/jobs`                                              | `GET /`, `GET /:jobId`                                                                                                                                                                                                                                                                                              | `RECRUITER` (`VIEW`)                  | Includes `REVIEWER`                                                       |
+| `/api/companies/:companyId/jobs`                                              | `POST /`, `PATCH /:jobId`, `POST /:jobId/{publish,pause,close,reopen,archive}`, `DELETE /:jobId`                                                                                                                                                                                                                    | `RECRUITER` (`MANAGE`)                | `OWNER`/`ADMIN`/`RECRUITER` only                                          |
+| `/api/companies/:companyId/jobs/:jobId/versions/:versionId/intelligence-runs` | `POST /` **`[RL]`**, `POST /rerun` **`[RL]`**, `GET /latest`                                                                                                                                                                                                                                                        | `RECRUITER` (`MANAGE`)                | Job intelligence (`job-intelligence-v2.0`)                                |
+| `/api/recruiter/applications`                                                 | `GET /`, `GET /filter-options`                                                                                                                                                                                                                                                                                      | `RECRUITER` (`VIEW`)                  | Cross-company recruiter inbox                                             |
+| `/api/companies/:companyId`                                                   | `GET /recruitment-stages`, `POST /applications/:applicationId/view`, `GET /applications/:applicationId`, `GET /applications/:applicationId/resume`, `GET /applications/:applicationId/resume/profile`, `GET /applications/:applicationId/resume/analysis`, `GET`/`POST /applications/:applicationId/resume/preview` | `RECRUITER` (`VIEW`)                  | Resume/profile reads log `CV_VIEWED` audit and return `private, no-store` |
+| `/api/companies/:companyId`                                                   | `POST /applications/:applicationId/resume/analysis` **`[RL]`**, `POST .../resume/analysis/adopt-latest` **`[RL]`**, `PATCH /applications/:applicationId/stage`                                                                                                                                                      | `RECRUITER` (`MANAGE`)                | Analysis request/adopt audited; stage transitions validated               |
+| `/api/companies/:companyId/applications/:applicationId/matching`              | `POST /runs` **`[RL]`**, `POST /semantic-runs` **`[RL]`**, `POST /hybrid-runs` **`[RL]`** (all `202`), `GET /current`, `GET /runs/:matchRunId`                                                                                                                                                                      | `RECRUITER` (`VIEW`)                  | Diagnostics-free (`includeDiagnostics: false`)                            |
+| `/api/companies/:companyId/applications/:applicationId/interviews`            | `GET /`, `POST /`, `PATCH /:interviewId`, `POST /:interviewId/cancel`                                                                                                                                                                                                                                               | `RECRUITER` (`OWNER/ADMIN/RECRUITER`) | `REVIEWER` read-only (GET); writes need OWNER/ADMIN/RECRUITER             |
+| `/api/companies/:companyId/applications/:applicationId/activity`              | `GET /`                                                                                                                                                                                                                                                                                                             | `RECRUITER` (`OWNER/ADMIN/RECRUITER`) | Recruiter activity timeline                                               |
+| `/api/companies/:companyId/analytics`                                         | `GET /?days=7                                                                                                                                                                                                                                                                                                       | 30                                    | 90&timezone=<IANA>`                                                       | `RECRUITER` (any active member / `ADMIN`) | Aggregate-only, uncached, `matching-hybrid-v3` |
+
+### Notifications Surface
+
+| Prefix               | Method & Path                                                                                                                                                                                                                         | Access                                | Notes                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- | ----------------------------------------------- |
+| `/api/notifications` | `GET /`, `POST /read-all`, `POST /:notificationId/read`, `GET /preferences`, `PUT /preferences`, `PATCH /locale`, `GET /push-config`, `POST /push-subscriptions`, `GET /push-subscriptions/current`, `DELETE /push-subscriptions/:id` | `CANDIDATE` (all roles via hierarchy) | Workspace-scoped via `NotificationAccessPolicy` |
+
+### Admin Surface (`@Auth('ADMIN')`)
+
+| Prefix       | Method & Path                                                                                                            | Notes                                                                                         |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `/api/admin` | `GET /overview`                                                                                                          | User/company/job status counts, active pipelines, failed AI runs                              |
+| `/api/admin` | `GET /users`, `PATCH /users/:userId/status`                                                                              | Enable/disable with confirmation + 3–500 char reason + audit + session revoke                 |
+| `/api/admin` | `GET /recruiters`, `GET /recruiter-requests`, `PATCH /recruiter-requests/:requestId`                                     | Eligible recruiter picker; approve/reject requests with atomic audit                          |
+| `/api/admin` | `GET /companies`, `GET /companies/:companyId`, `PATCH /companies/:companyId/status`, `PATCH /companies/:companyId/owner` | Suspend/reactivate; explicit `ASSIGN_OWNER`/`TRANSFER_OWNER` with `expectedOwnerUserIds` CAS  |
+| `/api/admin` | `GET /jobs`, `PATCH /jobs/:jobId/status`                                                                                 | `SUSPEND`, `CLOSE`, `REINSTATE`                                                               |
+| `/api/admin` | `GET /applications`, `GET /applications/filter-options`                                                                  | Supports `idleDays` (1–90, default 7) and `staleOnly`                                         |
+| `/api/admin` | `GET /ai-runs`, `POST /ai-runs/:type/:runId/retry`                                                                       | Retry `FAILED` `RESUME_PARSE`/`JOB_INTELLIGENCE`/`APPLICATION_MATCH` runs with reason + audit |
+| `/api/admin` | `GET /notifications/operations`                                                                                          | Delivery/processing summaries & channel capabilities (no secrets/endpoints)                   |
+| `/api/admin` | `GET /audit-events`                                                                                                      | Filterable by `action`, `actorId`, `entityType`, `from`, `to`                                 |
+
+---
+
+## FastAPI AI Service Endpoints (`apps/ai`, Internal Only)
+
+Called exclusively by NestJS API/worker via `AiClientService` using `Authorization: Bearer <AI_SERVICE_API_KEY>`. All routes except `GET /health` require `require_service_auth`. OpenAPI routes (`/docs`, `/redoc`, `/openapi.json`) are disabled when `API_DISABLE_DEV_ENDPOINTS=true`. There are no `/v1` or recruitment-domain routes in `apps/ai`.
+
+| Method & Path                                    | Auth   | Purpose                                                                                                                  |
+| ------------------------------------------------ | ------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `GET /health`                                    | None   | Process liveness (`{"status":"ok"}`)                                                                                     |
+| `GET /ready?capabilities=pdf,llm,ocr,embeddings` | Bearer | Checks enabled runtimes (or exact requested CSV; `422` on unknown, `503` on disabled/loading/failed)                     |
+| `GET /metrics`                                   | Bearer | Prometheus metrics (`include_in_schema=False`)                                                                           |
+| `GET /v2/limits`                                 | Bearer | Service-owned LLM & OCR technical budgets                                                                                |
+| `GET /v2/inference/profile?initialize=false`     | Bearer | Local LLM state (`DISABLED\|UNINITIALIZED\|LOADING\|READY\|FAILED`), fingerprint, loaded identity                        |
+| `POST /v2/inference/token-count`                 | Bearer | Exact prompt token count via chat template + `assistantPrefix` (no generation slot held)                                 |
+| `POST /v2/inference/generate`                    | Bearer | Constrained local generation (`messages`, `assistantPrefix?`, `jsonSchema?`, `maxNewTokens`, `temperature`, `timeoutMs`) |
+| `POST /v2/tools/pdf/extract-native`              | Bearer | Raw native per-page text, links, and `hasImages` via PyMuPDF child process (no OCR/rasters)                              |
+| `POST /v2/tools/pdf/image-manifest`              | Bearer | Lists all embedded images per page + pixel-budget gate (`AI_OCR_MAX_*_PIXELS`)                                           |
+| `POST /v2/tools/pdf/image`                       | Bearer | Extracts single embedded image (`page`, `imageIndex`) as lossless RGB `image/png`                                        |
+| `POST /v2/tools/ocr/pdf`                         | Bearer | Local OCR (`imageSelection=all                                                                                           | largest`) mapped to absolute 1-based PDF pages |
+| `GET /v2/embeddings/profile?initialize=false`    | Bearer | Loaded/configured embedding profile identity                                                                             |
+| `POST /v2/embeddings`                            | Bearer | Embeds 1..128 texts (`task`: `generic` \| `retrieval_query` \| `retrieval_document`)                                     |
+
+## Worker Internal Endpoints (`apps/api/src/worker.ts`, Port `4100`)
+
+| Method & Path       | Purpose                                                                                                        |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `GET /health`       | Worker process liveness                                                                                        |
+| `GET /health/ready` | Checks PostgreSQL, `AiInferenceService`, `AsyncJobQueueService`, and `NotificationQueueService` (when enabled) |
+| `GET /metrics`      | Worker & queue Prometheus metrics                                                                              |

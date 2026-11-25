@@ -1,74 +1,85 @@
-# HireSense architecture (as-built Internship V1)
+# Architecture
 
-Status date: **2026-09-12**
+HireSense is an AI-assisted recruitment platform for candidate CVs/applications, recruiter company/job management, explainable CV–JD matching, grounded job recommendations, interviews, notifications, and company analytics. AI outputs are supporting evidence only, never automated hiring decisions.
 
-This document describes the **implemented** Internship V1 architecture. Do not treat empty directories or reserved schema fields as completed Phase II features.
-
-## Runtime topology
+## Runtime Topology
 
 ```text
-Browser (Next.js web :3000)
-  -> NestJS API (:4000)
-       -> PostgreSQL 18
-       -> file storage abstraction (Discord chunk provider)
-       -> FastAPI AI service (:8000)
-            -> PDF text extraction
-            -> skill / experience / education extraction
+Browser (Next.js App Router, :3000)
+  ├── Same-origin /api/* rewrite ──► NestJS API (:4000)
+  ├── WebSocket /api/realtime/ws ──► NestJS Realtime Hub (:4000, opt-in)
+  └── Service Worker (/sw.js)    ◄── Web Push (VAPID, opt-in)
+
+NestJS API (:4000) & Dedicated Worker (:4100 health/metrics)
+  ├── PostgreSQL 18 + pgvector (:5432)  ── canonical state, versioned runs, vectors
+  ├── Valkey 9 (:6379)                  ── BullMQ queues, throttling, realtime pub/sub
+  ├── Object Storage                    ── Cloudflare R2 (prod) or local SEED disk
+  ├── Remote AI Providers (optional)    ── OpenAI-compatible, Anthropic, HTTP OCR
+  ├── Resend (optional)                 ── transactional verification & notification emails
+  └── FastAPI AI Service (:8000)        ── stateless local LLM, local OCR, PyMuPDF, local embeddings
 ```
 
-`apps/ai/app/embeddings/` and `apps/ai/app/matching/` are empty placeholders. Semantic matching is **not** part of V1.
+### Ownership Boundaries
 
-## Monorepo layout
+- **Web (`apps/web`)**: UI, server-side public data fetching, i18n (`vi` default, `en`), same-origin `/api/*` proxying via Next.js `beforeFiles` rewrites. Never touches PostgreSQL, Valkey, storage, or FastAPI directly.
+- **API (`apps/api/src/main.ts`)**: Authorization, business rules, transactions, canonical persistence, realtime WebSocket gateway, and enqueueing async workloads.
+- **Worker (`apps/api/src/worker.ts`)**: Executes BullMQ workloads (`ai-workloads` and `notifications-v1`), runs periodic PostgreSQL reconciliation, sweeps orphaned resume-profile objects, and exposes internal health/metrics on port `4100`.
+- **AI Service (`apps/ai/app/main.py`)**: Stateless, business-agnostic FastAPI service for **local** model inference (`/v2/inference/*`), PyMuPDF PDF/OCR tools (`/v2/tools/*`), and local embeddings (`/v2/embeddings*`). All recruitment prompts, schemas, rule/dictionary extraction, grounding, matching, recommendations, and remote API provider calls (`BACKEND_AI_*`) live in NestJS (`apps/api`).
+- **PostgreSQL + pgvector**: Single source of truth for application state, immutable versions, AI runs, and persisted 1024-d embeddings.
+- **Valkey**: Recoverable delivery and coordination layer (BullMQ queues, rate-limit counters, realtime pub/sub and one-use tickets). Never canonical storage.
 
-| Path                                          | Role                                             |
-| --------------------------------------------- | ------------------------------------------------ |
-| `apps/web`                                    | Next.js 16 App Router UI (Candidate + Recruiter) |
-| `apps/api`                                    | NestJS 11 API + Prisma 7                         |
-| `apps/ai`                                     | FastAPI parsing service                          |
-| `packages/ui`                                 | Shared shadcn/Base UI primitives                 |
-| `packages/types`                              | Shared TypeScript contracts                      |
-| `packages/eslint-config`, `packages/tsconfig` | Shared tooling                                   |
-
-## Domain modules (API)
-
-Auth/RBAC, users, candidates, recruiters, companies/memberships, skills, files, resumes/versions, resume parsing, jobs/versions, applications/stages, matching.
-
-There is **no** dedicated admin module in V1. Role code `ADMIN` exists in the auth type system for future use but is outside acceptance scope.
-
-## Versioning and reproducibility
-
-- Jobs: `Job` + immutable published `JobVersion`
-- Resumes: independent `Resume` rows, each with `ResumeVersion` history
-- Applications snapshot both `jobVersionId` and `resumeVersionId`
-- Parse/match runs store `AiPipelineVersion` metadata
-- Match components and per-skill evidence persist separately
-
-## Matching V1
-
-Deterministic baseline pipeline `matching-baseline-v1`:
+## Monorepo Layout
 
 ```text
-FinalScore = Skill 60% + Experience 25% + Education 15%
+apps/
+├── web/                  # Next.js 16 (App Router), React 19, Tailwind CSS 4, next-intl, nuqs
+├── api/                  # NestJS 11 API + standalone BullMQ worker + Prisma 7
+└── ai/                   # FastAPI + Python 3.14 (uv) local inference, PDF/OCR tools, embeddings
+packages/
+├── types/                # Shared TypeScript HTTP/domain contracts (@hiresense/types)
+├── ui/                   # Base UI + shadcn (base-nova) + Tailwind v4 primitives (@hiresense/ui)
+├── tsconfig/             # Shared TypeScript configs (base, nestjs, nextjs, react-library)
+└── eslint-config/        # Shared ESLint 9 flat configs (base, nest, next)
+scripts/                  # Scoped env launcher, config.yml schema, compose/pin/backup validators
+deploy/                   # Prometheus scrape/alert rules and Grafana provisioning/dashboard
 ```
 
-Trigger: recruiter `POST .../matching/runs` only. Apply does not auto-run matching.
+## NestJS Backend Layering (`apps/api`)
 
-Scores are review signals. Stage transitions remain human decisions.
+```text
+Controller (transport, DTO validation, response mapping)
+  └──► Service (authorization checks, business logic, $transaction boundaries)
+         ├──► Repository (Prisma queries accepting PrismaService | Prisma.TransactionClient)
+         ├──► Infrastructure (StorageService, AsyncJobQueueService, AiInferenceService, EmailService, RealtimePublisher)
+         └──► Cross-module domain services (CompanyAccessService, AuditService, NotificationPublisher)
+```
 
-Details: [`MATCHING_V1.md`](./MATCHING_V1.md).
+### Modules (`apps/api/src/`)
 
-## UI shell
+- **Infrastructure (`src/infrastructure/`)**: `database` (`PrismaService` with `@prisma/adapter-pg`), `storage` (`StorageService`, `SeedStorageProvider`, `R2StorageProvider`), `queue` (`AsyncJobQueueService`, `NotificationQueueService`), `ai` (`AiInferenceService`, `AiClientService`, remote OpenAI-compatible/Anthropic/HTTP-OCR providers), `embeddings` (`EmbeddingPersistenceService`, `EmbeddingRepository`), `email` (`EmailService` via Resend; React Email templates/renderer, see [EMAILS.md](./EMAILS.md)), `metrics` (`MetricsService` Prometheus registry), `realtime` (`RealtimeGatewayModule`, `RealtimeCoreModule`, `RealtimeController`, `RealtimeHub`, `ValkeyRealtimeBus`).
+- **Domain modules (`src/modules/`, 22 total)**: `account`, `admin`, `ai-run-recovery`, `analytics`, `applications`, `audit`, `auth`, `candidates`, `companies`, `files`, `interviews`, `jobs`, `locations`, `matching`, `notifications`, `recommendations`, `recruiters`, `resume-parsing`, `resume-profiles`, `resumes`, `skills`, `users`.
+- **Worker (`src/worker/`)**: `WorkerModule`, `AiJobProcessor`, `QueueReconcilerService`, `QueueMetricsService`, `NotificationProcessor`, `WorkerHealthServer`.
 
-Candidate and Recruiter share `AppShell` (sidebar + sticky header + breadcrumbs). Desktop presentation is frozen by [`WEB_UI_DESKTOP_CHECKPOINT.md`](./WEB_UI_DESKTOP_CHECKPOINT.md).
+### Architectural Invariants
 
-## Storage
+1. **IDs and serialization**: Internal PKs/FKs are PostgreSQL `BIGINT`; public APIs expose 12-char `publicId` strings (`generate_public_id()`). There is no global `BigInt` JSON serializer — mappers explicitly convert `bigint` and Prisma `Decimal` values.
+2. **Versioned immutable snapshots**: Published `JobVersion` rows are immutable. Applications pin `jobVersionId`, `resumeVersionId`, and `resumeParseRunId` so later edits or reparses never silently rewrite submitted application snapshots.
+3. **Append-first AI runs**: Parse, job-intelligence, matching, and recommendation runs follow `PENDING → PROCESSING → SUCCEEDED | FAILED`. Workers fence execution with a UUID `claimToken` and periodic `heartbeatAt`. Current pointers advance only on compatible success.
+4. **Separated file metadata and bytes**: `FileObject` rows record `storageProvider` (`R2` or `SEED`), bucket, key, MIME, size, and SHA-256. `StorageService.put` writes to `BACKEND_STORAGE_PROVIDER`; `get`/`delete`/`exists` route by the stored `reference.provider`. Upload and swap failures perform compensating object deletion.
+5. **Transactional outbox notifications**: `NotificationPublisher.recordEvent` persists `NotificationEvent` (deduped by `eventKey`) and in-app `Notification` rows inside the caller's DB transaction. External email (Resend) and Web Push (VAPID) deliver asynchronously via BullMQ queue `notifications-v1` with PostgreSQL-driven retries.
+6. **Best-effort realtime invalidation**: Optional WebSocket gateway (`/api/realtime/ws`, off by default via `BACKEND_REALTIME_ENABLED=false`) publishes public-ID invalidation hints over Valkey pub/sub `<BACKEND_QUEUE_PREFIX>:realtime:v1`; clients always refetch authorized REST endpoints and retain polling fallback.
+7. **Non-admin UX boundary**: Candidate and recruiter projections expose results, evidence, gaps, and user-readable progress only — never pipeline codes, model identities, revisions, config hashes, or raw diagnostics.
 
-Business modules reference `FileObject` only. The current provider stores chunked content via Discord (DisCloud). Storage choice is an implementation detail; authorization still gates every CV read/download.
+## Shared Contracts (`packages/types/src/`)
 
-## Related docs
-
-- [`DATABASE.md`](./DATABASE.md) — schema evolution source of truth
-- [`DEMO.md`](./DEMO.md) — seeded accounts and demo script
-- [`SECURITY.md`](./SECURITY.md) — authz/privacy notes
-- [`ACCEPTANCE_V1.md`](./ACCEPTANCE_V1.md) — release checklist
-- [`apps/api/BACKEND_STRUCTURE.md`](../apps/api/BACKEND_STRUCTURE.md) — Nest layering rules
+| File                 | Contracts                                                                     |
+| -------------------- | ----------------------------------------------------------------------------- |
+| `auth.ts`            | `AppWorkspace` (`candidate`, `recruiter`, `admin`)                            |
+| `ai.ts`              | Application match breakdown, component/skill statuses, model identity, errors |
+| `ai-runtime.ts`      | Resume/job intelligence, embeddings, and semantic match contracts             |
+| `ai-inference.ts`    | Backend ↔ FastAPI `/v2` generation, token-count, limits, PDF/OCR contracts    |
+| `resume-profile.ts`  | Canonical `ResumeProfile` (`profile-1`), corrections, candidate/recruiter DTO |
+| `recommendations.ts` | Grounded recommendation runs, axes, citations, provisional/assessed items     |
+| `applications.ts`    | Pagination, application summaries, resume-analysis state, ranking warnings    |
+| `notifications.ts`   | 11 event types, preferences, push config/bindings/payloads, admin operations  |
+| `realtime.ts`        | WebSocket v1 protocol frames, topics, tickets, and email-verification watch   |
