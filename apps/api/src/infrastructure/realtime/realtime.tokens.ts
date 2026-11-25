@@ -1,0 +1,3 @@
+export const REALTIME_BUS = Symbol('REALTIME_BUS');
+export const REALTIME_COMMAND_STORE = Symbol('REALTIME_COMMAND_STORE');
+export const REALTIME_PUBLISHER = Symbol('REALTIME_PUBLISHER');

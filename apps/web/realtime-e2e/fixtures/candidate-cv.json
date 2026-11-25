@@ -1,0 +1,519 @@
+{
+  "me": {
+    "id": "A5vcDA8LavzX",
+    "email": "candidate@hiresense.life",
+    "avatarUrl": null,
+    "roles": ["CANDIDATE"],
+    "workspaces": ["candidate"]
+  },
+  "candidate": {
+    "id": "kaWMJb00gX98",
+    "userId": "A5vcDA8LavzX",
+    "fullName": "An Nguyen",
+    "phone": null,
+    "headline": "Full-stack developer",
+    "summary": "Synthetic demo candidate for HireSense Internship V1.",
+    "city": "Ho Chi Minh City",
+    "region": null,
+    "countryCode": "VN",
+    "timezone": "UTC",
+    "experienceMonthsDeclared": 24,
+    "portfolioUrl": null,
+    "githubUrl": "https://github.com/example-an-nguyen",
+    "linkedinUrl": null,
+    "recommendationsOptOut": null,
+    "createdAt": "2026-11-16T13:37:40.519Z"
+  },
+  "resumes": [
+    {
+      "id": "xW4fIAHbBBj2",
+      "name": "Demo CV",
+      "isDefault": true,
+      "currentVersionId": "T7n1HJ0auxI6",
+      "currentVersion": {
+        "id": "T7n1HJ0auxI6",
+        "versionNo": 1,
+        "createdAt": "2026-11-16T13:37:40.564Z",
+        "file": {
+          "originalFilename": "an-nguyen-demo-cv.pdf",
+          "mimeType": "application/pdf",
+          "sizeBytes": "48231",
+          "sha256": null,
+          "status": "ACTIVE"
+        }
+      },
+      "createdAt": "2026-11-16T13:37:40.561Z",
+      "updatedAt": "2026-11-16T13:37:40.569Z"
+    }
+  ],
+  "latest": {
+    "id": "OCQc5BI2Nlwf",
+    "resumeVersionId": "T7n1HJ0auxI6",
+    "status": "SUCCEEDED",
+    "pipeline": {
+      "id": "11SchymRq_Im",
+      "code": "resume-parser-v4.0",
+      "semanticVersion": "4.0.0"
+    },
+    "detectedLanguage": "en",
+    "warnings": [],
+    "startedAt": "2026-11-18T10:45:53.026Z",
+    "completedAt": "2026-11-18T10:46:14.155Z",
+    "errorCode": null,
+    "errorMessage": null,
+    "createdAt": "2026-11-18T10:45:53.012Z",
+    "reused": false,
+    "result": {
+      "rawText": "An Nguyen\nFull-stack developer\nSkills: TypeScript, React, NestJS, PostgreSQL, Docker, Git\nExperience: Software Engineer at Demo Soft 2023-2025\nEducation: Bachelor of Computer Science",
+      "intelligence": {
+        "sections": [
+          {
+            "code": "header",
+            "title": null,
+            "text": "An Nguyen\nFull-stack developer\nSkills: TypeScript, React, NestJS, PostgreSQL, Docker, Git",
+            "evidence": [
+              {
+                "text": "An Nguyen\nFull-stack developer\nSkills: TypeScript, React, NestJS, PostgreSQL, Docker, Git",
+                "start": 0,
+                "end": 89,
+                "page": null
+              }
+            ]
+          },
+          {
+            "code": "experience",
+            "title": "Experience",
+            "text": "Software Engineer at Demo Soft 2023-2025",
+            "evidence": [
+              {
+                "text": "Software Engineer at Demo Soft 2023-2025",
+                "start": 102,
+                "end": 142,
+                "page": null
+              }
+            ]
+          },
+          {
+            "code": "education",
+            "title": "Education",
+            "text": "Bachelor of Computer Science",
+            "evidence": [
+              {
+                "text": "Bachelor of Computer Science",
+                "start": 154,
+                "end": 182,
+                "page": null
+              }
+            ]
+          }
+        ],
+        "experiences": [
+          {
+            "companyName": "Demo Soft",
+            "jobTitle": "Software Engineer",
+            "startDate": "2023-01-01",
+            "endDate": "2025-12-01",
+            "isCurrent": false,
+            "description": null,
+            "responsibilities": [],
+            "rawDateRange": "2023-2025",
+            "experienceMonths": 36,
+            "ordinal": 0,
+            "confidence": 0.95
+          }
+        ],
+        "educations": [
+          {
+            "institutionName": null,
+            "degree": null,
+            "fieldOfStudy": "Education: Bachelor of Computer Science",
+            "startDate": null,
+            "endDate": null,
+            "description": null,
+            "ordinal": 0,
+            "confidence": 0.75
+          }
+        ],
+        "experienceSummary": {
+          "summedMonths": 36,
+          "uniqueMonths": 36
+        },
+        "warnings": []
+      },
+      "skills": [
+        {
+          "id": "JpobW00Gl0u3",
+          "name": "TypeScript",
+          "normalizedName": "typescript",
+          "confidence": 0.95,
+          "evidenceText": "TypeScript"
+        },
+        {
+          "id": "zSB09CGkDLc4",
+          "name": "React",
+          "normalizedName": "react",
+          "confidence": 0.95,
+          "evidenceText": "React"
+        },
+        {
+          "id": "YlxRxhGDlWYM",
+          "name": "NestJS",
+          "normalizedName": "nestjs",
+          "confidence": 0.95,
+          "evidenceText": "NestJS"
+        },
+        {
+          "id": "74xY2Tn1Ud8J",
+          "name": "PostgreSQL",
+          "normalizedName": "postgresql",
+          "confidence": 0.95,
+          "evidenceText": "PostgreSQL"
+        },
+        {
+          "id": "0zm3dflHuxaj",
+          "name": "Docker",
+          "normalizedName": "docker",
+          "confidence": 0.95,
+          "evidenceText": "Docker"
+        },
+        {
+          "id": "dOuW0wIxzqV4",
+          "name": "Git",
+          "normalizedName": "git",
+          "confidence": 0.95,
+          "evidenceText": "Git"
+        }
+      ],
+      "experiences": [
+        {
+          "companyName": "Demo Soft",
+          "jobTitle": "Software Engineer",
+          "startDate": "2023-01-01",
+          "endDate": "2025-12-01",
+          "isCurrent": false,
+          "description": null,
+          "experienceMonths": 36,
+          "ordinal": 0,
+          "confidence": 0.95
+        }
+      ],
+      "educations": [
+        {
+          "institutionName": null,
+          "degree": null,
+          "fieldOfStudy": "Education: Bachelor of Computer Science",
+          "startDate": null,
+          "endDate": null,
+          "description": null,
+          "ordinal": 0,
+          "confidence": 0.75
+        }
+      ]
+    }
+  },
+  "profile": {
+    "status": "READY",
+    "profileId": "zHng1hEgMzPH",
+    "profile": {
+      "schemaVersion": "profile-1",
+      "detectedLanguage": "en",
+      "personal": {
+        "fullName": {
+          "value": "An Nguyen",
+          "evidence": {
+            "text": "An Nguyen",
+            "start": 0,
+            "end": 9,
+            "page": 1
+          }
+        },
+        "headline": {
+          "value": "Full-stack developer",
+          "evidence": {
+            "text": "Full-stack developer",
+            "start": 10,
+            "end": 30,
+            "page": 1
+          }
+        },
+        "emails": [],
+        "phones": [],
+        "address": null,
+        "links": []
+      },
+      "sensitive": {
+        "dateOfBirth": null,
+        "gender": null,
+        "maritalStatus": null,
+        "nationality": null
+      },
+      "summary": null,
+      "experiences": [
+        {
+          "ordinal": 0,
+          "evidence": {
+            "text": "Experience: Software Engineer at Demo Soft 2023-2025",
+            "start": 90,
+            "end": 142,
+            "page": 1
+          },
+          "companyName": "Demo Soft",
+          "jobTitle": "Software Engineer",
+          "employmentType": null,
+          "rawDateRange": "2023-2025",
+          "startDate": "2023-01-01",
+          "startDatePrecision": "YEAR",
+          "endDate": "2025-12-01",
+          "endDatePrecision": "YEAR",
+          "isCurrent": false,
+          "experienceMonths": 36,
+          "description": null,
+          "responsibilities": [],
+          "technologies": []
+        }
+      ],
+      "educations": [
+        {
+          "ordinal": 0,
+          "evidence": {
+            "text": "Education: Bachelor of Computer Science",
+            "start": 143,
+            "end": 182,
+            "page": 1
+          },
+          "institutionName": null,
+          "degree": null,
+          "degreeLevel": null,
+          "fieldOfStudy": "Education: Bachelor of Computer Science",
+          "rawDateRange": null,
+          "startDate": null,
+          "startDatePrecision": null,
+          "endDate": null,
+          "endDatePrecision": null,
+          "gpa": null
+        }
+      ],
+      "projects": [],
+      "certifications": [],
+      "languages": [],
+      "skills": {
+        "listed": [
+          {
+            "name": "TypeScript",
+            "evidence": {
+              "text": "TypeScript",
+              "start": 39,
+              "end": 49,
+              "page": 1
+            }
+          },
+          {
+            "name": "React",
+            "evidence": {
+              "text": "React",
+              "start": 51,
+              "end": 56,
+              "page": 1
+            }
+          },
+          {
+            "name": "NestJS",
+            "evidence": {
+              "text": "NestJS",
+              "start": 58,
+              "end": 64,
+              "page": 1
+            }
+          },
+          {
+            "name": "PostgreSQL",
+            "evidence": {
+              "text": "PostgreSQL",
+              "start": 66,
+              "end": 76,
+              "page": 1
+            }
+          },
+          {
+            "name": "Docker",
+            "evidence": {
+              "text": "Docker",
+              "start": 78,
+              "end": 84,
+              "page": 1
+            }
+          },
+          {
+            "name": "Git",
+            "evidence": {
+              "text": "Git",
+              "start": 86,
+              "end": 89,
+              "page": 1
+            }
+          }
+        ],
+        "recognized": ["TypeScript", "React", "NestJS", "PostgreSQL", "Docker", "Git"]
+      },
+      "additional": [],
+      "sections": [
+        {
+          "code": "header",
+          "title": null,
+          "start": 0,
+          "end": 89,
+          "page": 1
+        },
+        {
+          "code": "experience",
+          "title": "Experience",
+          "start": 102,
+          "end": 142,
+          "page": 1
+        },
+        {
+          "code": "education",
+          "title": "Education",
+          "start": 154,
+          "end": 182,
+          "page": 1
+        }
+      ],
+      "derived": {
+        "referenceDate": "2026-11-18",
+        "totalExperienceMonthsSummed": 36,
+        "totalExperienceMonthsUnique": 36,
+        "hasOverlappingExperiences": false,
+        "careerGaps": [],
+        "highestDegreeLevel": null,
+        "earliestExperienceStart": "2023-01-01",
+        "latestExperienceEnd": "2025-12-01"
+      },
+      "quality": {
+        "extractionPath": "llm",
+        "warnings": ["PROFILE_SOURCE_UNMAPPED"],
+        "dropped": {
+          "experiences": 0,
+          "educations": 0,
+          "projects": 0,
+          "certifications": 0
+        }
+      },
+      "source": {
+        "text": "An Nguyen\nFull-stack developer\nSkills: TypeScript, React, NestJS, PostgreSQL, Docker, Git\nExperience: Software Engineer at Demo Soft 2023-2025\nEducation: Bachelor of Computer Science",
+        "pages": [
+          {
+            "page": 1,
+            "start": 0,
+            "end": 182
+          }
+        ],
+        "unmapped": [
+          {
+            "text": "\n",
+            "start": 9,
+            "end": 10,
+            "page": 1
+          },
+          {
+            "text": "\nSkills: ",
+            "start": 30,
+            "end": 39,
+            "page": 1
+          },
+          {
+            "text": ", ",
+            "start": 49,
+            "end": 51,
+            "page": 1
+          },
+          {
+            "text": ", ",
+            "start": 56,
+            "end": 58,
+            "page": 1
+          },
+          {
+            "text": ", ",
+            "start": 64,
+            "end": 66,
+            "page": 1
+          },
+          {
+            "text": ", ",
+            "start": 76,
+            "end": 78,
+            "page": 1
+          },
+          {
+            "text": ", ",
+            "start": 84,
+            "end": 86,
+            "page": 1
+          },
+          {
+            "text": "\nExperience: ",
+            "start": 89,
+            "end": 102,
+            "page": 1
+          },
+          {
+            "text": " at ",
+            "start": 119,
+            "end": 123,
+            "page": 1
+          },
+          {
+            "text": " ",
+            "start": 132,
+            "end": 133,
+            "page": 1
+          },
+          {
+            "text": "\n",
+            "start": 142,
+            "end": 143,
+            "page": 1
+          }
+        ]
+      }
+    },
+    "corrected": false
+  },
+  "notifications": {
+    "items": [
+      {
+        "id": "2e18REzvAKV2",
+        "workspace": "candidate",
+        "type": "APPLICATION_STAGE_CHANGED",
+        "createdAt": "2026-11-18T10:27:06.323Z",
+        "readAt": null,
+        "company": {
+          "id": "OTps1tzeI8Lz",
+          "name": "HireSense Demo Co"
+        },
+        "job": {
+          "id": "a8GvuMrPf1WV",
+          "title": "Full-stack Engineer"
+        },
+        "messageKey": "notifications.events.APPLICATION_STAGE_CHANGED",
+        "messageParams": {
+          "stageCode": "SCREENING"
+        }
+      }
+    ],
+    "pagination": {
+      "page": 1,
+      "limit": 20,
+      "total": 1,
+      "totalPages": 1
+    },
+    "unreadTotal": 1,
+    "unreadByWorkspace": {
+      "candidate": 1,
+      "recruiter": 0,
+      "admin": 0
+    },
+    "asOf": "2026-11-18T10:46:15.582Z"
+  }
+}
