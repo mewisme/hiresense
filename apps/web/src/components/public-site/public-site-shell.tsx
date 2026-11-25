@@ -1,16 +1,21 @@
 'use client';
 
 import Link from 'next/link';
+import type { AppWorkspace } from '@hiresense/types';
 import { useTranslations } from 'next-intl';
-import { usePathname } from 'next/navigation';
+import { useTheme } from 'next-themes';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   Bookmark,
   BriefcaseBusiness,
   Building2,
+  LogOut,
   Menu,
+  Moon,
   Search,
   Settings,
   Sparkles,
+  Sun,
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@hiresense/ui/components/avatar';
 import { Button } from '@hiresense/ui/components/button';
@@ -31,26 +36,45 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@hiresense/ui/components/sheet';
+import { toast } from '@hiresense/ui/components/toast';
 import { LocaleDropdown, LocaleMenuSub, LocaleSwitcher } from '@/components/locale-switcher';
-import { hasRole, useAuthSession } from '@/lib/api-client';
+import { hasWorkspaceAccess, logout, useAuthSession } from '@/lib/api-client';
+import { getDefaultWorkspace } from '@/lib/workspace-navigation';
 
 const navigation = [
   { href: '/jobs', labelKey: 'jobs', icon: Search },
   { href: '/companies', labelKey: 'companies', icon: Building2 },
 ] as const;
 
-function getDashboardHref(roles: string[]) {
-  if (roles.includes('ADMIN')) return '/admin';
-  if (roles.includes('RECRUITER')) return '/recruiter';
-  if (roles.includes('CANDIDATE')) return '/candidate';
-  return '/';
+const workspaceLabelKeys = {
+  candidate: 'candidateWorkspace',
+  recruiter: 'recruiterWorkspace',
+  admin: 'adminWorkspace',
+} as const satisfies Record<AppWorkspace, string>;
+
+function ThemeToggle() {
+  const t = useTranslations('appShell');
+  const { resolvedTheme, setTheme } = useTheme();
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      suppressHydrationWarning
+      onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+      aria-label={resolvedTheme === 'dark' ? t('lightTheme') : t('darkTheme')}
+      className="text-muted-foreground hover:text-foreground"
+    >
+      <Sun className="hidden size-3.5 dark:block" />
+      <Moon className="block size-3.5 dark:hidden" />
+    </Button>
+  );
 }
 
 function PublicNavigation({ mobile = false }: { mobile?: boolean }) {
   const t = useTranslations('public.shell');
   const pathname = usePathname();
   return (
-    <nav className={mobile ? 'flex flex-col gap-1' : 'hidden items-center gap-1 md:flex'}>
+    <nav className={mobile ? 'flex flex-col gap-1' : 'hidden items-center gap-1.5 md:flex'}>
       {navigation.map((item) => {
         const Icon = item.icon;
         const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
@@ -59,10 +83,11 @@ function PublicNavigation({ mobile = false }: { mobile?: boolean }) {
             key={item.href}
             nativeButton={false}
             variant={active ? 'secondary' : 'ghost'}
-            className={mobile ? 'justify-start' : undefined}
+            size="sm"
+            className={mobile ? 'justify-start text-xs font-medium' : 'text-xs font-medium'}
             render={<Link href={item.href} />}
           >
-            {mobile ? <Icon /> : null}
+            {mobile ? <Icon className="size-3.5" /> : null}
             {t(item.labelKey)}
           </Button>
         );
@@ -73,13 +98,30 @@ function PublicNavigation({ mobile = false }: { mobile?: boolean }) {
 
 function AccountActions({ mobile = false }: { mobile?: boolean }) {
   const t = useTranslations('public.shell');
+  const tApp = useTranslations('appShell');
   const pathname = usePathname();
   const session = useAuthSession();
+  const router = useRouter();
+
+  async function handleSignOut() {
+    try {
+      await logout();
+    } catch {
+      toast.add({
+        type: 'error',
+        title: tApp('sessionRevokeFailed'),
+        description: tApp('signedOutLocally'),
+      });
+    } finally {
+      router.push('/login');
+    }
+  }
   if (!session) {
     return (
       <div className={mobile ? 'grid gap-2' : 'hidden items-center md:flex'}>
         <Button
           nativeButton={false}
+          size="sm"
           render={<Link href={{ pathname: '/login', query: { returnTo: pathname } }} />}
         >
           {t('openHireSense')}
@@ -87,13 +129,14 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
       </div>
     );
   }
-  const dashboardHref = getDashboardHref(session.user.roles);
-  const candidate = hasRole(session, 'CANDIDATE');
-  const dashboardLabel = candidate
-    ? t('candidateWorkspace')
-    : hasRole(session, 'RECRUITER')
-      ? t('recruiterWorkspace')
-      : t('adminWorkspace');
+  const workspaces = session.user.workspaces ?? [];
+  const defaultWorkspace = getDefaultWorkspace(workspaces);
+  const dashboardHref = defaultWorkspace ? `/${defaultWorkspace}` : '/';
+  const dashboardLabel = defaultWorkspace
+    ? t(workspaceLabelKeys[defaultWorkspace])
+    : t('openHireSense');
+  const otherWorkspaces = workspaces.filter((workspace) => workspace !== defaultWorkspace);
+  const candidate = hasWorkspaceAccess(session, 'candidate');
   if (mobile) {
     return (
       <div className="grid gap-2 border-t pt-4">
@@ -121,6 +164,26 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
         ) : null}
         <Button nativeButton={false} render={<Link href={dashboardHref} />}>
           {dashboardLabel}
+        </Button>
+        {otherWorkspaces.map((workspace) => (
+          <Button
+            key={workspace}
+            nativeButton={false}
+            variant="outline"
+            className="justify-start"
+            render={<Link href={`/${workspace}`} />}
+          >
+            <BriefcaseBusiness />
+            {t(workspaceLabelKeys[workspace])}
+          </Button>
+        ))}
+        <Button
+          variant="outline"
+          className="justify-start text-destructive hover:text-destructive gap-2"
+          onClick={() => void handleSignOut()}
+        >
+          <LogOut className="size-3.5" />
+          {t('signOut')}
         </Button>
       </div>
     );
@@ -171,6 +234,12 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
               <BriefcaseBusiness />
               {dashboardLabel}
             </DropdownMenuItem>
+            {otherWorkspaces.map((workspace) => (
+              <DropdownMenuItem key={workspace} render={<Link href={`/${workspace}`} />}>
+                <BriefcaseBusiness />
+                {t(workspaceLabelKeys[workspace])}
+              </DropdownMenuItem>
+            ))}
             {candidate ? (
               <>
                 <DropdownMenuItem render={<Link href="/candidate/recommendations" />}>
@@ -189,6 +258,11 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
             ) : null}
             <LocaleMenuSub />
           </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onClick={() => void handleSignOut()}>
+            <LogOut />
+            {t('signOut')}
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
@@ -197,18 +271,23 @@ function AccountActions({ mobile = false }: { mobile?: boolean }) {
 
 export function PublicSiteShell({ children }: { children: React.ReactNode }) {
   const t = useTranslations('public.shell');
+  const tCommon = useTranslations('common');
   return (
-    <div className="flex min-h-svh flex-col bg-muted/20">
-      <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85">
-        <div className="mx-auto flex h-14 w-full max-w-[1200px] items-center gap-5 px-4 sm:px-6">
-          <Link href="/" className="flex shrink-0 items-center gap-2 font-semibold">
-            <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm">
-              <BriefcaseBusiness className="size-4" />
+    <div className="flex min-h-svh flex-col bg-background">
+      <header className="sticky top-0 z-40 border-b border-border/60 bg-background">
+        <div className="layout-container flex h-14 items-center gap-5 px-4 sm:px-6">
+          <Link
+            href="/"
+            className="flex shrink-0 items-center gap-2 font-serif text-lg tracking-tight text-foreground"
+          >
+            <span className="flex size-8 items-center justify-center rounded-lg bg-brand text-primary-foreground">
+              <BriefcaseBusiness className="size-3.5" />
             </span>
-            HireSense
+            {tCommon('brand')}
           </Link>
           <PublicNavigation />
           <div className="ml-auto flex items-center gap-1">
+            <ThemeToggle />
             <div className="hidden md:block">
               <LocaleDropdown />
             </div>
@@ -229,7 +308,7 @@ export function PublicSiteShell({ children }: { children: React.ReactNode }) {
             </SheetTrigger>
             <SheetContent side="right">
               <SheetHeader>
-                <SheetTitle>HireSense</SheetTitle>
+                <SheetTitle>{tCommon('brand')}</SheetTitle>
                 <SheetDescription>{t('navigationDescription')}</SheetDescription>
               </SheetHeader>
               <div className="grid gap-6 px-4">

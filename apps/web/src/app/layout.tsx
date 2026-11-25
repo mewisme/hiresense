@@ -1,21 +1,32 @@
 import type { Metadata } from 'next';
-import { Geist_Mono, Inter } from 'next/font/google';
+import { Geist, Geist_Mono, Source_Serif_4 } from 'next/font/google';
 import { getLocale, getMessages, getTranslations } from 'next-intl/server';
+import { cookies } from 'next/headers';
+import { NuqsAdapter } from 'nuqs/adapters/next/app';
 import { I18nProvider } from '@/components/i18n-provider';
 import { ThemeProvider } from '@/components/theme-provider';
+import { ContentLayoutProvider } from '@/components/content-layout-provider';
+import { RealtimeProvider } from '@/lib/realtime/provider';
 import { Toaster } from '@hiresense/ui/components/toast';
 import { TooltipProvider } from '@hiresense/ui/components/tooltip';
 import { cn } from '@hiresense/ui/lib/utils';
 import '@hiresense/ui/globals.css';
 
-const inter = Inter({
-  subsets: ['latin'],
+const fontSans = Geist({
+  subsets: ['latin', 'vietnamese'],
   variable: '--font-sans',
 });
 
 const fontMono = Geist_Mono({
-  subsets: ['latin'],
+  subsets: ['latin', 'vietnamese'],
   variable: '--font-mono',
+});
+
+const fontSerif = Source_Serif_4({
+  subsets: ['latin', 'latin-ext', 'vietnamese'],
+  variable: '--font-source-serif',
+  axes: ['opsz'],
+  display: 'swap',
 });
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -29,20 +40,38 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RootLayout({ children }: LayoutProps<'/'>) {
-  const [locale, messages] = await Promise.all([getLocale(), getMessages()]);
+  const [locale, messages, cookieStore] = await Promise.all([
+    getLocale(),
+    getMessages(),
+    cookies(),
+  ]);
+  const contentLayout =
+    cookieStore.get('hiresense_content_layout')?.value === 'contained' ? 'contained' : 'fluid';
   return (
     <html
       lang={locale}
       suppressHydrationWarning
-      className={cn('h-full antialiased font-sans', inter.variable, fontMono.variable)}
+      data-content-layout={contentLayout}
+      className={cn(
+        'h-full antialiased font-sans',
+        fontSans.variable,
+        fontMono.variable,
+        fontSerif.variable,
+      )}
     >
       <body className="flex min-h-full flex-col">
         <I18nProvider locale={locale} messages={messages}>
-          <ThemeProvider>
-            <TooltipProvider>
-              <Toaster>{children}</Toaster>
-            </TooltipProvider>
-          </ThemeProvider>
+          <RealtimeProvider>
+            <ThemeProvider>
+              <ContentLayoutProvider>
+                <TooltipProvider>
+                  <NuqsAdapter>
+                    <Toaster>{children}</Toaster>
+                  </NuqsAdapter>
+                </TooltipProvider>
+              </ContentLayoutProvider>
+            </ThemeProvider>
+          </RealtimeProvider>
         </I18nProvider>
       </body>
     </html>

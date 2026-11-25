@@ -1,14 +1,35 @@
-import { Badge } from '@hiresense/ui/components/badge';
-import { cn } from '@hiresense/ui/lib/utils';
+import { Badge } from '@/components/reui/badge';
 
-const tones: Record<string, string> = {
-  MATCHED: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-  SUCCEEDED: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-  HIRED: 'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
-  PARTIAL: 'border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-400',
-  MISSING: 'border-destructive/20 bg-destructive/10 text-destructive',
-  FAILED: 'border-destructive/20 bg-destructive/10 text-destructive',
-  REJECTED: 'border-destructive/20 bg-destructive/10 text-destructive',
+type StatusVariant =
+  'success-light' | 'info-light' | 'warning-light' | 'destructive-light' | 'outline';
+
+const statusVariants: Record<string, StatusVariant> = {
+  MATCHED: 'success-light',
+  SUCCEEDED: 'success-light',
+  HIRED: 'success-light',
+  ACTIVE: 'success-light',
+  PUBLISHED: 'success-light',
+  VERIFIED: 'success-light',
+  COMPLETED: 'success-light',
+  READY: 'success-light',
+  OFFER: 'success-light',
+  SCHEDULED: 'info-light',
+  SCREENING: 'info-light',
+  SHORTLISTED: 'info-light',
+  INTERVIEW: 'info-light',
+  PROCESSING: 'info-light',
+  PARTIAL: 'warning-light',
+  PENDING: 'warning-light',
+  UNKNOWN: 'warning-light',
+  MISSING: 'destructive-light',
+  FAILED: 'destructive-light',
+  REJECTED: 'destructive-light',
+  DISABLED: 'destructive-light',
+  APPLIED: 'outline',
+  WITHDRAWN: 'outline',
+  CLOSED: 'outline',
+  DRAFT: 'outline',
+  CANCELLED: 'outline',
 };
 
 export function StatusBadge({
@@ -21,7 +42,7 @@ export function StatusBadge({
   className?: string;
 }) {
   return (
-    <Badge variant="outline" className={cn(tones[status.toUpperCase()], className)}>
+    <Badge variant={statusVariants[status.toUpperCase()] ?? 'outline'} className={className}>
       {label ?? status}
     </Badge>
   );

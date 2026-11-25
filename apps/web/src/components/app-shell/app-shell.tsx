@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import type { AppWorkspace } from '@hiresense/types';
 import { useTranslations } from 'next-intl';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
@@ -9,12 +10,16 @@ import {
   Activity,
   BarChart3,
   Bookmark,
+  CalendarDays,
   BriefcaseBusiness,
   Building2,
+  Check,
+  ChevronsUpDown,
   ChevronUp,
   CircleUserRound,
   FileCheck2,
   Files,
+  FoldHorizontal,
   Home,
   LogOut,
   Moon,
@@ -22,7 +27,9 @@ import {
   Settings,
   ShieldCheck,
   Sun,
+  UnfoldHorizontal,
   UserRound,
+  Tags,
   Users,
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@hiresense/ui/components/avatar';
@@ -42,6 +49,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@hiresense/ui/components/dropdown-menu';
+import { Button } from '@hiresense/ui/components/button';
 import { Separator } from '@hiresense/ui/components/separator';
 import { toast } from '@hiresense/ui/components/toast';
 import {
@@ -59,11 +67,14 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from '@hiresense/ui/components/sidebar';
-import { LocaleMenuSub } from '@/components/locale-switcher';
+import { LocaleDropdown, LocaleMenuSub } from '@/components/locale-switcher';
 import { logout, useAuthSession } from '@/lib/api-client';
+import { useContentLayout } from '@/components/content-layout-provider';
+import { NotificationsProvider } from '@/features/notifications/notifications-provider';
+import { NotificationBell } from '@/features/notifications/notification-bell';
+import { cn } from '@hiresense/ui/lib/utils';
 import type { AppMessages } from '@/i18n/messages';
 
-type AppRole = 'candidate' | 'recruiter' | 'admin';
 type AppShellMessageKey = keyof AppMessages['appShell'];
 
 type NavigationItem = { href: string; labelKey: AppShellMessageKey; icon: LucideIcon };
@@ -74,6 +85,7 @@ const candidateNavigation: NavigationItem[] = [
   { href: '/candidate/recommendations', labelKey: 'recommendations', icon: BarChart3 },
   { href: '/candidate/saved-jobs', labelKey: 'savedJobs', icon: Bookmark },
   { href: '/candidate/applications', labelKey: 'applications', icon: FileCheck2 },
+  { href: '/candidate/interviews', labelKey: 'interviews', icon: CalendarDays },
   { href: '/candidate/resumes', labelKey: 'resumes', icon: Files },
   { href: '/candidate/profile', labelKey: 'profile', icon: UserRound },
   { href: '/candidate/settings', labelKey: 'settings', icon: Settings },
@@ -82,6 +94,7 @@ const candidateNavigation: NavigationItem[] = [
 const recruiterNavigation: NavigationItem[] = [
   { href: '/recruiter', labelKey: 'overview', icon: Home },
   { href: '/recruiter/companies', labelKey: 'companies', icon: Building2 },
+  { href: '/recruiter/applications', labelKey: 'applicationsInbox', icon: Users },
   { href: '/recruiter/profile', labelKey: 'profile', icon: UserRound },
 ];
 
@@ -93,7 +106,9 @@ const adminNavigation: NavigationItem[] = [
   { href: '/admin/jobs', labelKey: 'jobs', icon: BriefcaseBusiness },
   { href: '/admin/applications', labelKey: 'applications', icon: FileCheck2 },
   { href: '/admin/ai-runs', labelKey: 'aiRuns', icon: Activity },
+  { href: '/admin/notifications/operations', labelKey: 'operations', icon: Activity },
   { href: '/admin/audit-events', labelKey: 'auditLog', icon: ScrollText },
+  { href: '/admin/skills', labelKey: 'skills', icon: Tags },
 ];
 
 function isActivePath(pathname: string, href: string) {
@@ -106,7 +121,7 @@ function getCompanyId(pathname: string) {
   return pathname.match(/^\/recruiter\/companies\/([^/]+)/)?.[1] ?? null;
 }
 
-function getPageTitleKey(pathname: string, role: AppRole): AppShellMessageKey {
+function getPageTitleKey(pathname: string, role: AppWorkspace): AppShellMessageKey {
   if (role === 'candidate') {
     if (pathname === '/candidate') return 'overview';
     if (pathname === '/candidate/profile') return 'profile';
@@ -115,6 +130,8 @@ function getPageTitleKey(pathname: string, role: AppRole): AppShellMessageKey {
     if (pathname === '/candidate/saved-jobs') return 'savedJobs';
     if (pathname === '/candidate/applications') return 'applications';
     if (pathname === '/candidate/settings') return 'settings';
+    if (pathname === '/candidate/notifications') return 'notifications';
+    if (pathname === '/candidate/interviews') return 'interviews';
     if (/^\/candidate\/applications\/[^/]+$/.test(pathname)) return 'applicationDetails';
     return 'candidate';
   }
@@ -129,12 +146,17 @@ function getPageTitleKey(pathname: string, role: AppRole): AppShellMessageKey {
     if (pathname === '/admin/applications') return 'applications';
     if (pathname === '/admin/ai-runs') return 'aiRuns';
     if (pathname === '/admin/audit-events') return 'auditLog';
+    if (pathname === '/admin/skills') return 'skills';
+    if (pathname === '/admin/notifications') return 'notifications';
+    if (pathname === '/admin/notifications/operations') return 'operations';
     return 'administration';
   }
 
   if (pathname === '/recruiter') return 'overview';
   if (pathname === '/recruiter/profile') return 'profile';
   if (pathname === '/recruiter/companies') return 'companies';
+  if (pathname === '/recruiter/applications') return 'applicationsInbox';
+  if (pathname === '/recruiter/notifications') return 'notifications';
   if (/^\/recruiter\/companies\/[^/]+$/.test(pathname)) return 'company';
   if (/^\/recruiter\/companies\/[^/]+\/analytics$/.test(pathname)) return 'analytics';
   if (/^\/recruiter\/companies\/[^/]+\/jobs$/.test(pathname)) return 'jobs';
@@ -143,6 +165,7 @@ function getPageTitleKey(pathname: string, role: AppRole): AppShellMessageKey {
     return 'applicants';
   if (/^\/recruiter\/companies\/[^/]+\/applications\/[^/]+$/.test(pathname))
     return 'applicantReview';
+  if (/^\/recruiter\/companies\/[^/]+\/interviews$/.test(pathname)) return 'interviews';
   if (/^\/recruiter\/companies\/[^/]+\/jobs\/[^/]+$/.test(pathname)) return 'jobDetails';
   return 'recruiter';
 }
@@ -181,6 +204,11 @@ function RecruiterCompanyNavigation({ pathname }: { pathname: string }) {
     { href: `/recruiter/companies/${companyId}`, labelKey: 'companyOverview', icon: Building2 },
     { href: `/recruiter/companies/${companyId}/analytics`, labelKey: 'analytics', icon: BarChart3 },
     { href: `/recruiter/companies/${companyId}/jobs`, labelKey: 'jobs', icon: BriefcaseBusiness },
+    {
+      href: `/recruiter/companies/${companyId}/interviews`,
+      labelKey: 'interviews',
+      icon: CalendarDays,
+    },
   ];
   return (
     <SidebarGroup>
@@ -206,11 +234,54 @@ function RecruiterCompanyNavigation({ pathname }: { pathname: string }) {
   );
 }
 
-function AccountMenu({ role }: { role: AppRole }) {
+function WorkspaceSwitcher({ workspace }: { workspace: AppWorkspace }) {
+  const t = useTranslations('appShell');
+  const session = useAuthSession();
+
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <SidebarMenuButton aria-label={t('switchWorkspace')} tooltip={t('switchWorkspace')} />
+            }
+          >
+            <BriefcaseBusiness />
+            <span className="truncate">{t('workspaceLabel', { role: t(workspace) })}</span>
+            <ChevronsUpDown className="ml-auto size-3.5 shrink-0" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="min-w-56">
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>{t('switchWorkspace')}</DropdownMenuLabel>
+              {(session?.user.workspaces ?? []).map((item) => (
+                <DropdownMenuItem
+                  key={item}
+                  render={
+                    <Link
+                      href={`/${item}`}
+                      aria-current={item === workspace ? 'page' : undefined}
+                    />
+                  }
+                >
+                  <span className="flex-1">{t('workspaceLabel', { role: t(item) })}</span>
+                  {item === workspace ? <Check aria-hidden="true" /> : null}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
+function AccountMenu({ role }: { role: AppWorkspace }) {
   const t = useTranslations('appShell');
   const router = useRouter();
   const session = useAuthSession();
   const { resolvedTheme, setTheme } = useTheme();
+  const { layout, toggleLayout } = useContentLayout();
   const roleLabel = t(role);
   const email = session?.user.email ?? roleLabel;
   const initials = email.slice(0, 2).toUpperCase();
@@ -218,11 +289,11 @@ function AccountMenu({ role }: { role: AppRole }) {
   async function signOut() {
     try {
       await logout();
-    } catch (error) {
+    } catch {
       toast.add({
         type: 'error',
         title: t('sessionRevokeFailed'),
-        description: error instanceof Error ? error.message : t('signedOutLocally'),
+        description: t('signedOutLocally'),
       });
     } finally {
       router.push('/login');
@@ -242,17 +313,19 @@ function AccountMenu({ role }: { role: AppRole }) {
               />
             }
           >
-            <Avatar size="sm">
+            <Avatar size="sm" className="size-7 shrink-0 rounded-full">
               {session?.user.avatarUrl ? (
                 <AvatarImage src={session.user.avatarUrl} alt={t('accountAvatar')} />
               ) : null}
-              <AvatarFallback>{initials}</AvatarFallback>
+              <AvatarFallback className="rounded-full text-xs font-semibold">
+                {initials}
+              </AvatarFallback>
             </Avatar>
-            <div className="grid min-w-0 flex-1 text-left leading-tight">
-              <span className="truncate font-medium">{roleLabel}</span>
-              <span className="truncate text-[0.625rem] text-muted-foreground">{email}</span>
+            <div className="flex min-w-0 flex-1 flex-col text-left leading-tight">
+              <span className="truncate text-xs font-medium text-foreground">{roleLabel}</span>
+              <span className="truncate text-xs text-muted-foreground">{email}</span>
             </div>
-            <ChevronUp className="ml-auto" />
+            <ChevronUp className="ml-auto size-3.5 text-muted-foreground" />
           </DropdownMenuTrigger>
           <DropdownMenuContent side="right" align="end" className="min-w-52">
             <DropdownMenuGroup>
@@ -263,12 +336,14 @@ function AccountMenu({ role }: { role: AppRole }) {
                   {t('profile')}
                 </DropdownMenuItem>
               ) : null}
-              {role === 'candidate' ? (
-                <DropdownMenuItem render={<Link href="/candidate/settings" />}>
-                  <Settings />
-                  {t('settings')}
-                </DropdownMenuItem>
-              ) : null}
+              <DropdownMenuItem render={<Link href="/candidate/settings" />}>
+                <Settings />
+                {t('settings')}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={toggleLayout}>
+                {layout === 'fluid' ? <FoldHorizontal /> : <UnfoldHorizontal />}
+                {layout === 'fluid' ? t('containedLayout') : t('fluidLayout')}
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
               >
@@ -289,8 +364,27 @@ function AccountMenu({ role }: { role: AppRole }) {
   );
 }
 
-export function AppShell({ role, children }: { role: AppRole; children: React.ReactNode }) {
+function HeaderThemeToggle() {
   const t = useTranslations('appShell');
+  const { resolvedTheme, setTheme } = useTheme();
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      suppressHydrationWarning
+      onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+      aria-label={resolvedTheme === 'dark' ? t('lightTheme') : t('darkTheme')}
+      className="text-muted-foreground hover:text-foreground"
+    >
+      <Sun className="size-3.5 hidden dark:block" />
+      <Moon className="size-3.5 block dark:hidden" />
+    </Button>
+  );
+}
+
+export function AppShell({ role, children }: { role: AppWorkspace; children: React.ReactNode }) {
+  const t = useTranslations('appShell');
+  const tCommon = useTranslations('common');
   const pathname = usePathname();
   const navigation =
     role === 'candidate'
@@ -302,60 +396,86 @@ export function AppShell({ role, children }: { role: AppRole; children: React.Re
     role === 'candidate' ? '/candidate' : role === 'recruiter' ? '/recruiter' : '/admin';
   const title = t(getPageTitleKey(pathname, role));
   const roleLabel = t(role);
-
+  const { layout } = useContentLayout();
   return (
-    <SidebarProvider>
-      <Sidebar collapsible="icon">
-        <SidebarHeader>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                size="lg"
-                render={<Link href={homeHref} />}
-                className="data-open:bg-sidebar-accent"
-              >
-                <div className="flex size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-                  <BriefcaseBusiness className="size-4" />
-                </div>
-                <div className="grid min-w-0 flex-1 text-left leading-tight">
-                  <span className="truncate text-sm font-semibold">HireSense</span>
-                  <span className="truncate text-[0.625rem] text-muted-foreground">
-                    {t('workspaceLabel', { role: roleLabel })}
-                  </span>
-                </div>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarHeader>
-        <SidebarContent>
-          <AppNavigation items={navigation} pathname={pathname} />
-          {role === 'recruiter' ? <RecruiterCompanyNavigation pathname={pathname} /> : null}
-        </SidebarContent>
-        <SidebarFooter>
-          <AccountMenu role={role} />
-        </SidebarFooter>
-        <SidebarRail />
-      </Sidebar>
-      <SidebarInset className="min-w-0">
-        <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-          <div className="flex w-full items-center gap-2 px-4 lg:px-6">
-            <SidebarTrigger className="-ml-1 size-8" />
-            <Separator orientation="vertical" className="mx-2 h-4 data-vertical:self-auto" />
-            <Breadcrumb>
-              <BreadcrumbList>
-                <BreadcrumbItem>
-                  <span className="text-muted-foreground">{roleLabel}</span>
-                </BreadcrumbItem>
-                <BreadcrumbSeparator />
-                <BreadcrumbItem>
-                  <BreadcrumbPage>{title}</BreadcrumbPage>
-                </BreadcrumbItem>
-              </BreadcrumbList>
-            </Breadcrumb>
-          </div>
-        </header>
-        <main className="flex min-w-0 flex-1 flex-col bg-muted/20 p-4 lg:p-6">{children}</main>
-      </SidebarInset>
-    </SidebarProvider>
+    <NotificationsProvider>
+      <SidebarProvider>
+        <Sidebar
+          collapsible="icon"
+          mobileTitle={tCommon('sidebar')}
+          mobileDescription={tCommon('sidebarDescription')}
+        >
+          <SidebarHeader>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  size="lg"
+                  render={<Link href={homeHref} />}
+                  className="data-open:bg-sidebar-accent"
+                >
+                  <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand text-primary-foreground">
+                    <BriefcaseBusiness className="size-3.5" />
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col text-left leading-tight">
+                    <span className="truncate text-xs font-semibold tracking-tight text-foreground">
+                      {tCommon('brand')}
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {t('workspaceLabel', { role: roleLabel })}
+                    </span>
+                  </div>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+            <WorkspaceSwitcher workspace={role} />
+          </SidebarHeader>
+          <SidebarContent>
+            <AppNavigation items={navigation} pathname={pathname} />
+            {role === 'recruiter' ? <RecruiterCompanyNavigation pathname={pathname} /> : null}
+          </SidebarContent>
+          <SidebarFooter>
+            <AccountMenu role={role} />
+          </SidebarFooter>
+          <SidebarRail label={tCommon('toggleSidebar')} />
+        </Sidebar>
+        <SidebarInset className="min-w-0">
+          <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center border-b border-border/60 bg-background">
+            <div className="flex w-full items-center justify-between gap-2 px-4 lg:px-6">
+              <div className="flex items-center gap-2 min-w-0">
+                <SidebarTrigger className="-ml-1 size-8" label={tCommon('toggleSidebar')} />
+                <Separator orientation="vertical" className="mx-1 h-3.5" />
+                <Breadcrumb label={tCommon('breadcrumb')}>
+                  <BreadcrumbList className="text-xs">
+                    <BreadcrumbItem>
+                      <span className="text-muted-foreground">{roleLabel}</span>
+                    </BreadcrumbItem>
+                    <BreadcrumbSeparator />
+                    <BreadcrumbItem>
+                      <BreadcrumbPage className="font-medium text-foreground">
+                        {title}
+                      </BreadcrumbPage>
+                    </BreadcrumbItem>
+                  </BreadcrumbList>
+                </Breadcrumb>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <NotificationBell workspace={role} />
+                <LocaleDropdown />
+                <HeaderThemeToggle />
+              </div>
+            </div>
+          </header>
+          <main
+            data-content-layout={layout}
+            className={cn(
+              'flex min-w-0 flex-1 flex-col gap-6 bg-background p-4 lg:p-6 w-full',
+              layout === 'contained' && 'max-w-7xl mx-auto',
+            )}
+          >
+            {children}
+          </main>
+        </SidebarInset>
+      </SidebarProvider>
+    </NotificationsProvider>
   );
 }

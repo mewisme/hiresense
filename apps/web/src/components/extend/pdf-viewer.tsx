@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { useTranslations } from 'next-intl';
 import { createPluginRegistration, refreshPages } from '@embedpdf/core';
 import { EmbedPDF, useRegistry } from '@embedpdf/core/react';
 import type { PdfDocumentObject, PdfEngine, Rect, Rotation } from '@embedpdf/models';
@@ -52,6 +53,7 @@ import { useZoom, ZoomPluginPackage } from '@embedpdf/plugin-zoom/react';
 import { flushSync } from 'react-dom';
 
 import { loadSharedPdfEngine } from '@/lib/pdf-thumbnail-utils';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
 import { cn } from '@hiresense/ui/lib/utils';
 import { Button } from '@hiresense/ui/components/button';
 import {
@@ -399,7 +401,7 @@ function PDFViewerLoadingSkeleton({
 function PDFViewerFallbackShell({
   className,
   defaultZoom,
-  errorMessage = 'Unable to load the PDF preview.',
+  errorMessage,
   showDownload,
   showRotateControls,
   showToolbar,
@@ -421,6 +423,8 @@ function PDFViewerFallbackShell({
   toolbarActions?: React.ReactNode;
   onUploadFile?: (file: File) => void;
 }) {
+  const t = useTranslations('pdfViewer');
+  const resolvedErrorMessage = errorMessage ?? t('loadPdfError');
   return (
     <div
       data-slot="pdf-viewer"
@@ -436,12 +440,12 @@ function PDFViewerFallbackShell({
           currentZoomLevel={defaultZoom}
           numPages={0}
           searchControl={
-            <ToolbarTooltip label="Search text">
+            <ToolbarTooltip label={t('searchText')}>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Search text"
+                aria-label={t('searchText')}
                 disabled
               >
                 <Search className="size-4" />
@@ -466,15 +470,15 @@ function PDFViewerFallbackShell({
         ) : null}
         {state === 'error' ? (
           <div className="absolute inset-0 z-20 grid place-items-center bg-background p-6 text-sm text-muted-foreground">
-            {errorMessage}
+            {resolvedErrorMessage}
           </div>
         ) : null}
         {state === 'empty' ? (
           <div className="absolute inset-0 z-20 grid place-items-center bg-background p-6 text-center text-sm text-muted-foreground">
             <div className="max-w-sm space-y-3">
-              <div className="font-medium text-foreground">Upload a PDF to preview</div>
+              <div className="font-medium text-foreground">{t('uploadPrompt')}</div>
               <div>
-                Pass a PDF URL with the <code>src</code> prop or use the upload control.
+                {t('uploadPromptStart')} <code>{t('srcProp')}</code> {t('uploadPromptEnd')}
               </div>
             </div>
           </div>
@@ -506,6 +510,7 @@ function PDFViewerFileActionsMenu({
   showDownload?: boolean;
   showUpload?: boolean;
 }) {
+  const t = useTranslations('pdfViewer');
   const inputRef = React.useRef<HTMLInputElement>(null);
   if (!showDownload && !showUpload) return null;
   return (
@@ -529,7 +534,7 @@ function PDFViewerFileActionsMenu({
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
-            <Button type="button" variant="ghost" size="icon-sm" aria-label="Open PDF actions">
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={t('openPdfActions')}>
               <Ellipsis className="size-4" />
             </Button>
           }
@@ -542,13 +547,13 @@ function PDFViewerFileActionsMenu({
               ) : (
                 <Download className="size-4" />
               )}
-              Download
+              {t('download')}
             </DropdownMenuItem>
           ) : null}
           {showUpload && onUploadFile ? (
             <DropdownMenuItem onClick={() => inputRef.current?.click()}>
               <Upload className="size-4" />
-              Upload
+              {t('upload')}
             </DropdownMenuItem>
           ) : null}
         </DropdownMenuContent>
@@ -567,6 +572,8 @@ function PDFViewerPageNumberControl({
   numPages: number;
   onPageChange: (pageNumber: number) => void;
 }) {
+  const t = useTranslations('pdfViewer');
+  const format = useAppFormatters();
   const inputRef = React.useRef<HTMLInputElement>(null);
   const displayPage = numPages ? activePage : 1;
   const [isEditing, setIsEditing] = React.useState(false);
@@ -588,11 +595,11 @@ function PDFViewerPageNumberControl({
   );
   return (
     <div className="flex items-center text-sm whitespace-nowrap text-primary">
-      <span>Page</span>
+      <span>{t('pageLabel')}</span>
       {isEditing ? (
         <Input
           ref={inputRef}
-          aria-label="Page number"
+          aria-label={t('pageNumberLabel')}
           inputMode="numeric"
           pattern="[0-9]*"
           value={draftPage}
@@ -618,17 +625,17 @@ function PDFViewerPageNumberControl({
           variant="ghost"
           size="sm"
           className="font-normal"
-          aria-label={`Current page ${displayPage}. Edit page number`}
+          aria-label={t('currentPageLabel', { page: format.number(displayPage) })}
           disabled={controlsDisabled || !numPages}
           onClick={() => {
             setDraftPage(String(displayPage));
             setIsEditing(true);
           }}
         >
-          {displayPage}
+          {format.number(displayPage)}
         </Button>
       )}
-      <span>of {numPages || '–'}</span>
+      <span>{t('ofPages', { total: numPages ? format.number(numPages) : '–' })}</span>
     </div>
   );
 }
@@ -639,6 +646,8 @@ function PDFViewerSearchControl({
   documentId: string;
   controlsDisabled: boolean;
 }) {
+  const t = useTranslations('pdfViewer');
+  const format = useAppFormatters();
   const { state, provides } = useSearch(documentId);
   const { provides: scroll } = useScroll(documentId);
   const [searchDraft, setSearchDraft] = React.useState('');
@@ -649,12 +658,15 @@ function PDFViewerSearchControl({
   const searchRequestIdRef = React.useRef(0);
   const hasActiveQuery = Boolean(searchQuery.trim());
   const resultLabel = isSearching
-    ? 'Searching'
+    ? t('searching')
     : !hasActiveQuery
-      ? 'No search'
+      ? t('noSearch')
       : state.total
-        ? `${state.activeResultIndex + 1} / ${state.total}`
-        : 'No results';
+        ? t('resultPosition', {
+            current: format.number(state.activeResultIndex + 1),
+            total: format.number(state.total),
+          })
+        : t('noResults');
   const scrollToResult = React.useCallback(
     (index: number) => {
       const result = state.results[index];
@@ -766,14 +778,14 @@ function PDFViewerSearchControl({
   );
   return (
     <Popover>
-      <ToolbarTooltip label="Search text">
+      <ToolbarTooltip label={t('searchText')}>
         <PopoverTrigger
           render={
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label="Search text"
+              aria-label={t('searchText')}
               disabled={controlsDisabled}
             >
               <Search className="size-4" />
@@ -784,7 +796,7 @@ function PDFViewerSearchControl({
       <PopoverContent align="end" className="w-72">
         <div className="space-y-3">
           <Input
-            placeholder="Search text"
+            placeholder={t('searchText')}
             value={searchDraft}
             onChange={handleSearchDraftChange}
             onKeyDown={(event) => {
@@ -804,8 +816,10 @@ function PDFViewerSearchControl({
               <div className="truncate">
                 {state.total ? (
                   <>
-                    <span className="text-primary">{state.activeResultIndex + 1}</span>
-                    {` / ${state.total}`}
+                    {t('resultPosition', {
+                      current: format.number(state.activeResultIndex + 1),
+                      total: format.number(state.total),
+                    })}
                   </>
                 ) : (
                   resultLabel
@@ -817,7 +831,7 @@ function PDFViewerSearchControl({
                 type="button"
                 variant="outline"
                 size="icon-sm"
-                aria-label="Previous result"
+                aria-label={t('previousResult')}
                 disabled={isSearching || state.total === 0}
                 onClick={() => navigate(-1)}
               >
@@ -827,7 +841,7 @@ function PDFViewerSearchControl({
                 type="button"
                 variant="outline"
                 size="icon-sm"
-                aria-label="Next result"
+                aria-label={t('nextResult')}
                 disabled={isSearching || state.total === 0}
                 onClick={() => navigate(1)}
               >
@@ -837,7 +851,7 @@ function PDFViewerSearchControl({
           </div>
           <div className="flex justify-end">
             <Button type="button" variant="outline" size="sm" onClick={clearSearch}>
-              Clear
+              {t('clear')}
             </Button>
           </div>
         </div>
@@ -884,16 +898,18 @@ function PDFViewerToolbar({
   onUploadFile?: (file: File) => void;
   onZoomChange: (zoomLevel: number) => void;
 }) {
+  const t = useTranslations('pdfViewer');
+  const format = useAppFormatters();
   return (
     <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b bg-background px-3 py-2">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <TooltipProvider>
-          <ToolbarTooltip label="Pages sidebar">
+          <ToolbarTooltip label={t('pagesSidebar')}>
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label="Pages sidebar"
+              aria-label={t('pagesSidebar')}
               aria-pressed={sidebarOpen}
               data-active={sidebarOpen ? '' : undefined}
               className={cn(
@@ -918,24 +934,24 @@ function PDFViewerToolbar({
           {showRotateControls ? (
             <>
               <div className="flex flex-none items-center gap-1">
-                <ToolbarTooltip label="Rotate counterclockwise">
+                <ToolbarTooltip label={t('rotateCounterclockwise')}>
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    aria-label="Rotate counterclockwise"
+                    aria-label={t('rotateCounterclockwise')}
                     disabled={controlsDisabled}
                     onClick={() => onRotate(-1)}
                   >
                     <RotateCw className="size-4" />
                   </Button>
                 </ToolbarTooltip>
-                <ToolbarTooltip label="Rotate clockwise">
+                <ToolbarTooltip label={t('rotateClockwise')}>
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    aria-label="Rotate clockwise"
+                    aria-label={t('rotateClockwise')}
                     disabled={controlsDisabled}
                     onClick={() => onRotate(1)}
                   >
@@ -947,12 +963,12 @@ function PDFViewerToolbar({
             </>
           ) : null}
           <div className="flex flex-none items-center gap-1">
-            <ToolbarTooltip label="Zoom out">
+            <ToolbarTooltip label={t('zoomOut')}>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Zoom out"
+                aria-label={t('zoomOut')}
                 disabled={controlsDisabled || currentZoomLevel <= ZOOM_OPTIONS[0]}
                 onClick={() => {
                   const nextZoom = [...ZOOM_OPTIONS]
@@ -971,22 +987,24 @@ function PDFViewerToolbar({
               modal={false}
             >
               <SelectTrigger size="sm" className="w-[84px] min-w-[84px]">
-                <SelectValue placeholder="Zoom">{Math.round(currentZoomLevel * 100)}%</SelectValue>
+                <SelectValue placeholder={t('zoomLabel')}>
+                  {t('zoomPercent', { percent: format.number(Math.round(currentZoomLevel * 100)) })}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent alignItemWithTrigger={false}>
                 {ZOOM_OPTIONS.map((option) => (
                   <SelectItem key={option} value={String(option)}>
-                    {Math.round(option * 100)}%
+                    {t('zoomPercent', { percent: format.number(Math.round(option * 100)) })}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <ToolbarTooltip label="Zoom in">
+            <ToolbarTooltip label={t('zoomIn')}>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label="Zoom in"
+                aria-label={t('zoomIn')}
                 disabled={
                   controlsDisabled || currentZoomLevel >= ZOOM_OPTIONS[ZOOM_OPTIONS.length - 1]
                 }
@@ -1105,6 +1123,8 @@ function PDFViewerThumbnails({
   selectedPageIndexes: Set<number>;
   onSelectPage: (pageNumber: number, mode: ThumbnailSelectionMode) => void;
 }) {
+  const t = useTranslations('pdfViewer');
+  const format = useAppFormatters();
   const thumbnailListboxId = React.useId();
   const activeDescendantId =
     activePage > 0 ? `${thumbnailListboxId}-page-${activePage}` : undefined;
@@ -1174,7 +1194,7 @@ function PDFViewerThumbnails({
               role="option"
               data-pdf-viewer-thumbnail-option={pageNumber}
               aria-current={isActive ? 'page' : undefined}
-              aria-label={`Page ${pageNumber}`}
+              aria-label={t('pageOption', { page: format.number(pageNumber) })}
               aria-posinset={pageNumber}
               aria-selected={isSelected}
               aria-setsize={pageCount}
@@ -1215,7 +1235,7 @@ function PDFViewerThumbnails({
                 style={{ height: meta.labelHeight }}
               >
                 <span className="flex min-w-5 items-center justify-center px-1.5 text-center leading-5">
-                  {pageNumber}
+                  {format.number(pageNumber)}
                 </span>
               </span>
             </div>
@@ -1242,6 +1262,7 @@ function PDFViewerThumbnailScrollArea({
   pageRotationDeltas: PageRotationDeltas;
   pdfDocument: PdfDocumentObject | null;
 }) {
+  const t = useTranslations('pdfViewer');
   const { plugin: thumbnailPlugin } = useThumbnailPlugin();
   const viewportRef = React.useRef<HTMLDivElement | null>(null);
   const [viewportMetrics, setViewportMetrics] = React.useState({
@@ -1342,7 +1363,7 @@ function PDFViewerThumbnailScrollArea({
       viewportClassName="group/pdf-thumbnail-sidebar px-4 focus-visible:ring-0 focus-visible:ring-offset-0"
       viewportProps={{
         'aria-activedescendant': activeDescendantId,
-        'aria-label': 'PDF pages',
+        'aria-label': t('pdfPages'),
         'aria-multiselectable': true,
         onKeyDown,
         onMouseDown: (event) => {
@@ -2360,6 +2381,7 @@ export const PDFViewer = React.forwardRef<PDFViewerHandle, PDFViewerProps>(funct
   },
   ref,
 ) {
+  const t = useTranslations('pdfViewer');
   const { engine, error: engineError } = useSharedPdfEngine();
   const [uploadedPdfFile, setUploadedPdfFile] = React.useState<{
     src: string | undefined;
@@ -2425,7 +2447,7 @@ export const PDFViewer = React.forwardRef<PDFViewerHandle, PDFViewerProps>(funct
       <PDFViewerFallbackShell
         className={className}
         defaultZoom={defaultZoom}
-        errorMessage="Unable to load the PDF engine."
+        errorMessage={t('loadEngineError')}
         showDownload={showDownload}
         showRotateControls={showRotateControls}
         showToolbar={showToolbar}
@@ -2491,10 +2513,11 @@ export const PDFViewer = React.forwardRef<PDFViewerHandle, PDFViewerProps>(funct
   );
 });
 function InlineSpinner({ className, ...props }: InlineRegistryIconProps) {
+  const t = useTranslations('pdfViewer');
   return (
     <LoaderCircle
       role="status"
-      aria-label="Loading"
+      aria-label={t('loading')}
       className={cn('size-4 animate-spin', className)}
       {...props}
     />

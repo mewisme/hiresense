@@ -66,7 +66,7 @@ export function DocumentViewerThumbnailSidebar({
       data-sidebar-mode={inline ? 'inline' : 'overlay'}
       data-sidebar-open={open ? 'true' : 'false'}
       className={cn(
-        'absolute inset-y-0 left-0 z-30 shrink-0 overflow-hidden border-r bg-sidebar shadow-lg',
+        'absolute inset-y-0 left-0 z-30 shrink-0 overflow-hidden border-r bg-sidebar shadow-soft',
         widthClassName,
         shouldAnimateSidebar
           ? 'transition-[translate,margin-left,border-color] duration-200 ease-out'

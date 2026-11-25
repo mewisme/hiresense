@@ -8,7 +8,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@hiresense/ui/components/empty';
-import { cn } from '@hiresense/ui/lib/utils';
 
 export function PageEmptyState({
   title,
@@ -18,17 +17,17 @@ export function PageEmptyState({
   className,
 }: {
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
   icon?: ReactNode;
   children?: ReactNode;
   className?: string;
 }) {
   return (
-    <Empty className={cn('min-h-72 border bg-card', className)}>
+    <Empty className={className}>
       <EmptyHeader>
         <EmptyMedia variant="icon">{icon ?? <CircleAlert />}</EmptyMedia>
-        <EmptyTitle>{title}</EmptyTitle>
-        <EmptyDescription>{description}</EmptyDescription>
+        <EmptyTitle className="font-sans font-medium">{title}</EmptyTitle>
+        {description ? <EmptyDescription>{description}</EmptyDescription> : null}
       </EmptyHeader>
       {children ? <EmptyContent>{children}</EmptyContent> : null}
     </Empty>
