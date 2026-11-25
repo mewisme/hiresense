@@ -2,52 +2,54 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { BriefcaseBusiness, Plus } from 'lucide-react';
-import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@hiresense/ui/components/empty';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@hiresense/ui/components/table';
 import { PageEmptyState } from '@/components/page/page-empty-state';
 import { PageHeader } from '@/components/page/page-header';
+import { StatusBadge } from '@/components/page/status-badge';
+import { AppDataGrid, type AppDataGridColumn } from '@/components/reui/app-data-grid';
+import { Frame, FrameHeader, FramePanel } from '@/components/reui/frame';
+import { TableFilters } from '@/components/reui/table-filters';
+import { RowActionsMenu } from '@/features/admin/row-actions-menu';
 import type { ManagedJobListItem } from '@/features/recruiter/types';
-import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
+import { apiRequest, fetchMe, getUserFacingError, hasWorkspaceAccess } from '@/lib/api-client';
+
+const JOB_STATUSES = ['PUBLISHED', 'DRAFT', 'PAUSED', 'CLOSED'];
 
 export function JobsManageView({ companyId }: { companyId: string }) {
+  const t = useTranslations('recruiter');
+  const format = useAppFormatters();
+  const labels = useDomainLabels();
   const router = useRouter();
   const [jobs, setJobs] = useState<ManagedJobListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const [status, setStatus] = useState('ALL');
+  const [query, setQuery] = useState('');
 
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'RECRUITER')) {
-      router.replace('/login');
-      return;
-    }
     let cancelled = false;
     async function load() {
       try {
+        const session = await fetchMe();
+        if (cancelled) return;
+        if (!hasWorkspaceAccess(session, 'recruiter')) {
+          router.replace('/login');
+          return;
+        }
         const next = await apiRequest<ManagedJobListItem[]>(`/api/companies/${companyId}/jobs`);
-        if (!cancelled) setJobs(next);
+        if (!cancelled) {
+          setJobs(next);
+          setError(null);
+        }
       } catch (loadError) {
-        if (!cancelled)
-          setError(loadError instanceof Error ? loadError.message : 'Unable to load jobs.');
+        if (!cancelled) setError(getUserFacingError(loadError, t('jobsLoadError')));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -56,100 +58,157 @@ export function JobsManageView({ companyId }: { companyId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [companyId, router]);
+  }, [companyId, router, t, reload]);
+
+  const jobTitle = (job: ManagedJobListItem) =>
+    job.currentPublishedVersion?.title ?? job.currentDraftVersion?.title ?? job.slug;
+  const term = query.toLowerCase();
+  const rows = jobs.filter(
+    (job) =>
+      (status === 'ALL' || job.status === status) &&
+      (!term || jobTitle(job).toLowerCase().includes(term)),
+  );
+  const createJobHref = `/recruiter/companies/${companyId}/jobs/new`;
+
+  const columns: AppDataGridColumn<ManagedJobListItem>[] = [
+    {
+      id: 'job',
+      header: t('job'),
+      size: 360,
+      cell: ({ row }) => (
+        <span className="whitespace-normal py-1 font-medium text-foreground">
+          {jobTitle(row.original)}
+        </span>
+      ),
+    },
+    {
+      id: 'status',
+      header: t('status'),
+      size: 150,
+      cell: ({ row }) => (
+        <StatusBadge status={row.original.status} label={labels.jobStatus(row.original.status)} />
+      ),
+    },
+    {
+      id: 'draft',
+      header: t('draft'),
+      size: 120,
+      cell: ({ row }) => (
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {row.original.currentDraftVersion
+            ? t('versionPrefix', {
+                version: format.number(row.original.currentDraftVersion.versionNo),
+              })
+            : t('dash')}
+        </span>
+      ),
+    },
+    {
+      id: 'published',
+      header: t('published'),
+      size: 120,
+      cell: ({ row }) => (
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {row.original.currentPublishedVersion
+            ? t('versionPrefix', {
+                version: format.number(row.original.currentPublishedVersion.versionNo),
+              })
+            : t('dash')}
+        </span>
+      ),
+    },
+    {
+      id: 'actions',
+      header: '',
+      size: 64,
+      cell: ({ row }) => (
+        <div className="flex justify-end">
+          <RowActionsMenu
+            actions={[
+              {
+                key: 'manage',
+                label: t('manage'),
+                onSelect: () =>
+                  router.push(`/recruiter/companies/${companyId}/jobs/${row.original.id}`),
+              },
+            ]}
+          />
+        </div>
+      ),
+    },
+  ];
 
   if (loading)
     return (
-      <div className="space-y-6">
+      <div className="flex flex-col gap-6">
         <Skeleton className="h-16 w-72 max-w-full" />
         <Skeleton className="h-72" />
       </div>
     );
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
       <PageHeader
-        title="Jobs"
-        description="Manage drafts, publishing, lifecycle state, and applicant review for this company."
+        title={t('jobsTitle')}
+        description={t('jobsDescription')}
         action={
-          <Button
-            nativeButton={false}
-            render={<Link href={`/recruiter/companies/${companyId}/jobs/new`} />}
-          >
+          <Button nativeButton={false} render={<Link href={createJobHref} />}>
             <Plus />
-            Create job
+            {t('createJob')}
           </Button>
         }
       />
-      {error ? <PageEmptyState title="Unable to load jobs" description={error} /> : null}
-      {!error && jobs.length === 0 ? (
-        <Empty className="min-h-64 border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <BriefcaseBusiness />
-            </EmptyMedia>
-            <EmptyTitle>No jobs yet</EmptyTitle>
-            <EmptyDescription>
-              Create the first structured job draft for this company.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button
-              nativeButton={false}
-              render={<Link href={`/recruiter/companies/${companyId}/jobs/new`} />}
-            >
-              Create job
-            </Button>
-          </EmptyContent>
-        </Empty>
-      ) : null}
-      {!error && jobs.length > 0 ? (
-        <div className="overflow-hidden rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Job</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Draft</TableHead>
-                <TableHead>Published</TableHead>
-                <TableHead className="text-right">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {jobs.map((job) => (
-                <TableRow key={job.id}>
-                  <TableCell className="font-medium">
-                    {job.currentPublishedVersion?.title ??
-                      job.currentDraftVersion?.title ??
-                      job.slug}
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="outline">{job.status}</Badge>
-                  </TableCell>
-                  <TableCell>
-                    {job.currentDraftVersion ? `v${job.currentDraftVersion.versionNo}` : '—'}
-                  </TableCell>
-                  <TableCell>
-                    {job.currentPublishedVersion
-                      ? `v${job.currentPublishedVersion.versionNo}`
-                      : '—'}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      nativeButton={false}
-                      size="sm"
-                      variant="ghost"
-                      render={<Link href={`/recruiter/companies/${companyId}/jobs/${job.id}`} />}
-                    >
-                      Manage
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ) : null}
+      <Frame>
+        {!error && jobs.length > 0 ? (
+          <FrameHeader>
+            <TableFilters
+              fields={[
+                {
+                  id: 'status',
+                  label: t('status'),
+                  type: 'select',
+                  options: JOB_STATUSES.map((value) => ({ value, label: labels.jobStatus(value) })),
+                },
+                { id: 'query', label: t('job'), type: 'text' },
+              ]}
+              values={{ status: status === 'ALL' ? '' : status, query }}
+              onChange={(values) => {
+                setStatus(values.status || 'ALL');
+                setQuery(values.query ?? '');
+              }}
+            />
+          </FrameHeader>
+        ) : null}
+        <FramePanel className="p-0">
+          <AppDataGrid
+            columns={columns}
+            data={rows}
+            getRowId={(row) => row.id}
+            loading={false}
+            error={error}
+            onRetry={() => {
+              setLoading(true);
+              setReload((current) => current + 1);
+            }}
+            minWidth={680}
+            empty={
+              jobs.length === 0 ? (
+                <PageEmptyState
+                  title={t('noJobsTitle')}
+                  description={t('noJobsDescription')}
+                  icon={<BriefcaseBusiness />}
+                >
+                  <Button nativeButton={false} render={<Link href={createJobHref} />}>
+                    {t('createJob')}
+                  </Button>
+                </PageEmptyState>
+              ) : (
+                <PageEmptyState title={t('noJobsTitle')} icon={<BriefcaseBusiness />} />
+              )
+            }
+          />
+        </FramePanel>
+      </Frame>
     </div>
   );
 }

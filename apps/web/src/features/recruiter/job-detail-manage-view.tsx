@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Fragment, useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import {
   Archive,
   ArrowLeft,
@@ -25,7 +26,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@hiresense/ui/components/alert-dialog';
-import { Badge } from '@hiresense/ui/components/badge';
+import { Badge } from '@/components/reui/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
   Card,
@@ -45,53 +46,58 @@ import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
 import { toast } from '@hiresense/ui/components/toast';
 import { PageEmptyState } from '@/components/page/page-empty-state';
+import { AppDataGrid, type AppDataGridColumn } from '@/components/reui/app-data-grid';
+import {
+  Frame,
+  FrameDescription,
+  FrameHeader,
+  FrameTitle,
+  FramePanel,
+} from '@/components/reui/frame';
 import { JobForm, jobFormFromVersion, toJobPayload } from './job-form';
 import { JobIntelligencePanel } from './job-intelligence-panel';
 import type {
-  CompanyMemberDetail,
+  CompanyAccessDetail,
   JobFormValue,
   JobIntelligenceRun,
   ManagedJobDetail,
   SkillOption,
 } from './types';
-import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { translateProcessingError } from '@/i18n/error-registry';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
+import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
+import { apiRequest, fetchMe, getUserFacingError, hasWorkspaceAccess } from '@/lib/api-client';
 
 type JobLifecycleAction = 'pause' | 'close' | 'reopen' | 'archive' | 'delete';
 type ConfirmedJobLifecycleAction = Extract<JobLifecycleAction, 'close' | 'archive' | 'delete'>;
-const JOB_MANAGE_MEMBERSHIP_ROLES = new Set(['OWNER', 'ADMIN', 'RECRUITER']);
 
-const lifecycleActionCopy: Record<
-  JobLifecycleAction,
-  { label: string; successTitle: string; successDescription: string }
-> = {
-  pause: {
-    label: 'Pause',
-    successTitle: 'Job paused',
-    successDescription: 'The opening is hidden from public discovery until it is reopened.',
-  },
-  close: {
-    label: 'Close',
-    successTitle: 'Job closed',
-    successDescription: 'The opening is closed to new applications and can be reopened later.',
-  },
-  reopen: {
-    label: 'Reopen',
-    successTitle: 'Job reopened',
-    successDescription: 'The current published version is available to candidates again.',
-  },
-  archive: {
-    label: 'Archive',
-    successTitle: 'Job archived',
-    successDescription: 'The job is now read-only and can still be deleted.',
-  },
-  delete: {
-    label: 'Delete',
-    successTitle: 'Job deleted',
-    successDescription: 'The job has been removed from active recruiter views.',
-  },
-};
+const lifecycleActionLabels = {
+  pause: 'pause',
+  close: 'close',
+  reopen: 'reopen',
+  archive: 'archive',
+  delete: 'delete',
+} as const satisfies Record<JobLifecycleAction, string>;
+const lifecycleActionSuccessTitles = {
+  pause: 'jobPausedTitle',
+  close: 'jobClosedTitle',
+  reopen: 'jobReopenedTitle',
+  archive: 'jobArchivedTitle',
+  delete: 'jobDeletedTitle',
+} as const satisfies Record<JobLifecycleAction, string>;
+const lifecycleActionSuccessDescriptions = {
+  pause: 'jobPausedDescription',
+  close: 'jobClosedDescription',
+  reopen: 'jobReopenedDescription',
+  archive: 'jobArchivedDescription',
+  delete: 'jobDeletedDescription',
+} as const satisfies Record<JobLifecycleAction, string>;
 
 export function JobDetailManageView({ companyId, jobId }: { companyId: string; jobId: string }) {
+  const t = useTranslations('recruiter');
+  const format = useAppFormatters();
+  const labels = useDomainLabels();
   const router = useRouter();
   const [job, setJob] = useState<ManagedJobDetail | null>(null);
   const [skills, setSkills] = useState<SkillOption[]>([]);
@@ -106,35 +112,37 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
   const [lifecyclePending, setLifecyclePending] = useState<JobLifecycleAction | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmedJobLifecycleAction | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'RECRUITER')) {
-      router.replace('/login');
-      return;
-    }
     let cancelled = false;
     async function load() {
       try {
+        const session = await fetchMe();
+        if (cancelled) return;
+        if (!hasWorkspaceAccess(session, 'recruiter')) {
+          router.replace('/login');
+          return;
+        }
         const [nextJob, nextSkills, company] = await Promise.all([
           apiRequest<ManagedJobDetail>(`/api/companies/${companyId}/jobs/${jobId}`),
           apiRequest<SkillOption[]>('/api/skills'),
-          apiRequest<CompanyMemberDetail>(`/api/companies/${companyId}`),
+          apiRequest<CompanyAccessDetail>(`/api/companies/${companyId}`),
         ]);
         const version = editableVersion(nextJob);
-        const nextIntelligence = version
-          ? await loadLatestIntelligence(companyId, jobId, version.id)
-          : null;
+        const nextIntelligence =
+          version && company.permissions.canManageJobs
+            ? await loadLatestIntelligence(companyId, jobId, version.id)
+            : null;
         if (!cancelled) {
           setJob(nextJob);
           setSkills(nextSkills);
-          setCanManage(JOB_MANAGE_MEMBERSHIP_ROLES.has(company.membership.role));
+          setCanManage(company.permissions.canManageJobs);
           setForm(version ? jobFormFromVersion(version) : null);
           setIntelligence(nextIntelligence);
         }
       } catch (loadError) {
-        if (!cancelled)
-          setError(loadError instanceof Error ? loadError.message : 'Unable to load job.');
+        if (!cancelled) setError(getUserFacingError(loadError, t('jobLoadError')));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -143,21 +151,24 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
     return () => {
       cancelled = true;
     };
-  }, [companyId, jobId, router]);
+  }, [companyId, jobId, router, t, attempt]);
 
-  useEffect(() => {
-    if (!intelligence || !['PENDING', 'PROCESSING'].includes(intelligence.status)) return;
-    const version = job ? editableVersion(job) : null;
-    if (!version) return;
-    const timer = setInterval(
-      () =>
-        void loadLatestIntelligence(companyId, jobId, version.id)
-          .then(setIntelligence)
-          .catch(() => undefined),
-      2000,
-    );
-    return () => clearInterval(timer);
-  }, [companyId, intelligence, job, jobId]);
+  const intelligenceVersionId = job ? editableVersion(job)?.id : undefined;
+  useRealtimeInvalidation({
+    key: `job-intelligence:${companyId}:${jobId}`,
+    topics: [`job:${jobId}`],
+    resources: ['job-intelligence'],
+    entityId: jobId,
+    mode: 'active-run',
+    active: !!intelligence && ['PENDING', 'PROCESSING'].includes(intelligence.status),
+    enabled: canManage && !!intelligenceVersionId,
+    // Silent snapshot of the latest run only: never call reload(), which resets the form draft.
+    refresh: async (signal) => {
+      if (!intelligenceVersionId) return;
+      const run = await loadLatestIntelligence(companyId, jobId, intelligenceVersionId, signal);
+      if (!signal.aborted) setIntelligence(run);
+    },
+  });
 
   async function reload() {
     const nextJob = await apiRequest<ManagedJobDetail>(`/api/companies/${companyId}/jobs/${jobId}`);
@@ -183,12 +194,11 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
       await reload();
       toast.add({
         type: 'success',
-        title: 'Draft saved',
-        description:
-          'Recruiter-confirmed values are now stored in the normal JobVersion lifecycle.',
+        title: t('draftSavedTitle'),
+        description: t('draftSavedDescription'),
       });
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Unable to save draft.');
+      setError(getUserFacingError(saveError, t('draftSaveError')));
     } finally {
       setSaving(false);
     }
@@ -196,7 +206,7 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
 
   async function publish() {
     if (dirty) {
-      setError('Save draft changes before publishing.');
+      setError(t('saveBeforePublishing'));
       return;
     }
     setPublishing(true);
@@ -206,11 +216,11 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
       await reload();
       toast.add({
         type: 'success',
-        title: 'Job published',
-        description: 'Candidates can now discover and apply to this opening.',
+        title: t('jobPublishedTitle'),
+        description: t('jobPublishedDescription'),
       });
     } catch (publishError) {
-      setError(publishError instanceof Error ? publishError.message : 'Unable to publish job.');
+      setError(getUserFacingError(publishError, t('jobPublishError')));
     } finally {
       setPublishing(false);
     }
@@ -224,11 +234,10 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
       await apiRequest(action === 'delete' ? base : `${base}/${action}`, {
         method: action === 'delete' ? 'DELETE' : 'POST',
       });
-      const copy = lifecycleActionCopy[action];
       toast.add({
         type: 'success',
-        title: copy.successTitle,
-        description: copy.successDescription,
+        title: t(lifecycleActionSuccessTitles[action]),
+        description: t(lifecycleActionSuccessDescriptions[action]),
       });
       setConfirmAction(null);
       if (action === 'delete') {
@@ -237,11 +246,7 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
       }
       await reload();
     } catch (actionError) {
-      setError(
-        actionError instanceof Error
-          ? actionError.message
-          : `Unable to ${lifecycleActionCopy[action].label.toLowerCase()} job.`,
-      );
+      setError(getUserFacingError(actionError, t('lifecycleError', { action })));
     } finally {
       setLifecyclePending(null);
     }
@@ -258,16 +263,35 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
         { method: 'POST' },
       );
       setIntelligence(result);
-      toast.add({
-        type: 'success',
-        title: result.reused ? 'Existing analysis reused' : 'Job Intelligence queued',
-        description:
-          result.status === 'SUCCEEDED'
-            ? 'Review evidence and explicitly apply any structured suggestions you want to keep.'
-            : 'Analysis is running in the background and this view will update automatically.',
-      });
+      if (result.status === 'PENDING' || result.status === 'PROCESSING') {
+        toast.add({
+          title: result.status === 'PENDING' ? t('analysisQueued') : t('processing'),
+          description: t('analysisRunning'),
+        });
+      } else if (result.status === 'SUCCEEDED') {
+        toast.add({
+          type: 'success',
+          title: t('ready'),
+          description: t('analysisSucceeded'),
+        });
+      } else if (result.status === 'FAILED') {
+        toast.add({
+          type: 'error',
+          title: t('analysisFailed'),
+          description: translateProcessingError(
+            'job-intelligence',
+            result.errorCode,
+            t('analysisFailedDescription'),
+          ),
+        });
+      } else {
+        toast.add({
+          title: t('jobIntelligence'),
+          description: t('analysisIsStatus', { status: labels.processingStatus(result.status) }),
+        });
+      }
     } catch (analysisError) {
-      setError(analysisError instanceof Error ? analysisError.message : 'Unable to analyze job.');
+      setError(getUserFacingError(analysisError, t('analysisError')));
       try {
         setIntelligence(await loadLatestIntelligence(companyId, jobId, version.id));
       } catch {
@@ -292,8 +316,21 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
             : suggestion.priority === 'REQUIRED',
       });
     }
+    const skillNameById = new Map(skills.map((skill) => [skill.id, skill.name] as const));
+    const softSkills = form.softSkills
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const knownSoft = new Set(softSkills.map((name) => name.toLocaleLowerCase()));
+    for (const suggestion of output.softSkills ?? []) {
+      const name = skillNameById.get(suggestion.skillId) ?? suggestion.matchedText;
+      if (knownSoft.has(name.toLocaleLowerCase())) continue;
+      knownSoft.add(name.toLocaleLowerCase());
+      softSkills.push(name);
+    }
     setForm({
       ...form,
+      softSkills: softSkills.join('\n'),
       skills: [...selected.values()],
       experienceMinMonths: output.experience
         ? String(output.experience.minMonths)
@@ -308,21 +345,35 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
     setDirty(true);
     toast.add({
       type: 'success',
-      title: 'Suggestions staged',
-      description: 'Nothing has been persisted yet. Review the form and save the draft when ready.',
+      title: t('suggestionsStagedTitle'),
+      description: t('suggestionsStagedDescription'),
     });
   }
 
   if (loading)
     return (
-      <div className="space-y-6">
+      <div className="flex flex-col gap-6">
         <Skeleton className="h-20 w-full" />
         <Skeleton className="h-96" />
       </div>
     );
-  if (error && !job) return <PageEmptyState title="Unable to load job" description={error} />;
-  if (!job)
-    return <PageEmptyState title="Job not found" description="The requested job is unavailable." />;
+  if (error && !job)
+    return (
+      <PageEmptyState title={t('jobLoadErrorTitle')} description={error}>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            setError(null);
+            setLoading(true);
+            setAttempt((current) => current + 1);
+          }}
+        >
+          {t('retry')}
+        </Button>
+      </PageEmptyState>
+    );
+  if (!job) return <PageEmptyState title={t('jobNotFound')} description={t('jobUnavailable')} />;
 
   const version = editableVersion(job);
   const lifecycleActions = canManage ? lifecycleActionsFor(job.status) : [];
@@ -332,30 +383,35 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
     ['DRAFT', 'PUBLISHED', 'PAUSED'].includes(job.status);
   const archived = job.status === 'ARCHIVED';
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <Button
         nativeButton={false}
         variant="ghost"
         render={<Link href={`/recruiter/companies/${companyId}/jobs`} />}
       >
         <ArrowLeft />
-        Back to jobs
+        {t('backToJobs')}
       </Button>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-3xl font-semibold tracking-tight">
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
               {form?.title || version?.title || job.slug}
             </h1>
-            <Badge variant="outline">{job.status}</Badge>
+            <Badge variant="outline">{labels.jobStatus(job.status)}</Badge>
             {version ? (
-              <Badge variant="secondary">
-                {version.versionStatus} v{version.versionNo}
+              <Badge variant="primary-light">
+                {t('versionStatusAndNo', {
+                  status: labels.jobVersionStatus(version.versionStatus),
+                  version: format.number(version.versionNo),
+                })}
               </Badge>
             ) : null}
-            {dirty ? <Badge variant="outline">Unsaved changes</Badge> : null}
+            {dirty ? <Badge variant="outline">{t('unsavedChanges')}</Badge> : null}
           </div>
-          <p className="mt-2 text-sm text-muted-foreground">{jobStatusDescription(job.status)}</p>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {jobStatusDescription(t, job.status)}
+          </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
           {canPublish ? (
@@ -363,12 +419,12 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
               {publishing ? (
                 <>
                   <Spinner />
-                  Publishing
+                  {t('publishing')}
                 </>
               ) : (
                 <>
                   <Send />
-                  Publish draft
+                  {t('publishDraft')}
                 </>
               )}
             </Button>
@@ -382,7 +438,7 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
               }
             >
               <Users />
-              View applicants
+              {t('viewApplicants')}
             </Button>
           ) : null}
           {lifecycleActions.length > 0 ? (
@@ -397,7 +453,7 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
       </div>
       {error ? (
         <Alert variant="destructive">
-          <AlertTitle>Job action failed</AlertTitle>
+          <AlertTitle>{t('jobActionFailed')}</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
@@ -419,18 +475,17 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
             }}
             skills={skills}
             saving={saving}
-            submitLabel={
-              job.currentDraftVersion ? 'Save draft' : 'Create draft from published version'
-            }
+            submitLabel={job.currentDraftVersion ? t('saveDraft') : t('createDraftFromPublished')}
             onSubmit={() => void save()}
           />
           {job.currentDraftVersion && job.currentPublishedVersion ? (
             <Card>
               <CardHeader>
-                <CardTitle>Current published snapshot</CardTitle>
+                <CardTitle>{t('publishedSnapshot')}</CardTitle>
                 <CardDescription>
-                  Immutable v{job.currentPublishedVersion.versionNo}; draft edits above do not
-                  change this snapshot until publish.
+                  {t('publishedSnapshotDescription', {
+                    version: format.number(job.currentPublishedVersion.versionNo),
+                  })}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -445,14 +500,12 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
       ) : version ? (
         <Card>
           <CardHeader>
-            <CardTitle>{archived ? 'Archived job snapshot' : 'Read-only job snapshot'}</CardTitle>
+            <CardTitle>{archived ? t('archivedSnapshot') : t('readonlySnapshot')}</CardTitle>
             <CardDescription>
-              {archived
-                ? 'Archived jobs are read-only. Delete this job if it no longer needs to remain in recruiter history.'
-                : 'Your company membership can view this job but cannot change job content or lifecycle state.'}
+              {archived ? t('archivedSnapshotDescription') : t('readonlySnapshotDescription')}
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-2">
+          <CardContent className="flex flex-col gap-2">
             <div className="font-medium">{version.title}</div>
             <p className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground">
               {version.summary ?? version.description}
@@ -461,8 +514,8 @@ export function JobDetailManageView({ companyId, jobId }: { companyId: string; j
         </Card>
       ) : (
         <PageEmptyState
-          title="No job version available"
-          description="This job has no editable or published version."
+          title={t('noJobVersion')}
+          description={t('noJobVersionDescription')}
           className="min-h-56"
         />
       )}
@@ -488,15 +541,21 @@ function JobLifecycleMenu({
   onRun: (action: JobLifecycleAction) => void;
   onConfirm: (action: ConfirmedJobLifecycleAction) => void;
 }) {
+  const t = useTranslations('recruiter');
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <Button variant="outline" size="sm" aria-label="Job actions" disabled={pending != null} />
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={t('jobActions')}
+            disabled={pending != null}
+          />
         }
       >
         {pending ? <Spinner /> : <Ellipsis />}
-        Actions
+        {t('actions')}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {actions.map((action, index) => {
@@ -510,7 +569,7 @@ function JobLifecycleMenu({
                 onClick={() => (destructive ? onConfirm(action) : onRun(action))}
               >
                 <Icon />
-                {lifecycleActionCopy[action].label}
+                {t(lifecycleActionLabels[action])}
               </DropdownMenuItem>
             </Fragment>
           );
@@ -531,26 +590,27 @@ function LifecycleConfirmation({
   onOpenChange: (open: boolean) => void;
   onConfirm: (action: ConfirmedJobLifecycleAction) => void;
 }) {
+  const t = useTranslations('recruiter');
   if (!action) return null;
-  const label = lifecycleActionCopy[action].label;
+  const label = t(lifecycleActionLabels[action]);
   return (
     <AlertDialog open onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{label} this job?</AlertDialogTitle>
+          <AlertDialogTitle>{t('confirmJobAction', { action: label })}</AlertDialogTitle>
           <AlertDialogDescription>
-            {lifecycleConfirmationDescription(action)}
+            {lifecycleConfirmationDescription(t, action)}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>{t('cancel')}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             disabled={pending}
             onClick={() => onConfirm(action)}
           >
             {pending ? <Spinner /> : null}
-            Confirm {label.toLowerCase()}
+            {t('confirmAction', { action: label.toLowerCase() })}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -559,36 +619,64 @@ function LifecycleConfirmation({
 }
 
 function JobVersionHistory({ versions }: { versions: ManagedJobDetail['versions'] }) {
+  const t = useTranslations('recruiter');
+  const format = useAppFormatters();
+  const labels = useDomainLabels();
+  const columns: AppDataGridColumn<ManagedJobDetail['versions'][number]>[] = [
+    {
+      accessorKey: 'title',
+      header: t('title'),
+      size: 360,
+      cell: ({ row }) => <span className="block truncate font-medium">{row.original.title}</span>,
+    },
+    {
+      id: 'version',
+      header: t('versionColumn'),
+      size: 120,
+      cell: ({ row }) => (
+        <Badge variant="outline" className="tabular-nums">
+          {t('versionPrefix', { version: format.number(row.original.versionNo) })}
+        </Badge>
+      ),
+    },
+    {
+      id: 'status',
+      header: t('statusColumn'),
+      size: 160,
+      cell: ({ row }) => (
+        <Badge variant={row.original.versionStatus === 'PUBLISHED' ? 'primary-light' : 'outline'}>
+          {labels.jobVersionStatus(row.original.versionStatus)}
+        </Badge>
+      ),
+    },
+    {
+      id: 'createdAt',
+      header: t('createdColumn'),
+      size: 160,
+      cell: ({ row }) => (
+        <span className="tabular-nums text-muted-foreground">
+          {format.date(row.original.createdAt)}
+        </span>
+      ),
+    },
+  ];
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Version history</CardTitle>
-        <CardDescription>
-          Immutable published snapshots and recruiter-created drafts.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="divide-y p-0">
-        {versions.map((version) => (
-          <div
-            key={version.id}
-            className="flex flex-col gap-2 px-6 py-4 sm:flex-row sm:items-center sm:justify-between"
-          >
-            <div className="min-w-0">
-              <div className="truncate text-sm font-medium">{version.title}</div>
-              <div className="text-xs text-muted-foreground">
-                Created {formatDate(version.createdAt)}
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <Badge variant="outline">v{version.versionNo}</Badge>
-              <Badge variant={version.versionStatus === 'PUBLISHED' ? 'secondary' : 'outline'}>
-                {version.versionStatus}
-              </Badge>
-            </div>
-          </div>
-        ))}
-      </CardContent>
-    </Card>
+    <Frame>
+      <FrameHeader>
+        <FrameTitle>{t('versionHistory')}</FrameTitle>
+        <FrameDescription>{t('versionHistoryDescription')}</FrameDescription>
+      </FrameHeader>
+      <FramePanel className="p-0">
+        <AppDataGrid
+          columns={columns}
+          data={versions}
+          getRowId={(row) => row.id}
+          loading={false}
+          minWidth={640}
+          empty={<PageEmptyState title={t('versionHistory')} />}
+        />
+      </FramePanel>
+    </Frame>
   );
 }
 
@@ -615,29 +703,22 @@ function lifecycleActionIcon(action: JobLifecycleAction) {
   return Trash2;
 }
 
-function lifecycleConfirmationDescription(action: ConfirmedJobLifecycleAction) {
-  if (action === 'close')
-    return 'Candidates can no longer discover or apply to this opening. You can reopen the current published version later.';
-  if (action === 'archive')
-    return 'The job becomes read-only and cannot be reopened or edited. Its version history remains available until deletion.';
-  return 'This removes the job from active recruiter views. Existing version records remain associated with the deleted job for data integrity.';
+function lifecycleConfirmationDescription(
+  t: ReturnType<typeof useTranslations>,
+  action: ConfirmedJobLifecycleAction,
+) {
+  if (action === 'close') return t('confirmCloseDescription');
+  if (action === 'archive') return t('confirmArchiveDescription');
+  return t('confirmDeleteDescription');
 }
 
-function jobStatusDescription(status: string) {
-  if (status === 'DRAFT')
-    return 'Finish the draft, review optional AI suggestions, then publish explicitly.';
-  if (status === 'PUBLISHED')
-    return 'This opening is live. Pause or close it when candidate intake should stop.';
-  if (status === 'PAUSED')
-    return 'Candidate discovery is paused. Reopen the current published version or close the opening.';
-  if (status === 'CLOSED')
-    return 'Candidate intake is closed. Reopen, archive, or delete the job when appropriate.';
-  if (status === 'ARCHIVED') return 'This job is archived and read-only.';
-  return 'Manage this job and its recruiter-controlled versions.';
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value));
+function jobStatusDescription(t: ReturnType<typeof useTranslations>, status: string) {
+  if (status === 'DRAFT') return t('statusDraftDescription');
+  if (status === 'PUBLISHED') return t('statusPublishedDescription');
+  if (status === 'PAUSED') return t('statusPausedDescription');
+  if (status === 'CLOSED') return t('statusClosedDescription');
+  if (status === 'ARCHIVED') return t('statusArchivedDescription');
+  return t('statusDefaultDescription');
 }
 
 function editableVersion(job: ManagedJobDetail) {
@@ -654,9 +735,15 @@ function intelligenceUrl(
   return action ? `${base}/${action}` : base;
 }
 
-async function loadLatestIntelligence(companyId: string, jobId: string, versionId: string) {
+async function loadLatestIntelligence(
+  companyId: string,
+  jobId: string,
+  versionId: string,
+  signal?: AbortSignal,
+) {
   const response = await apiRequest<{ run: JobIntelligenceRun | null }>(
     intelligenceUrl(companyId, jobId, versionId, 'latest'),
+    { signal },
   );
   return response.run;
 }

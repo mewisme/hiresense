@@ -1,8 +1,9 @@
 'use client';
 
 import { RefreshCw, Sparkles } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
-import { Badge } from '@hiresense/ui/components/badge';
+import { Badge } from '@/components/reui/badge';
 import { Button } from '@hiresense/ui/components/button';
 import {
   Card,
@@ -11,10 +12,19 @@ import {
   CardHeader,
   CardTitle,
 } from '@hiresense/ui/components/card';
+import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Separator } from '@hiresense/ui/components/separator';
 import { Spinner } from '@hiresense/ui/components/spinner';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { translateProcessingError } from '@/i18n/error-registry';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
 import type { JobIntelligenceRun } from './types';
 
+const WARNING_MESSAGE_KEYS = {
+  LANGUAGE_UNDETERMINED: 'warningLanguageUndetermined',
+  REQUIREMENTS_NOT_FOUND: 'warningRequirementsNotFound',
+} as const;
+type JobIntelligenceWarningKey = keyof typeof WARNING_MESSAGE_KEYS;
 export function JobIntelligencePanel({
   run,
   analyzing,
@@ -30,6 +40,9 @@ export function JobIntelligencePanel({
   onRerun: () => void;
   onApply: () => void;
 }) {
+  const t = useTranslations('recruiter');
+  const format = useAppFormatters();
+  const labels = useDomainLabels();
   const output = run?.output ?? null;
   const inFlight = run != null && ['PENDING', 'PROCESSING'].includes(run.status);
   return (
@@ -38,15 +51,11 @@ export function JobIntelligencePanel({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <CardTitle>Job Intelligence</CardTitle>
-              {run ? <Badge variant="outline">{run.status}</Badge> : null}
-              {run?.stale ? <Badge variant="destructive">Stale</Badge> : null}
-              {run?.reused ? <Badge variant="secondary">Reused</Badge> : null}
+              <CardTitle>{t('jobIntelligence')}</CardTitle>
+              {run ? <Badge variant="outline">{labels.processingStatus(run.status)}</Badge> : null}
+              {run?.stale ? <Badge variant="destructive-light">{t('stale')}</Badge> : null}
             </div>
-            <CardDescription className="mt-1">
-              AI suggestions are evidence-backed review aids. They do not change the job until you
-              apply them to the form and save the draft.
-            </CardDescription>
+            <CardDescription className="mt-1">{t('jobIntelligenceDescription')}</CardDescription>
           </div>
           <div className="flex items-center gap-2">
             {run ? (
@@ -57,82 +66,99 @@ export function JobIntelligencePanel({
                 onClick={onRerun}
               >
                 {analyzing || inFlight ? <Spinner /> : <RefreshCw />}
-                {inFlight ? 'Processing' : 'Rerun'}
+                {inFlight ? t('processing') : t('rerun')}
               </Button>
             ) : (
               <Button type="button" disabled={analyzing || dirty} onClick={onAnalyze}>
                 {analyzing ? <Spinner /> : <Sparkles />}
-                Analyze saved version
+                {t('analyzeSavedVersion')}
               </Button>
             )}
           </div>
         </div>
       </CardHeader>
-      <CardContent className="space-y-5">
+      <CardContent className="flex flex-col gap-5">
         {dirty ? (
           <Alert>
-            <AlertTitle>Save changes before analysis</AlertTitle>
-            <AlertDescription>
-              Job Intelligence analyzes the persisted JobVersion, not unsaved browser state.
-            </AlertDescription>
+            <AlertTitle>{t('saveBeforeAnalysisTitle')}</AlertTitle>
+            <AlertDescription>{t('saveBeforeAnalysisDescription')}</AlertDescription>
           </Alert>
         ) : null}
         {run?.stale ? (
           <Alert>
-            <AlertTitle>Analysis is stale</AlertTitle>
-            <AlertDescription>
-              The source text, canonical skill dictionary, or active parser changed after this run.
-              Rerun before relying on the suggestions.
-            </AlertDescription>
+            <AlertTitle>{t('analysisStaleTitle')}</AlertTitle>
+            <AlertDescription>{t('analysisStaleDescription')}</AlertDescription>
           </Alert>
         ) : null}
         {run?.status === 'FAILED' ? (
           <Alert variant="destructive">
-            <AlertTitle>{run.errorCode ?? 'Analysis failed'}</AlertTitle>
+            <AlertTitle>{t('analysisFailed')}</AlertTitle>
             <AlertDescription>
-              {run.errorMessage ?? 'Job Intelligence could not complete.'}
+              {translateProcessingError(
+                'job-intelligence',
+                run.errorCode,
+                t('analysisFailedDescription'),
+              )}
             </AlertDescription>
           </Alert>
         ) : null}
-        {!run ? (
-          <p className="text-sm text-muted-foreground">
-            No analysis has been run for this saved job version.
-          </p>
-        ) : null}
+        {!run ? <p className="text-sm text-muted-foreground">{t('noAnalysisRun')}</p> : null}
         {run && !output && run.status !== 'FAILED' ? (
-          <p className="text-sm text-muted-foreground">Analysis is {run.status.toLowerCase()}.</p>
+          <div
+            className="flex flex-col gap-2"
+            role="status"
+            aria-label={t('analysisIsStatus', { status: labels.processingStatus(run.status) })}
+          >
+            <Skeleton className="h-5 w-48" />
+            <Skeleton className="h-24 w-full" />
+          </div>
         ) : null}
         {run && output ? (
           <>
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>{t('language', { language: output.detectedLanguage ?? t('unknown') })}</span>
               <span>
-                {run.pipeline.code}@{run.pipeline.semanticVersion}
+                {t('skillSuggestionsCount', { count: format.number(output.skills.length) })}
               </span>
-              <span>Language: {output.detectedLanguage ?? 'unknown'}</span>
-              <span>{output.skills.length} skill suggestions</span>
             </div>
             {output.skills.length > 0 ? (
-              <div className="space-y-3">
-                <div className="text-sm font-medium">Skill suggestions</div>
+              <div className="flex flex-col gap-3">
+                <div className="text-sm font-medium">{t('skillSuggestions')}</div>
                 <div className="grid gap-2 lg:grid-cols-2">
                   {output.skills.map((skill) => (
                     <div
                       key={`${skill.skillId}-${skill.evidence.text}`}
-                      className="rounded-lg border p-3"
+                      className="flex flex-col gap-1 border-s-2 ps-3"
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-medium">{skill.matchedText}</span>
-                        <Badge variant={skill.priority === 'REQUIRED' ? 'secondary' : 'outline'}>
-                          {skill.priority.toLowerCase()}
+                        <Badge
+                          variant={skill.priority === 'REQUIRED' ? 'primary-light' : 'outline'}
+                        >
+                          {labels.priority(skill.priority)}
                         </Badge>
                         <span className="text-xs text-muted-foreground">
-                          {Math.round(skill.confidence * 100)}%
+                          {t('confidencePercent', {
+                            percent: format.number(Math.round(skill.confidence * 100)),
+                          })}
                         </span>
                       </div>
-                      <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                        {skill.evidence.sourceField}: {skill.evidence.text}
+                      <p className="text-xs leading-5 text-muted-foreground">
+                        {labels.jobSourceField(skill.evidence.sourceField)}: {skill.evidence.text}
                       </p>
                     </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            {(output.softSkills ?? []).length > 0 ? (
+              <div className="flex flex-col gap-3">
+                <div className="text-sm font-medium">{t('softSkillSuggestions')}</div>
+                <div className="flex flex-wrap gap-2">
+                  {(output.softSkills ?? []).map((skill) => (
+                    <Badge key={`${skill.skillId}-${skill.evidence.text}`} variant="outline">
+                      {skill.matchedText}
+                    </Badge>
                   ))}
                 </div>
               </div>
@@ -140,42 +166,55 @@ export function JobIntelligencePanel({
             <Separator />
             <div className="grid gap-4 md:grid-cols-2">
               <SuggestionBlock
-                title="Experience"
+                title={t('experience')}
                 value={
                   output.experience
-                    ? `${output.experience.minMonths} months${output.experience.maxMonths == null ? '+' : ` - ${output.experience.maxMonths} months`}`
-                    : 'No structured suggestion'
+                    ? output.experience.maxMonths == null
+                      ? t('monthsOpenEnded', { min: format.number(output.experience.minMonths) })
+                      : t('monthsRange', {
+                          min: format.number(output.experience.minMonths),
+                          max: format.number(output.experience.maxMonths),
+                        })
+                    : t('noStructuredSuggestion')
                 }
                 evidence={output.experience?.evidence.text}
               />
               <SuggestionBlock
-                title="Education"
-                value={output.education?.minimumDegree ?? 'No structured suggestion'}
+                title={t('education')}
+                value={
+                  output.education?.minimumDegree
+                    ? labels.educationDegree(output.education.minimumDegree)
+                    : t('noStructuredSuggestion')
+                }
                 evidence={output.education?.evidence.text}
               />
             </div>
             {output.textRequirements.length > 0 ? (
               <>
                 <Separator />
-                <div className="space-y-3">
+                <div className="flex flex-col gap-3">
                   <div>
-                    <div className="text-sm font-medium">Preserved text evidence</div>
+                    <div className="text-sm font-medium">{t('preservedTextEvidence')}</div>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Unknown/domain text is intentionally preserved for recruiter review instead of
-                      being discarded.
+                      {t('preservedTextEvidenceDescription')}
                     </p>
                   </div>
-                  <div className="space-y-2">
+                  <div className="flex flex-col gap-2">
                     {output.textRequirements.map((item, index) => (
-                      <div key={`${item.kind}-${index}`} className="rounded-lg border px-3 py-2">
+                      <div
+                        key={`${item.kind}-${index}`}
+                        className="flex flex-col gap-2 border-s-2 ps-3"
+                      >
                         <div className="flex flex-wrap items-center gap-2">
-                          <Badge variant="outline">{item.kind.toLowerCase()}</Badge>
-                          <Badge variant="secondary">{item.priority.toLowerCase()}</Badge>
+                          <Badge variant="outline">
+                            {labels.jobTextRequirementKind(item.kind)}
+                          </Badge>
+                          <Badge variant="primary-light">{labels.priority(item.priority)}</Badge>
                           <span className="text-xs text-muted-foreground">
-                            {item.evidence.sourceField}
+                            {labels.jobSourceField(item.evidence.sourceField)}
                           </span>
                         </div>
-                        <p className="mt-2 text-sm">{item.text}</p>
+                        <p className="text-sm">{item.text}</p>
                       </div>
                     ))}
                   </div>
@@ -184,13 +223,22 @@ export function JobIntelligencePanel({
             ) : null}
             {output.warnings.length > 0 ? (
               <Alert>
-                <AlertTitle>Parser warnings</AlertTitle>
-                <AlertDescription>{output.warnings.join(', ')}</AlertDescription>
+                <AlertTitle>{t('parserWarnings')}</AlertTitle>
+                <AlertDescription>
+                  {[...new Set(output.warnings)]
+                    .map((warning) =>
+                      t(
+                        WARNING_MESSAGE_KEYS[warning as JobIntelligenceWarningKey] ??
+                          'warningAnalysisLimited',
+                      ),
+                    )
+                    .join(' ')}
+                </AlertDescription>
               </Alert>
             ) : null}
             <div className="flex justify-end">
               <Button type="button" variant="outline" disabled={run.stale} onClick={onApply}>
-                Apply structured suggestions to draft form
+                {t('applySuggestions')}
               </Button>
             </div>
           </>
@@ -210,10 +258,10 @@ function SuggestionBlock({
   evidence?: string;
 }) {
   return (
-    <div className="rounded-lg border p-3">
+    <div className="flex flex-col gap-1 border-s-2 ps-3">
       <div className="text-xs font-medium text-muted-foreground">{title}</div>
-      <div className="mt-1 text-sm font-medium">{value}</div>
-      {evidence ? <p className="mt-2 text-xs leading-5 text-muted-foreground">{evidence}</p> : null}
+      <div className="text-sm font-medium">{value}</div>
+      {evidence ? <p className="text-xs leading-5 text-muted-foreground">{evidence}</p> : null}
     </div>
   );
 }

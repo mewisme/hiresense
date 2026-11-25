@@ -39,17 +39,20 @@ export interface CompanyMembershipItem {
   id: string;
   role: string;
   status: string;
+  joinedAt: string | null;
   company: CompanyDetail;
 }
 
-export interface CompanyMemberDetail {
+export interface CompanyAccessDetail {
   company: CompanyDetail;
   membership: {
     id: string;
     role: string;
-    status: string;
+    status: 'ACTIVE';
     joinedAt: string | null;
-  };
+  } | null;
+  accessScope: 'SYSTEM_ADMIN' | 'COMPANY_MEMBER';
+  permissions: { canManageCompany: boolean; canManageJobs: boolean };
 }
 
 export interface ManagedJobListItem {
@@ -77,9 +80,13 @@ export interface SkillOption {
   id: string;
   name: string;
   normalizedName: string;
+  category?: { id: string; code: string; name: string } | null;
 }
 
 export interface JobLocationValue {
+  /** Province or ward public ID from the locations API; empty for a legacy free-text row. */
+  locationId: string;
+  addressText: string;
   displayName: string;
   city: string;
   region: string;
@@ -89,6 +96,7 @@ export interface JobLocationValue {
 export interface JobSkillValue {
   skillId: string;
   isRequired: boolean;
+  minExperienceMonths?: string;
 }
 
 export interface JobFormValue {
@@ -98,6 +106,8 @@ export interface JobFormValue {
   responsibilities: string;
   requirements: string;
   benefits: string;
+  /** One soft skill per line. */
+  softSkills: string;
   employmentType: string;
   workplaceType: string;
   experienceMinMonths: string;
@@ -121,6 +131,7 @@ export interface JobVersionDetail {
   responsibilities: string | null;
   requirements: string | null;
   benefits: string | null;
+  softSkills: string[];
   employmentType: string | null;
   workplaceType: string | null;
   experienceMinMonths: number | null;
@@ -132,6 +143,8 @@ export interface JobVersionDetail {
   applicationDeadline: string | null;
   locations: Array<{
     id: string;
+    locationId: string | null;
+    addressText: string | null;
     displayName: string;
     city: string | null;
     region: string | null;
@@ -186,6 +199,13 @@ export interface JobIntelligenceRun {
       evidence: { sourceField: string; text: string };
       confidence: number;
     }>;
+    /** Absent in analyses stored before soft skills were split out. */
+    softSkills?: Array<{
+      skillId: string;
+      matchedText: string;
+      evidence: { sourceField: string; text: string };
+      confidence: number;
+    }>;
     experience: {
       minMonths: number;
       maxMonths: number | null;
@@ -227,75 +247,6 @@ export interface RecruitmentStageOption {
   ordinal: number;
   isTerminal: boolean;
   terminalOutcome: string | null;
-}
-
-export type RecruiterRankingWarning =
-  | 'NO_MATCH_RESULT'
-  | 'INCOMPATIBLE_PIPELINE'
-  | 'MATCH_INCOMPLETE'
-  | 'STALE_JOB_VERSION'
-  | 'STALE_RESUME_PARSE'
-  | 'COMPONENT_UNAVAILABLE'
-  | 'COMPONENT_UNKNOWN';
-
-export interface RecruiterApplicationListItem {
-  id: string;
-  jobId: string;
-  jobVersionId: string;
-  appliedAt: string;
-  withdrawnAt: string | null;
-  currentStage: { id: string; code: string; name: string };
-  candidate: {
-    id: string;
-    fullName: string;
-    headline: string | null;
-    city: string | null;
-    region: string | null;
-    countryCode: string | null;
-    experienceMonthsDeclared: number | null;
-  };
-  jobVersion: { id: string; versionNo: number; title: string };
-  resumeVersion: {
-    id: string;
-    versionNo: number;
-    resume: { id: string; name: string };
-  };
-  ranking: {
-    rankable: boolean;
-    score: number | null;
-    matchRunId: string | null;
-    pipelineCode: string | null;
-    pipelineVersion: string | null;
-    completedAt: string | null;
-    warnings: RecruiterRankingWarning[];
-    evidenceSummary: {
-      requiredSkills: {
-        matched: number;
-        partial: number;
-        missing: number;
-        unknown: number;
-        total: number;
-      };
-    } | null;
-  };
-}
-
-export interface RecruiterApplicationsResponse {
-  items: RecruiterApplicationListItem[];
-  jobVersions: Array<{
-    id: string;
-    versionNo: number;
-    versionStatus: string;
-    title: string;
-    publishedAt: string | null;
-  }>;
-  ranking: {
-    enabled: boolean;
-    jobVersionId: string | null;
-    pipelineCode: string;
-    sortDirection: 'asc' | 'desc';
-  };
-  pagination: { page: number; limit: number; total: number; totalPages: number };
 }
 
 export interface RecruiterAnalyticsResponse {

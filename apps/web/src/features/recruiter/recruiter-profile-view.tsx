@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Button } from '@hiresense/ui/components/button';
@@ -18,12 +19,20 @@ import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { Spinner } from '@hiresense/ui/components/spinner';
 import { toast } from '@hiresense/ui/components/toast';
 import { PageHeader } from '@/components/page/page-header';
+import { PhoneInput } from '@/components/reui/phone-input';
 import type { RecruiterProfile } from '@/features/recruiter/types';
-import { ApiError, apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
+import {
+  ApiError,
+  apiRequest,
+  fetchMe,
+  getUserFacingError,
+  hasWorkspaceAccess,
+} from '@/lib/api-client';
 
 export function RecruiterProfileView() {
+  const t = useTranslations('recruiter');
   const router = useRouter();
-  const [exists, setExists] = useState(false);
+  const [profileState, setProfileState] = useState<'unknown' | 'existing' | 'missing'>('unknown');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [jobTitle, setJobTitle] = useState('');
@@ -32,24 +41,34 @@ export function RecruiterProfileView() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'RECRUITER')) {
-      router.replace('/login');
-      return;
-    }
     let cancelled = false;
     async function load() {
       try {
+        const session = await fetchMe();
+        if (cancelled) return;
+        if (!hasWorkspaceAccess(session, 'recruiter')) {
+          router.replace('/login');
+          setLoading(false);
+          return;
+        }
+      } catch (loadError) {
+        if (!cancelled) {
+          setError(getUserFacingError(loadError, t('profileLoadError')));
+          setLoading(false);
+        }
+        return;
+      }
+      try {
         const profile = await apiRequest<RecruiterProfile>('/api/recruiters/me');
         if (cancelled) return;
-        setExists(true);
+        setProfileState('existing');
         setFullName(profile.fullName);
         setPhone(profile.phone ?? '');
         setJobTitle(profile.jobTitle ?? '');
       } catch (loadError) {
         if (cancelled) return;
-        if (loadError instanceof ApiError && loadError.status === 404) setExists(false);
-        else setError(loadError instanceof Error ? loadError.message : 'Unable to load profile.');
+        if (loadError instanceof ApiError && loadError.status === 404) setProfileState('missing');
+        else setError(getUserFacingError(loadError, t('profileLoadError')));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -62,28 +81,29 @@ export function RecruiterProfileView() {
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
+    if (profileState === 'unknown') return;
     setSaving(true);
     setError(null);
     try {
       const profile = await apiRequest<RecruiterProfile>('/api/recruiters/me', {
-        method: exists ? 'PATCH' : 'POST',
+        method: profileState === 'existing' ? 'PATCH' : 'POST',
         body: JSON.stringify({
           fullName: fullName.trim(),
           phone: phone.trim() || null,
           jobTitle: jobTitle.trim() || null,
         }),
       });
-      setExists(true);
+      setProfileState('existing');
       setFullName(profile.fullName);
       setPhone(profile.phone ?? '');
       setJobTitle(profile.jobTitle ?? '');
       toast.add({
         type: 'success',
-        title: 'Profile saved',
-        description: 'Your recruiter profile is up to date.',
+        title: t('profileSavedTitle'),
+        description: t('profileSavedDescription'),
       });
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Unable to save profile.');
+      setError(getUserFacingError(saveError, t('profileSaveError')));
     } finally {
       setSaving(false);
     }
@@ -91,37 +111,32 @@ export function RecruiterProfileView() {
 
   if (loading)
     return (
-      <div className="mx-auto w-full max-w-3xl space-y-6">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
         <Skeleton className="h-16 w-80 max-w-full" />
         <Skeleton className="h-72" />
       </div>
     );
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-6">
-      <PageHeader
-        title="Recruiter profile"
-        description="Keep the identity used for company and recruitment workflows up to date."
-      />
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      <PageHeader title={t('profileTitle')} description={t('profileDescription')} />
       {error ? (
         <Alert variant="destructive">
-          <AlertTitle>Unable to save profile</AlertTitle>
+          <AlertTitle>{t('profileSaveErrorTitle')}</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
       <form onSubmit={(event) => void save(event)}>
         <Card>
           <CardHeader>
-            <CardTitle>Profile information</CardTitle>
-            <CardDescription>
-              This information identifies you inside company workspaces.
-            </CardDescription>
+            <CardTitle>{t('profileInformation')}</CardTitle>
+            <CardDescription>{t('profileInformationDescription')}</CardDescription>
           </CardHeader>
           <CardContent>
             <FieldGroup>
               <div className="grid gap-4 md:grid-cols-2">
                 <Field>
-                  <FieldLabel htmlFor="fullName">Full name</FieldLabel>
+                  <FieldLabel htmlFor="fullName">{t('fullName')}</FieldLabel>
                   <Input
                     id="fullName"
                     required
@@ -130,7 +145,7 @@ export function RecruiterProfileView() {
                   />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="jobTitle">Job title</FieldLabel>
+                  <FieldLabel htmlFor="jobTitle">{t('jobTitle')}</FieldLabel>
                   <Input
                     id="jobTitle"
                     value={jobTitle}
@@ -139,27 +154,29 @@ export function RecruiterProfileView() {
                 </Field>
               </div>
               <Field>
-                <FieldLabel htmlFor="phone">Phone</FieldLabel>
-                <Input
+                <FieldLabel htmlFor="phone">{t('phone')}</FieldLabel>
+                <PhoneInput
                   id="phone"
                   value={phone}
-                  onChange={(event) => setPhone(event.target.value)}
+                  onChange={(value) => setPhone(value ?? '')}
                   className="max-w-sm"
                 />
               </Field>
             </FieldGroup>
           </CardContent>
           <CardFooter className="justify-end border-t">
-            <Button type="submit" disabled={saving}>
+            <Button type="submit" disabled={saving || profileState === 'unknown'}>
               {saving ? (
                 <>
                   <Spinner />
-                  Saving
+                  {t('saving')}
                 </>
-              ) : exists ? (
-                'Save changes'
+              ) : profileState === 'unknown' ? (
+                t('profileUnavailable')
+              ) : profileState === 'existing' ? (
+                t('saveChanges')
               ) : (
-                'Create profile'
+                t('createProfile')
               )}
             </Button>
           </CardFooter>

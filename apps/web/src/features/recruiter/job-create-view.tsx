@@ -1,37 +1,42 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
-import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
+import { Button } from '@hiresense/ui/components/button';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { toast } from '@hiresense/ui/components/toast';
 import { PageHeader } from '@/components/page/page-header';
 import { JobForm, createEmptyJobForm, toJobPayload } from '@/features/recruiter/job-form';
 import type { JobFormValue, SkillOption } from '@/features/recruiter/types';
-import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
+import { apiRequest, fetchMe, getUserFacingError, hasWorkspaceAccess } from '@/lib/api-client';
 
 export function JobCreateView({ companyId }: { companyId: string }) {
+  const t = useTranslations('recruiter');
   const router = useRouter();
   const [skills, setSkills] = useState<SkillOption[]>([]);
   const [form, setForm] = useState<JobFormValue>(() => createEmptyJobForm());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [skillsError, setSkillsError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'RECRUITER')) {
-      router.replace('/login');
-      return;
-    }
     let cancelled = false;
     async function load() {
       try {
+        const session = await fetchMe();
+        if (cancelled) return;
+        if (!hasWorkspaceAccess(session, 'recruiter')) {
+          router.replace('/login');
+          return;
+        }
         const next = await apiRequest<SkillOption[]>('/api/skills');
         if (!cancelled) setSkills(next);
       } catch (loadError) {
-        if (!cancelled)
-          setError(loadError instanceof Error ? loadError.message : 'Unable to load skills.');
+        if (!cancelled) setSkillsError(getUserFacingError(loadError, t('skillsLoadError')));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -40,7 +45,7 @@ export function JobCreateView({ companyId }: { companyId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [router, attempt]);
 
   async function create() {
     setSaving(true);
@@ -52,12 +57,12 @@ export function JobCreateView({ companyId }: { companyId: string }) {
       });
       toast.add({
         type: 'success',
-        title: 'Draft created',
-        description: 'Review the draft and run Job Intelligence before publishing if useful.',
+        title: t('draftCreatedTitle'),
+        description: t('draftCreatedDescription'),
       });
       router.push(`/recruiter/companies/${companyId}/jobs/${result.id}`);
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Unable to create job.');
+      setError(getUserFacingError(saveError, t('jobCreateError')));
     } finally {
       setSaving(false);
     }
@@ -65,22 +70,39 @@ export function JobCreateView({ companyId }: { companyId: string }) {
 
   if (loading)
     return (
-      <div className="mx-auto w-full max-w-5xl space-y-6">
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
         <Skeleton className="h-16 w-80 max-w-full" />
         <Skeleton className="h-[560px]" />
       </div>
     );
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-6">
-      <PageHeader
-        title="Create job"
-        description="Create a structured draft. AI analysis remains optional and recruiter-controlled after the draft is saved."
-      />
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
+      <PageHeader title={t('createJobTitle')} description={t('createJobDescription')} />
       {error ? (
         <Alert variant="destructive">
-          <AlertTitle>Unable to create job</AlertTitle>
+          <AlertTitle>{t('jobCreateErrorTitle')}</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ) : null}
+      {skillsError ? (
+        <Alert variant="destructive">
+          <AlertTitle>{t('skillsLoadErrorTitle')}</AlertTitle>
+          <AlertDescription>{skillsError}</AlertDescription>
+          <AlertAction>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSkillsError(null);
+                setLoading(true);
+                setAttempt((current) => current + 1);
+              }}
+            >
+              {t('retry')}
+            </Button>
+          </AlertAction>
         </Alert>
       ) : null}
       <JobForm
@@ -88,7 +110,8 @@ export function JobCreateView({ companyId }: { companyId: string }) {
         onChange={setForm}
         skills={skills}
         saving={saving}
-        submitLabel="Create draft job"
+        submitLabel={t('createDraftJob')}
+        stepped
         onSubmit={() => void create()}
       />
     </div>

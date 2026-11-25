@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { Plus, X } from 'lucide-react';
-import { Badge } from '@hiresense/ui/components/badge';
+import { Badge } from '@/components/reui/badge';
 import { Button } from '@hiresense/ui/components/button';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@hiresense/ui/components/field';
 import { Input } from '@hiresense/ui/components/input';
@@ -54,6 +55,7 @@ export function CompanyProfileFields({
   onChange: (value: CompanyProfileValue) => void;
   required?: boolean;
 }) {
+  const t = useTranslations('recruiter');
   function set<K extends keyof CompanyProfileValue>(key: K, next: CompanyProfileValue[K]) {
     onChange({ ...value, [key]: next });
   }
@@ -61,7 +63,7 @@ export function CompanyProfileFields({
   return (
     <FieldGroup>
       <Field>
-        <FieldLabel htmlFor="companyName">Company name</FieldLabel>
+        <FieldLabel htmlFor="companyName">{t('companyName')}</FieldLabel>
         <Input
           id="companyName"
           required
@@ -70,7 +72,7 @@ export function CompanyProfileFields({
         />
       </Field>
       <Field>
-        <FieldLabel htmlFor="companyDescription">Description</FieldLabel>
+        <FieldLabel htmlFor="companyDescription">{t('description')}</FieldLabel>
         <Textarea
           id="companyDescription"
           rows={4}
@@ -80,18 +82,18 @@ export function CompanyProfileFields({
         />
       </Field>
       <Field>
-        <FieldLabel htmlFor="companyWebsite">Website</FieldLabel>
+        <FieldLabel htmlFor="companyWebsite">{t('website')}</FieldLabel>
         <Input
           id="companyWebsite"
           type="url"
-          placeholder="https://example.com"
+          placeholder={t('websitePlaceholder')}
           required={required}
           value={value.websiteUrl}
           onChange={(event) => set('websiteUrl', event.target.value)}
         />
       </Field>
       <Field>
-        <FieldLabel htmlFor="companyHeadquarters">Headquarters address</FieldLabel>
+        <FieldLabel htmlFor="companyHeadquarters">{t('headquartersAddress')}</FieldLabel>
         <Textarea
           id="companyHeadquarters"
           rows={3}
@@ -102,7 +104,7 @@ export function CompanyProfileFields({
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field>
-          <FieldLabel htmlFor="companySizeMin">Company size minimum</FieldLabel>
+          <FieldLabel htmlFor="companySizeMin">{t('companySizeMinimum')}</FieldLabel>
           <Input
             id="companySizeMin"
             type="number"
@@ -113,7 +115,7 @@ export function CompanyProfileFields({
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor="companySizeMax">Company size maximum</FieldLabel>
+          <FieldLabel htmlFor="companySizeMax">{t('companySizeMaximum')}</FieldLabel>
           <Input
             id="companySizeMax"
             type="number"
@@ -142,6 +144,7 @@ function IndustryInput({
   onChange: (values: string[]) => void;
   required: boolean;
 }) {
+  const t = useTranslations('recruiter');
   const [draft, setDraft] = useState('');
 
   function addIndustry() {
@@ -154,15 +157,15 @@ function IndustryInput({
 
   return (
     <Field>
-      <FieldLabel htmlFor="companyIndustry">Industries</FieldLabel>
+      <FieldLabel htmlFor="companyIndustry">{t('industries')}</FieldLabel>
       <FieldDescription>
-        Add every relevant industry. HireSense supports multi-industry companies and is not limited
-        to technology roles.{required ? ' At least one industry is required.' : ''}
+        {t('industriesHint')}
+        {required ? t('industriesRequired') : ''}
       </FieldDescription>
       <div className="flex flex-col gap-2 sm:flex-row">
         <Input
           id="companyIndustry"
-          placeholder="e.g. Healthcare, Financial Services, Manufacturing"
+          placeholder={t('industriesPlaceholder')}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -173,19 +176,19 @@ function IndustryInput({
         />
         <Button type="button" variant="outline" onClick={addIndustry}>
           <Plus />
-          Add
+          {t('add')}
         </Button>
       </div>
       {values.length > 0 ? (
         <div className="flex flex-wrap gap-2">
           {values.map((industry) => (
-            <Badge key={normalizeIndustry(industry)} variant="secondary" className="gap-1 pr-1">
+            <Badge key={normalizeIndustry(industry)} variant="outline" className="gap-1">
               {industry}
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                aria-label={`Remove ${industry}`}
+                aria-label={t('removeIndustry', { name: industry })}
                 onClick={() => onChange(values.filter((item) => item !== industry))}
               >
                 <X />

@@ -2,19 +2,13 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { Users } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import { parseAsStringLiteral, useQueryState } from 'nuqs';
+import { Columns3, Table2, Users } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Avatar, AvatarFallback } from '@hiresense/ui/components/avatar';
-import { Badge } from '@hiresense/ui/components/badge';
 import { Button } from '@hiresense/ui/components/button';
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@hiresense/ui/components/empty';
 import {
   Select,
   SelectContent,
@@ -23,45 +17,56 @@ import {
   SelectValue,
 } from '@hiresense/ui/components/select';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@hiresense/ui/components/table';
+import { ToggleGroup, ToggleGroupItem } from '@hiresense/ui/components/toggle-group';
 import { PageEmptyState } from '@/components/page/page-empty-state';
+import { StatusBadge } from '@/components/page/status-badge';
+import { AppDataGrid, type AppDataGridColumn } from '@/components/reui/app-data-grid';
+import { Badge } from '@/components/reui/badge';
+import type { FilterField } from '@/components/reui/filters/filters-types';
+import { Frame, FramePanel } from '@/components/reui/frame';
+import { TableFilters } from '@/components/reui/table-filters';
 import { PageHeader } from '@/components/page/page-header';
-import type {
-  RecruiterApplicationsResponse,
-  RecruiterRankingWarning,
-  RecruitmentStageOption,
-} from '@/features/recruiter/types';
-import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
+import type { RecruiterApplicationsResponse, RecruiterRankingWarning } from '@hiresense/types';
+import { ApplicantsBoard } from '@/features/recruiter/applicants-board';
+import type { RecruitmentStageOption } from '@/features/recruiter/types';
+import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
+import { ResumeAnalysisControl } from '@/features/resume-profile/resume-analysis-control';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
+import { apiRequest, fetchMe, getUserFacingError, hasWorkspaceAccess } from '@/lib/api-client';
+
+const BOARD_LIMIT = 50;
 
 type SortMode = 'APPLIED_DESC' | 'APPLIED_ASC' | 'MATCH_DESC' | 'MATCH_ASC';
 type RecruiterApplicationItem = RecruiterApplicationsResponse['items'][number];
+export type ApplicantsListScope =
+  { kind: 'ALL' } | { kind: 'JOB'; companyId: string; jobId: string };
 
-const RANKING_WARNING_LABELS: Record<RecruiterRankingWarning, string> = {
-  NO_MATCH_RESULT: 'Run matching to rank',
-  INCOMPATIBLE_PIPELINE: 'Matching result is not compatible',
-  MATCH_INCOMPLETE: 'Matching result is incomplete',
-  STALE_JOB_VERSION: 'Matching used another job version',
-  STALE_RESUME_PARSE: 'Resume analysis is stale',
-  COMPONENT_UNAVAILABLE: 'Some matching signals were unavailable',
-  COMPONENT_UNKNOWN: 'Some matching signals are unknown',
-};
+const RANKING_WARNING_KEYS = {
+  NO_MATCH_RESULT: 'rankingWarningNoMatch',
+  INCOMPATIBLE_PIPELINE: 'rankingWarningIncompatible',
+  MATCH_INCOMPLETE: 'rankingWarningIncomplete',
+  STALE_JOB_VERSION: 'rankingWarningStaleJobVersion',
+  STALE_RESUME_PARSE: 'rankingWarningStaleResume',
+  COMPONENT_UNAVAILABLE: 'rankingWarningComponentUnavailable',
+  COMPONENT_UNKNOWN: 'rankingWarningComponentUnknown',
+} as const satisfies Record<RecruiterRankingWarning, string>;
 
 function isMatchSort(sortMode: SortMode) {
   return sortMode === 'MATCH_DESC' || sortMode === 'MATCH_ASC';
 }
 
-function rankingWarningLabel(warnings: RecruiterRankingWarning[]) {
-  return warnings.length > 0 ? RANKING_WARNING_LABELS[warnings[0]!] : 'No compatible score';
+function rankingWarningLabel(
+  t: ReturnType<typeof useTranslations>,
+  warnings: RecruiterRankingWarning[],
+) {
+  const first = warnings[0];
+  const key = first ? RANKING_WARNING_KEYS[first] : undefined;
+  return key ? t(key) : t('noCompatibleScore');
 }
 
 function ApplicantIdentity({ item }: { item: RecruiterApplicationItem }) {
+  const t = useTranslations('recruiter');
   const initials = item.candidate.fullName
     .split(/\s+/)
     .slice(0, 2)
@@ -76,7 +81,7 @@ function ApplicantIdentity({ item }: { item: RecruiterApplicationItem }) {
       <div className="min-w-0">
         <div className="truncate font-medium">{item.candidate.fullName}</div>
         <div className="truncate text-xs text-muted-foreground">
-          {item.candidate.headline ?? 'Candidate'}
+          {item.candidate.headline ?? t('candidate')}
         </div>
       </div>
     </div>
@@ -84,372 +89,587 @@ function ApplicantIdentity({ item }: { item: RecruiterApplicationItem }) {
 }
 
 function RankingSummary({ item }: { item: RecruiterApplicationItem }) {
+  const t = useTranslations('recruiter');
+  const format = useAppFormatters();
   const evidence = item.ranking.evidenceSummary?.requiredSkills ?? null;
   const degraded =
     item.ranking.warnings.includes('COMPONENT_UNAVAILABLE') ||
     item.ranking.warnings.includes('COMPONENT_UNKNOWN');
   if (!item.ranking.rankable || item.ranking.score == null)
     return (
-      <div className="space-y-1">
-        <Badge variant="outline">Not ranked</Badge>
+      <div className="flex flex-col items-start gap-1">
+        <Badge variant="outline">{t('notRanked')}</Badge>
         <div className="text-xs text-muted-foreground">
-          {rankingWarningLabel(item.ranking.warnings)}
+          {rankingWarningLabel(t, item.ranking.warnings)}
         </div>
       </div>
     );
   return (
-    <div className="space-y-1">
+    <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-2">
         <span
-          className="font-medium tabular-nums"
-          aria-label={`Match score ${item.ranking.score.toFixed(1)}`}
+          className="font-semibold tabular-nums text-foreground"
+          aria-label={t('matchScoreLabel', {
+            score: format.number(item.ranking.score, {
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 1,
+            }),
+          })}
         >
-          {item.ranking.score.toFixed(1)}
+          {format.number(item.ranking.score, {
+            minimumFractionDigits: 1,
+            maximumFractionDigits: 1,
+          })}
         </span>
-        {degraded ? <Badge variant="secondary">Partial signals</Badge> : null}
+        {degraded ? <Badge variant="warning-light">{t('partialSignals')}</Badge> : null}
       </div>
       {evidence && evidence.total > 0 ? (
         <div className="text-xs text-muted-foreground">
-          {evidence.matched}/{evidence.total} required matched
-          {evidence.partial > 0 ? `, ${evidence.partial} partial` : ''}
-          {evidence.missing > 0 ? `, ${evidence.missing} missing` : ''}
-          {evidence.unknown > 0 ? `, ${evidence.unknown} unknown` : ''}
+          {t('evidenceSummary', {
+            matched: format.number(evidence.matched),
+            total: format.number(evidence.total),
+            partial:
+              evidence.partial > 0
+                ? t('evidencePartial', { count: format.number(evidence.partial) })
+                : '',
+            missing:
+              evidence.missing > 0
+                ? t('evidenceMissing', { count: format.number(evidence.missing) })
+                : '',
+            unknown:
+              evidence.unknown > 0
+                ? t('evidenceUnknown', { count: format.number(evidence.unknown) })
+                : '',
+          })}
         </div>
       ) : (
-        <div className="text-xs text-muted-foreground">No required skill signals</div>
+        <div className="text-xs text-muted-foreground">{t('noRequiredSignals')}</div>
       )}
     </div>
   );
 }
 
-export function ApplicantsListView({ companyId, jobId }: { companyId: string; jobId: string }) {
+export function ApplicantsListView(props: {
+  scope?: ApplicantsListScope;
+  companyId?: string;
+  jobId?: string;
+}) {
+  const scope: ApplicantsListScope =
+    props.scope ??
+    (props.companyId && props.jobId
+      ? { kind: 'JOB', companyId: props.companyId, jobId: props.jobId }
+      : { kind: 'ALL' });
+  const isSingleJob = scope.kind === 'JOB';
+  const companyId = isSingleJob ? scope.companyId : undefined;
+  const jobId = isSingleJob ? scope.jobId : undefined;
+
+  const t = useTranslations('recruiter');
+  const tCommon = useTranslations('common');
+  const format = useAppFormatters();
+  const labels = useDomainLabels();
   const router = useRouter();
   const [response, setResponse] = useState<RecruiterApplicationsResponse | null>(null);
   const [stages, setStages] = useState<RecruitmentStageOption[]>([]);
+  const [activeTab, setActiveTab] = useState<'ALL' | 'UNSEEN' | 'IN_PROGRESS'>('ALL');
   const [stageId, setStageId] = useState('');
   const [jobVersionId, setJobVersionId] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('APPLIED_DESC');
   const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [pageSize, setPageSize] = useState(20);
+  const [view, setView] = useQueryState(
+    'view',
+    parseAsStringLiteral(['table', 'board'] as const)
+      .withDefault('table')
+      .withOptions({ history: 'replace' }),
+  );
+  const boardMode = isSingleJob && view === 'board';
+  const [minScore, setMinScore] = useState(0);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [scopedError, setScopedError] = useState<{ key: string; message: string } | null>(null);
+  const loadedKeyRef = useRef<string | null>(null);
+  const stagesKey = stages.map((stage) => `${stage.id}:${stage.code}`).join('|');
+  const requestKey = JSON.stringify([
+    activeTab,
+    boardMode,
+    companyId ?? '',
+    jobId ?? '',
+    jobVersionId,
+    minScore,
+    page,
+    pageSize,
+    sortMode,
+    stageId,
+    stagesKey,
+  ]);
+  const skipLoad = isMatchSort(sortMode) && !jobVersionId;
+  const loading = !skipLoad && loadedKey !== requestKey;
+  const error = scopedError?.key === requestKey ? scopedError.message : null;
+  const latestKey = useRef(requestKey);
+  useEffect(() => {
+    latestKey.current = requestKey;
+  }, [requestKey]);
 
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'RECRUITER')) router.replace('/login');
+    let cancelled = false;
+    async function checkAuth() {
+      try {
+        const session = await fetchMe();
+        if (cancelled) return;
+        if (!hasWorkspaceAccess(session, 'recruiter')) router.replace('/login');
+      } catch (loadError) {
+        if (!cancelled) {
+          setScopedError({
+            key: latestKey.current,
+            message: getUserFacingError(loadError, t('applicantsLoadError')),
+          });
+        }
+      }
+    }
+    void checkAuth();
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'RECRUITER')) return;
     let cancelled = false;
-    apiRequest<RecruitmentStageOption[]>(`/api/companies/${companyId}/recruitment-stages`)
-      .then((nextStages) => {
-        if (!cancelled) setStages(nextStages.filter((stage) => stage.code !== 'WITHDRAWN'));
-      })
-      .catch((loadError) => {
+    async function loadStages() {
+      if (!companyId) return;
+      try {
+        const session = await fetchMe();
+        if (cancelled) return;
+        if (!hasWorkspaceAccess(session, 'recruiter')) return;
+        const nextStages = await apiRequest<RecruitmentStageOption[]>(
+          `/api/companies/${companyId}/recruitment-stages`,
+        );
+        if (!cancelled) setStages(nextStages);
+      } catch (loadError) {
         if (!cancelled)
-          setError(
-            loadError instanceof Error ? loadError.message : 'Unable to load recruitment stages.',
-          );
-      });
+          setScopedError({
+            key: latestKey.current,
+            message: getUserFacingError(loadError, t('stagesLoadError')),
+          });
+      }
+    }
+    void loadStages();
     return () => {
       cancelled = true;
     };
   }, [companyId]);
 
-  useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'RECRUITER')) return;
-    if (isMatchSort(sortMode) && !jobVersionId) return;
-    let cancelled = false;
-    async function load() {
-      setLoading(true);
-      setError(null);
+  // Fetches the current page; a silent refresh keeps the table that is already shown.
+  const fetchPage = useCallback(
+    async (signal: AbortSignal) => {
       try {
+        const session = await fetchMe();
+        if (signal.aborted) return;
+        if (!hasWorkspaceAccess(session, 'recruiter')) return;
         const params = new URLSearchParams({
-          page: String(page),
-          limit: '20',
+          page: String(boardMode ? 1 : page),
+          limit: String(boardMode ? BOARD_LIMIT : pageSize),
           sortBy: isMatchSort(sortMode) ? 'MATCH_SCORE' : 'APPLIED_AT',
           sortDirection: sortMode === 'APPLIED_ASC' || sortMode === 'MATCH_ASC' ? 'asc' : 'desc',
         });
-        if (stageId) params.set('stageId', stageId);
+        if (companyId) params.set('companyIds', companyId);
+        if (jobId) params.set('jobIds', jobId);
+        if (activeTab === 'UNSEEN') params.set('viewStatus', 'UNSEEN');
+        if (activeTab === 'IN_PROGRESS') {
+          params.set('stageCodes', 'SCREENING,SHORTLISTED,INTERVIEW,OFFER');
+        }
+        const selectedStage = stages.find((stage) => stage.id === stageId);
+        if (selectedStage) params.set('stageCodes', selectedStage.code);
         if (jobVersionId) params.set('jobVersionId', jobVersionId);
+        if (minScore > 0 && jobVersionId) params.set('minScore', String(minScore));
         const result = await apiRequest<RecruiterApplicationsResponse>(
-          `/api/companies/${companyId}/jobs/${jobId}/applications?${params}`,
+          `/api/recruiter/applications?${params}`,
+          { signal },
         );
-        if (!cancelled) setResponse(result);
+        if (signal.aborted) return;
+        setResponse(result);
+        setScopedError((current) => (current?.key === requestKey ? null : current));
+        setLoadedKey(requestKey);
+        loadedKeyRef.current = requestKey;
       } catch (loadError) {
-        if (!cancelled)
-          setError(loadError instanceof Error ? loadError.message : 'Unable to load applicants.');
-      } finally {
-        if (!cancelled) setLoading(false);
+        if (signal.aborted) return;
+        if (loadedKeyRef.current !== requestKey) {
+          setScopedError({
+            key: requestKey,
+            message: getUserFacingError(loadError, t('applicantsLoadError')),
+          });
+          setLoadedKey(requestKey);
+        }
       }
-    }
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [companyId, jobId, jobVersionId, page, sortMode, stageId]);
+    },
+    [
+      activeTab,
+      boardMode,
+      companyId,
+      jobId,
+      jobVersionId,
+      minScore,
+      page,
+      pageSize,
+      requestKey,
+      sortMode,
+      stageId,
+      stages,
+      t,
+    ],
+  );
+
+  useEffect(() => {
+    if (skipLoad) return;
+    const controller = new AbortController();
+    void fetchPage(controller.signal);
+    return () => controller.abort();
+  }, [fetchPage, skipLoad]);
+
+  // Other actors' inbox changes, personal seen state and analysis/match runs reload the same
+  // page silently; filters, sort and page stay exactly as the user left them.
+  const { refreshNow } = useRealtimeInvalidation({
+    key: `recruiter-applicants:${requestKey}`,
+    topics: ['recruiter:applications', 'me'],
+    resources: ['applications', 'matching', 'resume-analysis', 'interviews'],
+    mode: 'collection',
+    enabled: !skipLoad,
+    refresh: fetchPage,
+  });
 
   const items = response?.items ?? [];
   const pagination = response?.pagination;
   const rankingEnabled = isMatchSort(sortMode);
+  // Remount the board when server data changes so its local columns resync.
+  const boardKey = items.map((item) => `${item.id}:${item.currentStage.id}`).join('|');
+
+  function retryLoad() {
+    setScopedError(null);
+    void fetchPage(new AbortController().signal);
+  }
 
   function changeSort(value: string | null) {
     if (!value) return;
     const next = value as SortMode;
     if (isMatchSort(next) && !jobVersionId) {
-      const version =
-        response?.jobVersions.find((item) => item.versionStatus === 'PUBLISHED') ??
-        response?.jobVersions[0];
-      if (!version) {
-        setError('A job version is required before applications can be ranked.');
-        return;
-      }
-      setJobVersionId(version.id);
+      setScopedError({ key: requestKey, message: t('jobVersionRequired') });
+      return;
     }
     setSortMode(next);
     setPage(1);
   }
+  const filterFields: FilterField[] = [
+    {
+      id: 'jobVersionId',
+      label: t('filterByJobVersion'),
+      type: 'select',
+      options:
+        response?.jobVersions.map((version) => ({
+          value: version.id,
+          label: t('jobVersionLabel', {
+            version: format.number(version.versionNo),
+            status: labels.jobVersionStatus(version.versionStatus),
+          }),
+        })) ?? [],
+    },
+    {
+      id: 'activeTab',
+      label: t('status'),
+      type: 'select',
+      options: [
+        { value: 'UNSEEN', label: t('tabUnseen') },
+        { value: 'IN_PROGRESS', label: t('tabInProgress') },
+      ],
+    },
+    ...(stages.length > 0
+      ? [
+          {
+            id: 'stageId',
+            label: t('filterByStage'),
+            type: 'select' as const,
+            options: stages.map((stage) => ({
+              value: stage.id,
+              label: labels.recruitmentStage(stage.code, stage.name),
+            })),
+          },
+        ]
+      : []),
+    ...(jobVersionId
+      ? [{ id: 'minScore', label: t('minScoreSliderLabel'), type: 'number' as const }]
+      : []),
+  ];
 
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Applicants"
-        description="Review candidates, filter the pipeline, and optionally prioritize compatible matching results without changing recruiter control."
-        action={
-          <div className="grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end">
-            <Select
-              value={stageId || 'ALL'}
-              onValueChange={(value) => {
-                if (value == null) return;
-                setStageId(value === 'ALL' ? '' : value);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger className="w-full sm:w-44" aria-label="Filter by stage">
-                <SelectValue>
-                  {(value) =>
-                    value === 'ALL'
-                      ? 'All stages'
-                      : (stages.find((stage) => stage.id === value)?.name ?? 'All stages')
-                  }
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">All stages</SelectItem>
-                {stages.map((stage) => (
-                  <SelectItem key={stage.id} value={stage.id}>
-                    {stage.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select
-              value={jobVersionId || 'ALL'}
-              onValueChange={(value) => {
-                if (value == null) return;
-                if (value === 'ALL' && rankingEnabled) setSortMode('APPLIED_DESC');
-                setJobVersionId(value === 'ALL' ? '' : value);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger className="w-full sm:w-44" aria-label="Filter by job version">
-                <SelectValue>
-                  {(value) =>
-                    value === 'ALL'
-                      ? 'All job versions'
-                      : (() => {
-                          const version = response?.jobVersions.find((item) => item.id === value);
-                          return version
-                            ? `v${version.versionNo} · ${version.versionStatus.toLowerCase()}`
-                            : 'Job version';
-                        })()
-                  }
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">All job versions</SelectItem>
-                {response?.jobVersions.map((version) => (
-                  <SelectItem key={version.id} value={version.id}>
-                    v{version.versionNo} · {version.versionStatus.toLowerCase()}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={sortMode} onValueChange={changeSort}>
-              <SelectTrigger className="w-full sm:w-48" aria-label="Sort applicants">
-                <SelectValue>
-                  {(value) =>
-                    value === 'APPLIED_DESC'
-                      ? 'Newest applications'
-                      : value === 'APPLIED_ASC'
-                        ? 'Oldest applications'
-                        : value === 'MATCH_DESC'
-                          ? 'Match score: high to low'
-                          : 'Match score: low to high'
-                  }
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="APPLIED_DESC">Newest applications</SelectItem>
-                <SelectItem value="APPLIED_ASC">Oldest applications</SelectItem>
-                <SelectItem value="MATCH_DESC">Match score: high to low</SelectItem>
-                <SelectItem value="MATCH_ASC">Match score: low to high</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        }
-      />
-      {rankingEnabled ? (
-        <Alert>
-          <AlertTitle>Decision-support ranking</AlertTitle>
-          <AlertDescription>
-            Ranking uses compatible Hybrid V2 matching results for the selected job version.
-            Candidates without a current compatible result remain visible and are placed after
-            ranked candidates. Ranking never changes stages or rejects candidates.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-      {error ? <PageEmptyState title="Unable to load applicants" description={error} /> : null}
-      {loading ? <Skeleton className="h-80" /> : null}
-      {!loading && !error && items.length === 0 ? (
-        <Empty className="min-h-64 border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Users />
-            </EmptyMedia>
-            <EmptyTitle>No applicants found</EmptyTitle>
-            <EmptyDescription>
-              No applications match the selected stage and job version.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      ) : null}
-      {!loading && !error && items.length > 0 ? (
-        <>
-          <div className="grid gap-3 md:hidden">
-            {items.map((item) => (
-              <div key={item.id} className="rounded-lg border p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <ApplicantIdentity item={item} />
-                  <Badge variant="outline">{item.currentStage.name}</Badge>
-                </div>
-                <div className="mt-4 grid grid-cols-2 gap-3 border-t pt-3 text-xs">
-                  <div>
-                    <div className="text-muted-foreground">Resume</div>
-                    <div className="mt-1 font-medium">
-                      {item.resumeVersion.resume.name} · v{item.resumeVersion.versionNo}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-muted-foreground">Applied</div>
-                    <div className="mt-1 font-medium">
-                      {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
-                        new Date(item.appliedAt),
-                      )}
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-3 rounded-md bg-muted/40 p-3">
-                  <RankingSummary item={item} />
-                </div>
-                <Button
-                  nativeButton={false}
-                  size="sm"
-                  variant="outline"
-                  className="mt-3 w-full"
-                  render={
-                    <Link href={`/recruiter/companies/${companyId}/applications/${item.id}`} />
-                  }
-                >
-                  Review applicant
-                </Button>
-              </div>
-            ))}
-          </div>
-          <div className="hidden overflow-hidden rounded-lg border md:block">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Candidate</TableHead>
-                  <TableHead>Resume</TableHead>
-                  <TableHead>Applied</TableHead>
-                  <TableHead>Stage</TableHead>
-                  <TableHead>Match</TableHead>
-                  <TableHead className="text-right">Action</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell>
-                      <ApplicantIdentity item={item} />
-                    </TableCell>
-                    <TableCell>
-                      {item.resumeVersion.resume.name} · v{item.resumeVersion.versionNo}
-                    </TableCell>
-                    <TableCell>
-                      {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
-                        new Date(item.appliedAt),
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline">{item.currentStage.name}</Badge>
-                    </TableCell>
-                    <TableCell>
-                      <RankingSummary item={item} />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        nativeButton={false}
-                        size="sm"
-                        variant="ghost"
-                        render={
-                          <Link
-                            href={`/recruiter/companies/${companyId}/applications/${item.id}`}
-                          />
-                        }
-                      >
-                        Review
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        </>
-      ) : null}
-      {!loading && !error && pagination && pagination.total > 0 ? (
-        <div className="flex flex-col gap-3 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-          <span>
-            Showing {(pagination.page - 1) * pagination.limit + 1}-
-            {Math.min(pagination.page * pagination.limit, pagination.total)} of {pagination.total}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={pagination.page <= 1}
-              onClick={() => setPage((value) => Math.max(1, value - 1))}
-            >
-              Previous
-            </Button>
-            <span className="min-w-20 text-center">
-              Page {pagination.page} of {Math.max(1, pagination.totalPages)}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={pagination.totalPages === 0 || pagination.page >= pagination.totalPages}
-              onClick={() => setPage((value) => value + 1)}
-            >
-              Next
-            </Button>
+  const columns: AppDataGridColumn<RecruiterApplicationItem>[] = [
+    {
+      id: 'candidate',
+      header: t('candidate'),
+      size: 260,
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-1 py-1">
+          <ApplicantIdentity item={row.original} />
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="truncate">{row.original.jobVersion.title}</span>
+            {row.original.viewedAt === null ? (
+              <Badge variant="info-light">{t('unseen')}</Badge>
+            ) : null}
           </div>
         </div>
+      ),
+    },
+    {
+      id: 'company',
+      header: t('companies'),
+      size: 160,
+      cell: ({ row }) => (
+        <span className="whitespace-normal text-xs font-medium">{row.original.company.name}</span>
+      ),
+    },
+    {
+      id: 'resume',
+      header: t('resume'),
+      size: 220,
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-1.5 whitespace-normal py-1 text-xs text-muted-foreground">
+          <span>
+            {t('resumeVersion', {
+              name: row.original.resumeVersion.resume.name,
+              version: format.number(row.original.resumeVersion.versionNo),
+            })}
+          </span>
+          <ResumeAnalysisControl
+            analysisPath={`/api/companies/${row.original.company.id}/applications/${row.original.id}/resume/analysis`}
+            initial={row.original.resumeAnalysis}
+            background={false}
+            onChanged={refreshNow}
+          />
+        </div>
+      ),
+    },
+    {
+      id: 'applied',
+      header: t('applied'),
+      size: 120,
+      cell: ({ row }) => (
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {format.date(row.original.appliedAt)}
+        </span>
+      ),
+    },
+    {
+      id: 'stage',
+      header: t('stage'),
+      size: 140,
+      cell: ({ row }) => (
+        <StatusBadge
+          status={row.original.currentStage.code ?? row.original.currentStage.name}
+          label={labels.recruitmentStage(
+            row.original.currentStage.code,
+            row.original.currentStage.name,
+          )}
+        />
+      ),
+    },
+    {
+      id: 'match',
+      header: t('match'),
+      size: 220,
+      cell: ({ row }) => (
+        <div className="whitespace-normal py-1">
+          <RankingSummary item={row.original} />
+        </div>
+      ),
+    },
+    {
+      id: 'action',
+      header: () => <span className="sr-only">{t('action')}</span>,
+      size: 100,
+      cell: ({ row }) => (
+        <Button
+          nativeButton={false}
+          size="sm"
+          variant="ghost"
+          render={
+            <Link
+              href={`/recruiter/companies/${row.original.company.id}/applications/${row.original.id}`}
+            />
+          }
+        >
+          {t('review')}
+        </Button>
+      ),
+    },
+  ];
+
+  const emptyState = (
+    <PageEmptyState
+      title={t('noApplicantsTitle')}
+      description={t('noApplicantsDescription')}
+      icon={<Users />}
+    >
+      <Button
+        nativeButton={false}
+        variant="outline"
+        render={
+          <Link
+            href={companyId ? `/recruiter/companies/${companyId}/jobs` : '/recruiter/companies'}
+          />
+        }
+      >
+        {companyId ? t('viewJobs') : t('viewCompanies')}
+      </Button>
+    </PageEmptyState>
+  );
+
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title={isSingleJob ? t('applicantsTitle') : t('applicationsInbox')}
+        description={t('applicantsDescription')}
+      />
+      <div className="flex flex-wrap items-start gap-3">
+        <TableFilters
+          className="min-w-0 flex-1"
+          fields={filterFields}
+          values={{
+            jobVersionId,
+            stageId,
+            activeTab: activeTab === 'ALL' ? '' : activeTab,
+            minScore: jobVersionId && minScore > 0 ? String(minScore) : '',
+          }}
+          onChange={(values) => {
+            const nextJobVersionId = values.jobVersionId ?? '';
+            setJobVersionId(nextJobVersionId);
+            setStageId(values.stageId ?? '');
+            setActiveTab((values.activeTab || 'ALL') as typeof activeTab);
+            setMinScore(
+              nextJobVersionId ? Math.min(100, Math.max(0, Number(values.minScore) || 0)) : 0,
+            );
+            if (!nextJobVersionId && rankingEnabled) setSortMode('APPLIED_DESC');
+            setPage(1);
+          }}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value={sortMode} onValueChange={changeSort}>
+            <SelectTrigger className="w-48" aria-label={t('sortApplicants')}>
+              <SelectValue>
+                {(value) =>
+                  value === 'APPLIED_DESC'
+                    ? t('sortNewest')
+                    : value === 'APPLIED_ASC'
+                      ? t('sortOldest')
+                      : value === 'MATCH_DESC'
+                        ? t('sortMatchHighLow')
+                        : t('sortMatchLowHigh')
+                }
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="APPLIED_DESC">{t('sortNewest')}</SelectItem>
+              <SelectItem value="APPLIED_ASC">{t('sortOldest')}</SelectItem>
+              <SelectItem value="MATCH_DESC" disabled={!jobVersionId}>
+                {t('sortMatchHighLow')}
+              </SelectItem>
+              <SelectItem value="MATCH_ASC" disabled={!jobVersionId}>
+                {t('sortMatchLowHigh')}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          {isSingleJob ? (
+            <ToggleGroup
+              variant="outline"
+              spacing={0}
+              value={[view]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (value === 'table' || value === 'board') {
+                  void setView(value);
+                  setPage(1);
+                }
+              }}
+            >
+              <ToggleGroupItem value="table" aria-label={t('viewTable')}>
+                <Table2 />
+                {t('viewTable')}
+              </ToggleGroupItem>
+              <ToggleGroupItem value="board" aria-label={t('viewBoard')}>
+                <Columns3 />
+                {t('viewBoard')}
+              </ToggleGroupItem>
+            </ToggleGroup>
+          ) : null}
+        </div>
+      </div>
+      {rankingEnabled ? (
+        <Alert>
+          <AlertTitle>{t('decisionRankingTitle')}</AlertTitle>
+          <AlertDescription>{t('decisionRankingDescription')}</AlertDescription>
+        </Alert>
       ) : null}
+      {boardMode ? (
+        <>
+          {error ? (
+            <Alert variant="destructive">
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+                <span>{error}</span>
+                <Button variant="outline" size="sm" onClick={retryLoad}>
+                  {tCommon('retry')}
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {!error && pagination && pagination.total > BOARD_LIMIT ? (
+            <Alert>
+              <AlertDescription>
+                {t('boardLimited', { count: format.number(BOARD_LIMIT) })}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {loading || (stages.length === 0 && !error) ? (
+            <div className="flex gap-4 overflow-x-auto">
+              {[0, 1, 2, 3].map((index) => (
+                <Skeleton key={index} className="h-80 w-72 shrink-0" />
+              ))}
+            </div>
+          ) : null}
+          {!loading && !error && stages.length > 0 && items.length === 0 ? emptyState : null}
+          {!loading && !error && stages.length > 0 && items.length > 0 ? (
+            <ApplicantsBoard
+              key={boardKey}
+              items={items}
+              stages={stages}
+              onMoved={() => void refreshNow()}
+            />
+          ) : null}
+        </>
+      ) : (
+        <Frame>
+          <FramePanel className="p-0">
+            <AppDataGrid
+              columns={columns}
+              data={items}
+              getRowId={(row) => row.id}
+              loading={loading}
+              error={error}
+              onRetry={retryLoad}
+              minWidth={1000}
+              empty={emptyState}
+              pagination={
+                pagination
+                  ? {
+                      page: pagination.page,
+                      pageSize: pagination.limit,
+                      pageSizes: [20, 50],
+                      total: pagination.total,
+                      onPageChange: setPage,
+                      onPageSizeChange: (size) => {
+                        setPageSize(size);
+                        setPage(1);
+                      },
+                    }
+                  : undefined
+              }
+            />
+          </FramePanel>
+        </Frame>
+      )}
     </div>
   );
 }

@@ -3,12 +3,12 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { AlertTriangle, ArrowRight, BriefcaseBusiness, Clock3, Gauge, Users } from 'lucide-react';
-import { Badge } from '@hiresense/ui/components/badge';
+import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Button } from '@hiresense/ui/components/button';
 import {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -22,18 +22,24 @@ import {
   SelectValue,
 } from '@hiresense/ui/components/select';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
+import { MetricCard } from '@/components/page/metric-card';
+import { AppDataGrid, type AppDataGridColumn } from '@/components/reui/app-data-grid';
+import { Badge } from '@/components/reui/badge';
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@hiresense/ui/components/table';
+  Frame,
+  FrameDescription,
+  FrameHeader,
+  FramePanel,
+  FrameTitle,
+} from '@/components/reui/frame';
 import { PageEmptyState } from '@/components/page/page-empty-state';
+import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@hiresense/ui/components/chart';
+import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import { PageHeader } from '@/components/page/page-header';
 import type { RecruiterAnalyticsResponse } from '@/features/recruiter/types';
-import { apiRequest, getAuthSession, hasRole } from '@/lib/api-client';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { useDomainLabels } from '@/i18n/use-domain-labels';
+import { apiRequest, fetchMe, getUserFacingError, hasWorkspaceAccess } from '@/lib/api-client';
 
 const WINDOWS = [7, 30, 90] as const;
 const SCORE_LABELS: Record<string, string> = {
@@ -43,144 +49,240 @@ const SCORE_LABELS: Record<string, string> = {
   VERY_HIGH: '80-100',
 };
 
-function duration(hours: number | null) {
-  if (hours == null) return 'Not enough data';
-  if (hours < 24) return `${hours.toFixed(1)}h`;
-  return `${(hours / 24).toFixed(1)}d`;
-}
-
-function formatDate(value: string | null, timezone: string) {
-  if (!value) return 'None';
-  return new Intl.DateTimeFormat(undefined, {
-    timeZone: timezone,
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(value));
-}
-
-function SummaryCard({
-  title,
-  value,
-  description,
-  icon: Icon,
-  href,
-  action,
-}: {
-  title: string;
-  value: string | number;
-  description: string;
-  icon: typeof Users;
-  href: string;
-  action: string;
-}) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardDescription>{title}</CardDescription>
-        <CardTitle className="text-2xl tabular-nums">{value}</CardTitle>
-        <CardAction>
-          <Icon className="size-4 text-muted-foreground" />
-        </CardAction>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <p className="text-xs text-muted-foreground">{description}</p>
-        <Button nativeButton={false} size="sm" variant="outline" render={<Link href={href} />}>
-          {action}
-          <ArrowRight />
-        </Button>
-      </CardContent>
-    </Card>
-  );
-}
-
 export function RecruiterAnalyticsView({ companyId }: { companyId: string }) {
+  const t = useTranslations('recruiter');
+  const commonT = useTranslations('common');
+  const tDomain = useTranslations('domain');
+  const format = useAppFormatters();
+  const labels = useDomainLabels();
+  function formatDateWith(value: string | null, tz: string) {
+    if (!value) return t('none');
+    return format.date(value, { dateStyle: 'medium', timeStyle: 'short', timeZone: tz });
+  }
+  function durationWith(hours: number | null) {
+    if (hours == null) return t('notEnoughData');
+    if (hours < 24)
+      return t('durationHours', {
+        value: format.number(hours, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+      });
+    return t('durationDays', {
+      value: format.number(hours / 24, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+    });
+  }
   const router = useRouter();
   const [days, setDays] = useState(30);
   const timezone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', []);
-  const [analytics, setAnalytics] = useState<RecruiterAnalyticsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<{
+    key: string;
+    analytics: RecruiterAnalyticsResponse | null;
+    error: string | null;
+  } | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const requestKey = `${companyId}\u0000${days}\u0000${timezone}\u0000${reload}`;
+  const activeResult = result?.key === requestKey ? result : null;
+  const analytics = activeResult?.analytics ?? null;
+  const loading = activeResult === null && authError === null;
+  const error = authError ?? activeResult?.error ?? null;
 
   useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'RECRUITER')) {
-      router.replace('/login');
-      return;
-    }
-  }, [router]);
-
-  useEffect(() => {
-    const session = getAuthSession();
-    if (!session || !hasRole(session, 'RECRUITER')) return;
     let cancelled = false;
-    async function load() {
-      setLoading(true);
-      setError(null);
+    async function checkAuth() {
       try {
-        const params = new URLSearchParams({ days: String(days), timezone });
-        const result = await apiRequest<RecruiterAnalyticsResponse>(
-          `/api/companies/${companyId}/analytics?${params}`,
-        );
-        if (!cancelled) setAnalytics(result);
+        const session = await fetchMe();
+        if (cancelled) return;
+        if (!hasWorkspaceAccess(session, 'recruiter')) {
+          router.replace('/login');
+        }
       } catch (loadError) {
         if (!cancelled) {
-          setAnalytics(null);
-          setError(
-            loadError instanceof Error ? loadError.message : 'Unable to load recruiting analytics.',
-          );
+          setAuthError(getUserFacingError(loadError, t('analyticsLoadError')));
         }
-      } finally {
-        if (!cancelled) setLoading(false);
+      }
+    }
+    void checkAuth();
+    return () => {
+      cancelled = true;
+    };
+  }, [router, t, reload]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const session = await fetchMe();
+        if (cancelled) return;
+        if (!hasWorkspaceAccess(session, 'recruiter')) return;
+        const params = new URLSearchParams({ days: String(days), timezone });
+        const analyticsResult = await apiRequest<RecruiterAnalyticsResponse>(
+          `/api/companies/${companyId}/analytics?${params}`,
+        );
+        if (!cancelled) setResult({ key: requestKey, analytics: analyticsResult, error: null });
+      } catch (loadError) {
+        if (!cancelled) {
+          setResult({
+            key: requestKey,
+            analytics: null,
+            error: getUserFacingError(loadError, t('analyticsLoadError')),
+          });
+        }
       }
     }
     void load();
     return () => {
       cancelled = true;
     };
-  }, [companyId, days, timezone]);
+  }, [companyId, days, timezone, requestKey, t]);
 
   const failedOperations = useMemo(
     () => analytics?.processingFailures.reduce((total, item) => total + item.failedCount, 0) ?? 0,
     [analytics],
   );
-  const maxScoreBand = Math.max(
-    1,
-    ...(analytics?.matchScores.bands.map((band) => band.count) ?? [1]),
-  );
   const jobsHref = `/recruiter/companies/${companyId}/jobs`;
+  const retry = () => {
+    setAuthError(null);
+    setResult(null);
+    setReload((current) => current + 1);
+  };
+
+  const stageColumns: AppDataGridColumn<RecruiterAnalyticsResponse['stages'][number]>[] = [
+    {
+      id: 'stage',
+      header: t('stage'),
+      size: 240,
+      cell: ({ row }) => (
+        <span className="font-medium">
+          {labels.recruitmentStage(row.original.code, row.original.name)}
+        </span>
+      ),
+    },
+    {
+      id: 'current',
+      header: () => <div className="w-full text-right">{t('current')}</div>,
+      size: 110,
+      cell: ({ row }) => (
+        <div className="w-full text-right tabular-nums">
+          {format.number(row.original.currentCount)}
+        </div>
+      ),
+    },
+    {
+      id: 'reached',
+      header: () => <div className="w-full text-right">{t('reached')}</div>,
+      size: 110,
+      cell: ({ row }) => (
+        <div className="w-full text-right tabular-nums">
+          {format.number(row.original.reachedCount)}
+        </div>
+      ),
+    },
+    {
+      id: 'cohortReach',
+      header: () => <div className="w-full text-right">{t('cohortReach')}</div>,
+      size: 140,
+      cell: ({ row }) => (
+        <div className="w-full text-right tabular-nums">
+          {t('percent', {
+            value: format.number(row.original.conversionRate, {
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 1,
+            }),
+          })}
+        </div>
+      ),
+    },
+    {
+      id: 'medianTime',
+      header: () => <div className="w-full text-right">{t('medianTime')}</div>,
+      size: 140,
+      cell: ({ row }) => (
+        <div className="w-full text-right tabular-nums">
+          {durationWith(row.original.medianTimeToStageHours)}
+        </div>
+      ),
+    },
+  ];
+  const failureColumns: AppDataGridColumn<
+    RecruiterAnalyticsResponse['processingFailures'][number]
+  >[] = [
+    {
+      id: 'operation',
+      header: t('operation'),
+      size: 240,
+      cell: ({ row }) => (
+        <span>
+          {row.original.operation === 'JOB_INTELLIGENCE'
+            ? t('jobIntelligence')
+            : t('candidateMatching')}
+        </span>
+      ),
+    },
+    {
+      id: 'failures',
+      header: () => <div className="w-full text-right">{t('failures')}</div>,
+      size: 120,
+      cell: ({ row }) => (
+        <div className="w-full text-right tabular-nums">
+          {format.number(row.original.failedCount)}
+        </div>
+      ),
+    },
+    {
+      id: 'latestFailure',
+      header: () => <div className="w-full text-right">{t('latestFailure')}</div>,
+      size: 220,
+      cell: ({ row }) => (
+        <div className="w-full text-right tabular-nums text-muted-foreground">
+          {analytics
+            ? formatDateWith(row.original.latestFailureAt, analytics.window.timezone)
+            : null}
+        </div>
+      ),
+    },
+  ];
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
       <PageHeader
-        title="Recruiting analytics"
-        description="Company-scoped signals for pipeline prioritization, job maintenance, analysis coverage, and operational follow-up. No candidate identity is exposed in this view."
+        title={t('analyticsTitle')}
+        description={t('analyticsDescription')}
         action={
           <div className="grid w-full gap-2 sm:flex sm:w-auto sm:items-center">
             <Select value={String(days)} onValueChange={(value) => value && setDays(Number(value))}>
-              <SelectTrigger aria-label="Analytics window" className="w-full sm:w-40">
+              <SelectTrigger aria-label={t('analyticsWindow')} className="w-full sm:w-40">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {WINDOWS.map((value) => (
                   <SelectItem key={value} value={String(value)}>
-                    Last {value} days
+                    {t('lastDays', { count: format.number(value) })}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
             <Button nativeButton={false} variant="outline" render={<Link href={jobsHref} />}>
               <BriefcaseBusiness />
-              Manage jobs
+              {t('manageJobs')}
             </Button>
           </div>
         }
       />
-      {error ? <PageEmptyState title="Unable to load analytics" description={error} /> : null}
+      {error ? (
+        <Alert variant="destructive">
+          <AlertTitle>{t('analyticsLoadErrorTitle')}</AlertTitle>
+          <AlertDescription className="flex flex-col items-start gap-3">
+            {error}
+            <Button variant="outline" size="sm" onClick={retry}>
+              {commonT('retry')}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {loading ? (
-        <div className="space-y-4">
-          <div className="grid gap-4 lg:grid-cols-4">
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {Array.from({ length: 4 }, (_, index) => (
-              <Skeleton key={index} className="h-40" />
+              <Skeleton key={index} className="h-28" />
             ))}
           </div>
           <Skeleton className="h-80" />
@@ -189,124 +291,101 @@ export function RecruiterAnalyticsView({ companyId }: { companyId: string }) {
       ) : null}
       {!loading && analytics ? (
         <>
-          <div className="grid gap-4 lg:grid-cols-4">
-            <SummaryCard
-              title="Active jobs"
-              value={analytics.summary.activeJobs}
-              description={`${analytics.summary.expiringSoonJobs} expire within 7 days. Keep visibility and deadlines current.`}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <MetricCard
+              label={t('activeJobs')}
+              value={format.number(analytics.summary.activeJobs)}
+              caption={t('activeJobsDescription', {
+                count: format.number(analytics.summary.expiringSoonJobs),
+              })}
               icon={BriefcaseBusiness}
               href={jobsHref}
-              action="Review jobs"
             />
-            <SummaryCard
-              title="Applications received"
-              value={analytics.summary.applicationsReceived}
-              description="Use stage distribution below to identify where the current application cohort is accumulating."
+            <MetricCard
+              label={t('applicationsReceived')}
+              value={format.number(analytics.summary.applicationsReceived)}
+              caption={t('applicationsReceivedDescription')}
               icon={Users}
               href={jobsHref}
-              action="Review pipelines"
             />
-            <SummaryCard
-              title="Hires completed"
-              value={analytics.summary.hiresCompleted}
-              description={`Median time to hire: ${duration(analytics.summary.medianTimeToHireHours)}.`}
+            <MetricCard
+              label={t('hiresCompleted')}
+              value={format.number(analytics.summary.hiresCompleted)}
+              caption={t('hiresCompletedDescription', {
+                duration: durationWith(analytics.summary.medianTimeToHireHours),
+              })}
               icon={Clock3}
               href={jobsHref}
-              action="Review hiring flow"
             />
-            <SummaryCard
-              title="Processing failures"
-              value={failedOperations}
-              description="Failed job-intelligence or matching runs in the selected window need explicit recruiter retry or investigation."
+            <MetricCard
+              label={t('processingFailures')}
+              value={format.number(failedOperations)}
+              caption={t('processingFailuresDescription')}
               icon={AlertTriangle}
               href={jobsHref}
-              action="Inspect jobs"
             />
           </div>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Pipeline stages</CardTitle>
-              <CardDescription>
-                Current position and stage reach for applications received in this calendar window.
-                Use this to spot stage bottlenecks before reviewing individual jobs.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="overflow-hidden rounded-md border p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Stage</TableHead>
-                    <TableHead className="text-right">Current</TableHead>
-                    <TableHead className="text-right">Reached</TableHead>
-                    <TableHead className="text-right">Cohort reach</TableHead>
-                    <TableHead className="text-right">Median time</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {analytics.stages.map((stage) => (
-                    <TableRow key={stage.id}>
-                      <TableCell>
-                        <div className="font-medium">{stage.name}</div>
-                        <div className="text-xs text-muted-foreground">{stage.code}</div>
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {stage.currentCount}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {stage.reachedCount}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {stage.conversionRate.toFixed(1)}%
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {duration(stage.medianTimeToStageHours)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+          <Frame>
+            <FrameHeader>
+              <FrameTitle>{t('pipelineStages')}</FrameTitle>
+              <FrameDescription>{t('pipelineStagesDescription')}</FrameDescription>
+            </FrameHeader>
+            <FramePanel className="p-0">
+              <AppDataGrid
+                columns={stageColumns}
+                data={analytics.stages}
+                getRowId={(row) => row.id}
+                loading={false}
+                minWidth={640}
+                empty={<PageEmptyState title={t('dashNoData')} />}
+              />
+            </FramePanel>
+          </Frame>
 
           <div className="grid gap-4 xl:grid-cols-2">
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
                   <Gauge className="size-4" />
-                  Match analysis coverage
+                  {t('matchCoverage')}
                 </CardTitle>
                 <CardDescription>
-                  {analytics.matchScores.analyzedCount} applications have current Hybrid V2 scores;{' '}
-                  {analytics.matchScores.unscoredCount} do not. Use the distribution to decide
-                  whether score-based prioritization is sufficiently covered.
+                  {t('matchCoverageDescription', {
+                    analyzed: format.number(analytics.matchScores.analyzedCount),
+                    unscored: format.number(analytics.matchScores.unscoredCount),
+                  })}
                 </CardDescription>
               </CardHeader>
-              <CardContent className="space-y-3">
-                {analytics.matchScores.bands.map((band) => (
-                  <div
-                    key={band.code}
-                    className="grid grid-cols-[5rem_1fr_3rem] items-center gap-3 text-sm"
+              <CardContent className="flex flex-col gap-3">
+                <ChartContainer config={{ count: { label: 'Count', color: 'var(--chart-1)' } }}>
+                  <BarChart
+                    data={analytics.matchScores.bands.map((b) => ({
+                      label: SCORE_LABELS[b.code] ?? tDomain('unknown'),
+                      count: b.count,
+                    }))}
+                    layout="vertical"
                   >
-                    <span>{SCORE_LABELS[band.code]}</span>
-                    <div className="h-2 overflow-hidden rounded-full bg-muted">
-                      <div
-                        className="h-full rounded-full bg-foreground"
-                        style={{
-                          width: `${Math.max(0, Math.min(100, (band.count / maxScoreBand) * 100))}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="text-right tabular-nums">{band.count}</span>
-                  </div>
-                ))}
+                    <CartesianGrid horizontal={false} />
+                    <YAxis
+                      type="category"
+                      dataKey="label"
+                      tickLine={false}
+                      axisLine={false}
+                      width={64}
+                    />
+                    <XAxis type="number" allowDecimals={false} />
+                    <ChartTooltip content={<ChartTooltipContent />} />
+                    <Bar dataKey="count" fill="var(--chart-1)" radius={4} />
+                  </BarChart>
+                </ChartContainer>
                 <Button
                   nativeButton={false}
                   variant="outline"
                   size="sm"
                   render={<Link href={jobsHref} />}
                 >
-                  Open jobs
+                  {t('openJobs')}
                   <ArrowRight />
                 </Button>
               </CardContent>
@@ -314,79 +393,60 @@ export function RecruiterAnalyticsView({ companyId }: { companyId: string }) {
 
             <Card>
               <CardHeader>
-                <CardTitle>Common missing requirements</CardTitle>
-                <CardDescription>
-                  Required skills most often missing from current, valid match evidence in this
-                  cohort. Use this to revisit job requirements or sourcing strategy, not to
-                  auto-reject candidates.
-                </CardDescription>
+                <CardTitle>{t('commonMissingRequirements')}</CardTitle>
+                <CardDescription>{t('commonMissingRequirementsDescription')}</CardDescription>
               </CardHeader>
               <CardContent>
                 {analytics.commonMissingRequirements.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    No repeated missing required skills are available for this window.
-                  </p>
+                  <p className="text-sm text-muted-foreground">{t('noMissingRequirements')}</p>
                 ) : (
-                  <div className="space-y-2">
+                  <ul className="flex flex-col divide-y">
                     {analytics.commonMissingRequirements.map((item) => (
-                      <div
+                      <li
                         key={item.skillId}
-                        className="flex items-center justify-between rounded-md border px-3 py-2"
+                        className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
                       >
-                        <Badge variant="secondary">{item.name}</Badge>
+                        <Badge variant="outline">{item.name}</Badge>
                         <span className="text-sm tabular-nums">
-                          {item.applicationCount} applications
+                          {t('applicationsCount', { count: format.number(item.applicationCount) })}
                         </span>
-                      </div>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
                 )}
               </CardContent>
             </Card>
           </div>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Processing reliability</CardTitle>
-              <CardDescription>
-                Only recruiter-relevant failed operations are shown. Candidate CV text, identity,
-                and failure payloads are intentionally excluded.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="overflow-hidden rounded-md border p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Operation</TableHead>
-                    <TableHead className="text-right">Failures</TableHead>
-                    <TableHead className="text-right">Latest failure</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {analytics.processingFailures.map((item) => (
-                    <TableRow key={item.operation}>
-                      <TableCell>
-                        {item.operation === 'JOB_INTELLIGENCE'
-                          ? 'Job intelligence'
-                          : 'Candidate matching'}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">{item.failedCount}</TableCell>
-                      <TableCell className="text-right text-muted-foreground">
-                        {formatDate(item.latestFailureAt, analytics.window.timezone)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+          <Frame>
+            <FrameHeader>
+              <FrameTitle>{t('processingReliability')}</FrameTitle>
+              <FrameDescription>{t('processingReliabilityDescription')}</FrameDescription>
+            </FrameHeader>
+            <FramePanel className="p-0">
+              <AppDataGrid
+                columns={failureColumns}
+                data={analytics.processingFailures}
+                getRowId={(row) => row.operation}
+                loading={false}
+                minWidth={520}
+                empty={<PageEmptyState title={t('dashNoData')} />}
+              />
+            </FramePanel>
+          </Frame>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-muted-foreground">
             <span>
-              Window: {analytics.window.days} calendar days in {analytics.window.timezone}, through
-              now. Aggregate-only; no candidate identity is returned.
+              {t('analyticsWindowFooter', {
+                days: format.number(analytics.window.days),
+                timezone: analytics.window.timezone,
+              })}
             </span>
-            <span>Generated {formatDate(analytics.generatedAt, analytics.window.timezone)}</span>
+            <span>
+              {t('generatedAt', {
+                date: formatDateWith(analytics.generatedAt, analytics.window.timezone),
+              })}
+            </span>
           </div>
         </>
       ) : null}
