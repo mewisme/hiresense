@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { ServiceUnavailableException } from '@nestjs/common';
-import type { AiClientService } from './infrastructure/ai/ai-client.service';
+import type { AiInferenceService } from './infrastructure/ai/ai-inference.service';
 import type { PrismaService } from './infrastructure/database/prisma.service';
 import type { AsyncJobQueueService } from './infrastructure/queue/async-job-queue.service';
 import { HealthController } from './health.controller';
@@ -12,7 +12,7 @@ function createController(
 ) {
   return new HealthController(
     { $queryRaw: queryRaw } as unknown as PrismaService,
-    { checkReady: aiReady } as unknown as AiClientService,
+    { checkReady: aiReady } as unknown as AiInferenceService,
     { checkReady: queueReady } as unknown as AsyncJobQueueService,
   );
 }

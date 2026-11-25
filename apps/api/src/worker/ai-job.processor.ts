@@ -11,6 +11,9 @@ import { MetricsService } from '../infrastructure/metrics/metrics.service';
 import { createQueueConnection } from '../infrastructure/queue/queue.connection';
 import {
   AI_JOB_QUEUE,
+  APPLICATION_MATCHING_JOB,
+  CANDIDATE_JOB_RECOMMENDATION_JOB,
+  CV_JOB_ASSESSMENT_JOB,
   JOB_INTELLIGENCE_JOB,
   RESUME_PARSE_JOB,
   type AiJobName,
@@ -19,6 +22,9 @@ import type { AiJobPayloadV1 } from '../infrastructure/queue/queue.types';
 import { QueuedWorkloadError } from '../infrastructure/queue/queued-workload.error';
 import { JobIntelligenceService } from '../modules/jobs/job-intelligence.service';
 import { ResumeParsingService } from '../modules/resume-parsing/resume-parsing.service';
+import { ApplicationMatchingService } from '../modules/matching/application-matching.service';
+import { CandidateJobRecommendationsService } from '../modules/recommendations/candidate-job-recommendations.service';
+import { CvJobAssessmentService } from '../modules/matching/assessments/cv-job-assessment.service';
 
 @Injectable()
 export class AiJobProcessor implements OnModuleInit, OnModuleDestroy {
@@ -29,7 +35,10 @@ export class AiJobProcessor implements OnModuleInit, OnModuleDestroy {
     private readonly config: ConfigService,
     private readonly resumeParsing: ResumeParsingService,
     private readonly jobIntelligence: JobIntelligenceService,
+    private readonly applicationMatching: ApplicationMatchingService,
+    private readonly candidateRecommendations: CandidateJobRecommendationsService,
     private readonly metrics: MetricsService,
+    private readonly cvJobAssessments: CvJobAssessmentService,
   ) {}
 
   onModuleInit() {
@@ -70,12 +79,26 @@ export class AiJobProcessor implements OnModuleInit, OnModuleDestroy {
         message: 'Worker job started',
       });
       try {
-        if (job.name === RESUME_PARSE_JOB)
+        if (job.name === RESUME_PARSE_JOB) {
           await this.resumeParsing.processQueuedRun(payload.runId, {
             finalAttempt,
           });
-        else if (job.name === JOB_INTELLIGENCE_JOB)
+          await this.rebaseMatchingAfterParse(payload.runId);
+        } else if (job.name === JOB_INTELLIGENCE_JOB)
           await this.jobIntelligence.processQueuedRun(payload.runId, {
+            finalAttempt,
+          });
+        else if (job.name === APPLICATION_MATCHING_JOB)
+          await this.applicationMatching.processApplicationMatching(
+            payload.runId,
+            { finalAttempt },
+          );
+        else if (job.name === CANDIDATE_JOB_RECOMMENDATION_JOB)
+          await this.candidateRecommendations.processQueuedRun(payload.runId, {
+            finalAttempt,
+          });
+        else if (job.name === CV_JOB_ASSESSMENT_JOB)
+          await this.cvJobAssessments.processQueuedRun(payload.runId, {
             finalAttempt,
           });
         else
@@ -134,6 +157,26 @@ export class AiJobProcessor implements OnModuleInit, OnModuleDestroy {
         throw error;
       }
     });
+  }
+
+  /**
+   * A finished parse may give applications that had no usable analysis (no
+   * pin, failed or profileless pin) a snapshot to match against. Best effort:
+   * the queue reconciler repeats the same scan, so a failure never fails the
+   * parse job.
+   */
+  private async rebaseMatchingAfterParse(parseRunId: string): Promise<void> {
+    try {
+      await this.applicationMatching.enqueueForParsedResume(parseRunId);
+    } catch (error) {
+      this.logger.warn({
+        event: 'application_match_after_parse_failed',
+        runId: parseRunId,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+        message:
+          'Matching could not be enqueued after parsing; the queue reconciler will retry',
+      });
+    }
   }
 
   private validatePayload(

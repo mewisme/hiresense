@@ -6,6 +6,9 @@ import { MetricsService } from '../metrics/metrics.service';
 import { createQueueConnection } from './queue.connection';
 import {
   AI_JOB_QUEUE,
+  APPLICATION_MATCHING_JOB,
+  CV_JOB_ASSESSMENT_JOB,
+  CANDIDATE_JOB_RECOMMENDATION_JOB,
   JOB_INTELLIGENCE_JOB,
   RESUME_PARSE_JOB,
   type AiJobName,
@@ -38,8 +41,23 @@ export class AsyncJobQueueService implements OnModuleDestroy {
     return this.enqueue(RESUME_PARSE_JOB, runId, requestId);
   }
 
+  enqueueApplicationMatching(runId: string, requestId = getRequestId()) {
+    return this.enqueue(APPLICATION_MATCHING_JOB, runId, requestId);
+  }
+
   enqueueJobIntelligence(runId: string, requestId = getRequestId()) {
     return this.enqueue(JOB_INTELLIGENCE_JOB, runId, requestId);
+  }
+
+  enqueueCandidateJobRecommendations(
+    runId: string,
+    requestId = getRequestId(),
+  ) {
+    return this.enqueue(CANDIDATE_JOB_RECOMMENDATION_JOB, runId, requestId);
+  }
+
+  enqueueCvJobAssessment(runId: string, requestId = getRequestId()) {
+    return this.enqueue(CV_JOB_ASSESSMENT_JOB, runId, requestId);
   }
 
   async checkReady(): Promise<void> {

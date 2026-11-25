@@ -12,6 +12,7 @@ const QUEUE_JOB_LABELS = ['queue', 'job_type', 'result'] as const;
 const QUEUE_RETRY_LABELS = ['queue', 'job_type'] as const;
 const QUEUE_STATE_LABELS = ['queue', 'state'] as const;
 const DATABASE_QUERY_LABELS = ['operation'] as const;
+const AI_RUN_RECOVERY_LABELS = ['run_type', 'outcome'] as const;
 const HTTP_DURATION_BUCKETS_SECONDS = [
   0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
 ];
@@ -43,6 +44,23 @@ export class MetricsService {
     name: 'hiresense_api_external_provider_failures_total',
     help: 'Final external provider operation failures after retries are exhausted.',
     labelNames: EXTERNAL_PROVIDER_FAILURE_LABELS,
+    registers: [this.registry],
+  });
+  private readonly realtimeConnections = new Gauge({
+    name: 'hiresense_realtime_connections',
+    help: 'Authenticated realtime WebSocket connections on this API instance.',
+    registers: [this.registry],
+  });
+  private readonly realtimeEvents = new Counter({
+    name: 'hiresense_realtime_events_total',
+    help: 'Realtime invalidation events by resource and outcome.',
+    labelNames: ['resource', 'outcome'] as const,
+    registers: [this.registry],
+  });
+  private readonly realtimeDenied = new Counter({
+    name: 'hiresense_realtime_denied_total',
+    help: 'Realtime denials and rejected connections by reason.',
+    labelNames: ['reason'] as const,
     registers: [this.registry],
   });
   private readonly queueEnqueues = new Counter({
@@ -88,6 +106,18 @@ export class MetricsService {
     labelNames: ['queue'],
     registers: [this.registry],
   });
+  private readonly aiRunRecoveries = new Counter({
+    name: 'hiresense_ai_run_recoveries_total',
+    help: 'Automatic AI run recovery actions by outcome.',
+    labelNames: AI_RUN_RECOVERY_LABELS,
+    registers: [this.registry],
+  });
+  private readonly aiRunsGaveUp = new Gauge({
+    name: 'hiresense_ai_runs_gave_up',
+    help: 'AI runs automatic recovery has given up on.',
+    labelNames: ['run_type'],
+    registers: [this.registry],
+  });
   private readonly databaseQueryDuration = new Histogram({
     name: 'hiresense_api_database_query_duration_seconds',
     help: 'Latency of explicitly instrumented heavy PostgreSQL query paths.',
@@ -116,6 +146,18 @@ export class MetricsService {
     this.externalProviderFailures.inc({ provider, operation, reason });
   }
 
+  setRealtimeConnections(count: number) {
+    this.realtimeConnections.set(count);
+  }
+
+  observeRealtimeEvent(resource: string, outcome: string) {
+    this.realtimeEvents.inc({ resource, outcome });
+  }
+
+  observeRealtimeDenied(reason: string) {
+    this.realtimeDenied.inc({ reason });
+  }
+
   observeQueueEnqueue(queue: string, jobType: string, result: string) {
     this.queueEnqueues.inc({ queue, job_type: jobType, result });
   }
@@ -133,6 +175,16 @@ export class MetricsService {
 
   observeWorkerRetry(queue: string, jobType: string) {
     this.workerRetries.inc({ queue, job_type: jobType });
+  }
+
+  observeRunRecovery(runType: string, outcome: string, count = 1) {
+    if (count > 0) {
+      this.aiRunRecoveries.inc({ run_type: runType, outcome }, count);
+    }
+  }
+
+  setGaveUpRuns(runType: string, count: number) {
+    this.aiRunsGaveUp.set({ run_type: runType }, count);
   }
 
   observeDatabaseQuery(operation: string, durationSeconds: number) {

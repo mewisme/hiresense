@@ -74,4 +74,17 @@ describe('MetricsService', () => {
     expect(output).toContain('operation="embedding_cosine_match"');
     expect(output).not.toContain('applicationId');
   });
+
+  it('exports AI run recovery counters and gave-up gauge', async () => {
+    const service = new MetricsService();
+    service.observeRunRecovery('RESUME_PARSE', 'failed_requeued', 2);
+    service.setGaveUpRuns('RESUME_PARSE', 1);
+    const output = await service.render();
+    expect(output).toContain(
+      'hiresense_ai_run_recoveries_total{run_type="RESUME_PARSE",outcome="failed_requeued"} 2',
+    );
+    expect(output).toContain(
+      'hiresense_ai_runs_gave_up{run_type="RESUME_PARSE"} 1',
+    );
+  });
 });

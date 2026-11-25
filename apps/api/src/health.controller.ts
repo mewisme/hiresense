@@ -1,5 +1,5 @@
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
-import { AiClientService } from './infrastructure/ai/ai-client.service';
+import { AiInferenceService } from './infrastructure/ai/ai-inference.service';
 import { PrismaService } from './infrastructure/database/prisma.service';
 import { AsyncJobQueueService } from './infrastructure/queue/async-job-queue.service';
 
@@ -7,7 +7,7 @@ import { AsyncJobQueueService } from './infrastructure/queue/async-job-queue.ser
 export class HealthController {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly aiClientService: AiClientService,
+    private readonly aiInference: AiInferenceService,
     private readonly queue: AsyncJobQueueService,
   ) {}
 
@@ -21,7 +21,7 @@ export class HealthController {
     try {
       await Promise.all([
         this.prisma.$queryRaw`SELECT 1`,
-        this.aiClientService.checkReady(),
+        this.aiInference.checkReady(),
         this.queue.checkReady(),
       ]);
       return { status: 'ready' };
