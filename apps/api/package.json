@@ -15,11 +15,14 @@
     "start:prod": "node dist/main",
     "start:worker": "node dist/worker.js",
     "lint": "eslint .",
-    "test": "jest",
-    "test:watch": "jest --watch",
-    "test:cov": "jest --coverage",
+    "emails:dev": "email dev --dir src/infrastructure/email/previews --port 4500",
+    "emails:render": "ts-node --transpile-only src/infrastructure/email/dev/render-email-previews.ts",
+    "emails:qa": "pnpm emails:render && playwright test -c test/emails/playwright.config.ts",
+    "test": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js",
+    "test:watch": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --watch",
+    "test:cov": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./test/jest-e2e.json",
+    "test:e2e": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json",
     "typecheck": "tsc --noEmit",
     "ts:version": "tsc --version",
     "prisma:generate": "prisma generate",
@@ -27,9 +30,12 @@
     "prisma:migrate:dev": "prisma migrate dev",
     "prisma:migrate:reset": "prisma migrate reset",
     "prisma:seed": "prisma db seed",
-    "prisma:studio": "prisma studio"
+    "prisma:studio": "prisma studio",
+    "qa:recommendations:real": "ts-node --transpile-only prisma/evaluate-recommendations.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1164.0",
+    "@aws-sdk/lib-storage": "^3.1164.0",
     "@hiresense/types": "workspace:*",
     "@nest-lab/throttler-storage-redis": "1.2.0",
     "@nestjs/common": "11.2.3",
@@ -45,14 +51,20 @@
     "bullmq": "5.81.2",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
-    "dotenv": "^17.4.2",
     "ioredis": "5.8.2",
+    "jsonc-parser": "3.3.1",
     "nestjs-pino": "^5.1.0",
     "pg": "^8.23.0",
     "pino": "^10.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-email": "6.11.16",
     "reflect-metadata": "^0.2.2",
     "resend": "6.5.2",
-    "rxjs": "^7.8.1"
+    "rxjs": "^7.8.1",
+    "web-push": "3.6.7",
+    "ws": "^8.23.0",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
@@ -63,13 +75,19 @@
     "@nestjs/cli": "^11.0.0",
     "@nestjs/schematics": "^11.0.0",
     "@nestjs/testing": "11.2.3",
+    "@playwright/test": "1.63.0",
+    "@react-email/ui": "6.11.16",
     "@types/argon2": "^0.15.4",
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",
     "@types/multer": "^2.2.0",
     "@types/node": "^24.13.3",
     "@types/pg": "^8.21.0",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
     "@types/supertest": "^7.0.0",
+    "@types/web-push": "3.6.4",
+    "@types/ws": "^8.18.2",
     "eslint": "^9.18.0",
     "eslint-config-prettier": "^10.0.1",
     "eslint-plugin-prettier": "^5.2.2",
@@ -90,15 +108,16 @@
     "moduleFileExtensions": [
       "js",
       "json",
-      "ts"
+      "ts",
+      "tsx"
     ],
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
-      "^.+\\.(t|j)s$": "ts-jest"
+      "^.+\\.[tj]sx?$": "ts-jest"
     },
     "collectCoverageFrom": [
-      "**/*.(t|j)s"
+      "**/*.[tj]s?(x)"
     ],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node"

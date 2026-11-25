@@ -23,3 +23,24 @@ Thumbs.db
 
 # pre-commit
 .pre-commit-cache/
+.local/
+.cache/
+.playwright/
+test-results/
+apps/api/src/generated/
+
+config.yml
+config.*.yml
+!config.example.yml
+.react-email
+
+# Local real-data experiments and generated seed datasets
+/apps/ai/_realtest/
+/data/seed/market/jobs.json
+/data/seed/cv/**/*.pdf
+/data/seed/cv/_runs/
+/data/seed/cv-manifest.csv
+/data/seed/cv-report.md
+
+# Local agent skill installation metadata
+/skills-lock.json

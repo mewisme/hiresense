@@ -6,3 +6,9 @@ coverage
 .venv
 pnpm-lock.yaml
 uv.lock
+apps/api/src/generated
+.local
+.cache
+test-results
+data/seed/market/*.json
+.react-email

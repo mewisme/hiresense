@@ -1,0 +1,205 @@
+# HireSense configuration (config.yml). Copy to config.yml; never commit real secrets.
+# Overrides .env per variable; .env remains the fallback. Keys are camelCase, groups are free-form
+# but must match scripts/config-schema.mjs. null (or a missing key) leaves a variable unset; "" sets it empty.
+
+compose:
+  profiles: dev
+infra:
+  postgres:
+    db: hiresense
+    user: postgres
+    password: postgres
+    publishedPort: 5432
+  valkey:
+    publishedPort: 6379
+  api:
+    publishedPort: 4000
+  web:
+    publishedPort: 3000
+  ai:
+    healthStartPeriod: 5m
+database:
+  url: postgresql://postgres:postgres@localhost:5432/hiresense?schema=public
+serviceAuth:
+  apiKey: ''
+api:
+  port: 4000
+  disableDevEndpoints: false
+  databasePoolMax: 4
+  corsAllowedOrigins: http://localhost:3000,http://127.0.0.1:3000
+  trustProxyHops: 1
+  emailVerificationTtlHours: 24
+  rateLimit:
+    expensiveMax: 10
+    expensiveTtlMs: 60000
+  auth:
+    jwt:
+      accessSecret: ''
+      refreshSecret: ''
+      accessTtl: 15m
+      refreshTtl: 30d
+worker:
+  port: 4100
+  databasePoolMax: 4
+  queue:
+    concurrency: 2
+    reconcileIntervalMs: 30000
+  recovery:
+    enabled: true
+    maxAttempts: 5
+    baseDelayMs: 60000
+    maxDelayMs: 7200000
+    batchSize: 50
+    failedWindowHours: 24
+    missingWindowHours: 72
+  notifications:
+    concurrency: 10
+    reconcileIntervalMs: 5000
+backend:
+  database:
+    # host: localhost
+    # port: 5432
+    # user: postgres
+    # password: postgres
+    # name: hiresense
+    # schema: public
+  valkey:
+    # url: redis://localhost:6379/0
+    host: localhost
+    port: 6379
+    database: 0
+    tls: false
+    username: ''
+    password: ''
+  queue:
+    prefix: hiresense
+    maxAttempts: 4
+    backoffMs: 2000
+  realtime:
+    enabled: false
+    maxConnectionsPerSession: 8
+    maxSubscriptionsPerConnection: 64
+  email:
+    webPublicUrl: http://localhost:3000
+    resendApiKey: ''
+    from: HireSense <onboarding@resend.dev>
+  notifications:
+    enabled: false
+    emailEnabled: false
+  push:
+    enabled: false
+    vapidPublicKey: ''
+    vapidPrivateKey: ''
+    vapidSubject: ''
+  storage:
+    provider: seed
+    seedDir: ''
+    r2:
+      accountId: ''
+      accessKeyId: ''
+      secretAccessKey: ''
+      bucket: ''
+      publicUrl: ''
+  ai:
+    baseUrl: http://localhost:8000
+    requestTimeoutMs: 30000
+    recommendationTimeoutMs: 135000
+    staleRunAfterMs: 300000
+    api:
+      baseUrl: ''
+      key: ''
+      cooldownSeconds: 30
+      provider: openai-compatible
+      anthropicVersion: 2026-10-21
+    llm:
+      enabled: true
+      provider: auto
+      localFallback: true
+      profile:
+        maxNewTokens: 1536
+        timeoutSeconds: 40
+      recommendation:
+        maxNewTokens: 3072
+        timeoutSeconds: 120
+      remote:
+        temperature: 0.1
+        # revision: ""
+        model: ''
+        timeoutSeconds: 300
+        reasoningEffort: max
+        maxContextLength: 1100000
+        structuredOutput: json_schema
+        budgetRatio: 0.5
+        concurrency: 8
+        maxTokens: 4096
+    ocr:
+      enabled: true
+      provider: auto
+      localFallback: true
+      httpOcrUrl: ''
+      remote:
+        model: ''
+        timeoutSeconds: 300
+        reasoningEffort: max
+        maxTokens: 4096
+        budgetRatio: 0.6
+    embedding:
+      enabled: true
+      provider: auto
+      localFallback: true
+      remote:
+        model: ''
+        timeoutSeconds: 30
+        # revision: ""
+        batchSize: 8
+        maxLength: 8192
+        outputDimension: 1024
+        normalize: true
+ai:
+  embedding:
+    enabled: true
+    eagerLoad: true
+    provider: auto
+    model: BAAI/bge-m3
+    revision: e1f456861c4ba62db1cf7fc31093d04e66b5040f
+    device: cuda
+    dtype: auto
+    batchSize: 8
+    maxLength: 8192
+    outputDimension: 1024
+    normalize: true
+    trustRemoteCode: true
+    allowRestrictedLicense: true
+  llm:
+    enabled: true
+    eagerLoad: true
+    warmup: true
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    revision: main
+    device: cuda
+    dtype: auto
+    maxOutputTokens: 8192
+    maxRequestTimeoutSeconds: 300
+    defaultMaxNewTokens: 1536
+    defaultTemperature: 0.1
+    defaultTimeoutSeconds: 25.0
+  ocr:
+    enabled: true
+    eagerLoad: true
+    mode: auto
+    visionModel: Qwen/Qwen2-VL-2B-Instruct
+    visionDevice: cuda
+    visionDtype: auto
+    timeoutSeconds: 35.0
+    maxImagePixels: 25000000
+    maxDocumentPixels: 100000000
+web:
+  port: 3000
+  apiInternalUrl: http://127.0.0.1:4000
+  publicApiUrl: ''
+  publicRealtimeUrl: ws://localhost:4000/api/realtime/ws
+ops:
+  databasePoolMax: 4
+  backup:
+    enabled: true
+    source: local
