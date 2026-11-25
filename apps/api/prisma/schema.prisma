@@ -33,6 +33,13 @@ model User {
   createdAt                    DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                    DateTime                  @default(now()) @map("updated_at") @db.Timestamptz(6)
   deletedAt                    DateTime?                 @map("deleted_at") @db.Timestamptz(6)
+ notificationLocale String @default("vi") @map("notification_locale") @db.VarChar(2)
+ applicationViews ApplicationView[]
+ notificationEvents NotificationEvent[] @relation("NotificationEventActor")
+ notifications Notification[]
+ notificationPreferences NotificationPreference[]
+ webPushSubscriptions WebPushSubscription[]
+ notificationDeliveries NotificationDelivery[]
   stageChanges                 ApplicationStageHistory[] @relation("StageChangedBy")
   sessions                     AuthSession[]
   authTokens                   AuthToken[]
@@ -51,6 +58,7 @@ model User {
   auditEvents                  AuditEvent[]              @relation("AuditEventActor")
   avatarFile                   FileObject?               @relation("UserAvatarFile", fields: [avatarFileObjectId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "users_avatar_file_object_id_fk")
   roleRequests                 RoleRequest[]
+  resumeProfileCorrections     ResumeProfileCorrection[] @relation("ResumeProfileCorrectionAuthor")
   reviewedRoleRequests         RoleRequest[]             @relation("RoleRequestReviewedBy")
   userRoles                    UserRole[]
 
@@ -73,6 +81,7 @@ model RoleRequest {
   user             User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "role_requests_user_id_fk")
   reviewedBy       User?     @relation("RoleRequestReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "role_requests_reviewed_by_user_id_fk")
   company          Company?  @relation(fields: [companyId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "role_requests_company_id_fk")
+ notificationEvents NotificationEvent[]
 
   @@unique([userId, roleCode], map: "role_requests_pending_role_uq", where: raw("((status)::text = 'PENDING'::text)"))
   @@index([userId, status], map: "role_requests_user_status_idx")
@@ -125,6 +134,9 @@ model AuthSession {
   lastUsedAt       DateTime? @map("last_used_at") @db.Timestamptz(6)
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   user             User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "auth_sessions_user_id_fk")
+ pushSubscriptions WebPushSubscription[]
+
+ @@unique([id, userId], map: "auth_sessions_id_user_uq")
 
   @@index([userId, expiresAt], map: "auth_sessions_user_expiry_idx")
   @@map("auth_sessions")
@@ -160,12 +172,17 @@ model CandidateProfile {
   portfolioUrl             String?       @map("portfolio_url")
   githubUrl                String?       @map("github_url")
   linkedinUrl              String?       @map("linkedin_url")
+  recommendationsOptOut    Boolean?      @map("recommendations_opt_out")
+  jobActivityLearningEnabled Boolean     @default(true) @map("job_activity_learning_enabled")
+  jobActivityResetAt       DateTime?     @map("job_activity_reset_at") @db.Timestamptz(6)
   createdAt                DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt                DateTime      @default(now()) @map("updated_at") @db.Timestamptz(6)
+  jobSearchSignals         CandidateJobSearchSignal[]
   applications             Application[]
   savedJobs                SavedJob[]
   user                     User          @relation(fields: [userId], references: [id], onUpdate: NoAction, map: "candidate_profiles_user_id_fk")
   resumes                  Resume?
+  recommendationRuns       CandidateJobRecommendationRun[]
+  cvJobAssessmentRuns      CvJobAssessmentRun[]
 
   @@map("candidate_profiles")
 }
@@ -199,15 +216,25 @@ model Company {
   createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime            @default(now()) @map("updated_at") @db.Timestamptz(6)
   deletedAt           DateTime?           @map("deleted_at") @db.Timestamptz(6)
+  logoFileObjectId    BigInt?             @map("logo_file_object_id")
+  logoSourceUrl String? @map("logo_source_url")
+  coverFileObjectId   BigInt?             @map("cover_file_object_id")
   createdBy           User                @relation("CompanyCreatedBy", fields: [createdByUserId], references: [id], onUpdate: NoAction, map: "companies_created_by_user_id_fk")
   memberships         CompanyMembership[]
   industries          CompanyIndustry[]
   jobs                Job[]
   recruitmentStages   RecruitmentStage[]
   roleRequests        RoleRequest[]
+  source              CompanySource?
+  logoFile            FileObject?         @relation("CompanyLogoFile", fields: [logoFileObjectId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "companies_logo_file_object_id_fk")
+  coverFile           FileObject?         @relation("CompanyCoverFile", fields: [coverFileObjectId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "companies_cover_file_object_id_fk")
+ notificationEvents NotificationEvent[]
+ notificationPreferences NotificationPreference[]
 
   @@index([status])
   @@index([name(ops: raw("gin_trgm_ops"))], map: "companies_name_trgm_idx", type: Gin)
+  @@index([logoFileObjectId], map: "companies_logo_file_object_idx", where: raw("(logo_file_object_id IS NOT NULL)"))
+  @@index([coverFileObjectId], map: "companies_cover_file_object_idx", where: raw("(cover_file_object_id IS NOT NULL)"))
   @@map("companies")
 }
 
@@ -220,6 +247,7 @@ model Industry {
   createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime          @default(now()) @map("updated_at") @db.Timestamptz(6)
   companies      CompanyIndustry[]
+  jobVersions    JobVersionIndustry[]
 
   @@index([name(ops: raw("gin_trgm_ops"))], map: "industries_name_trgm_idx", type: Gin)
   @@map("industries")
@@ -229,6 +257,7 @@ model CompanyIndustry {
   companyId  BigInt   @map("company_id")
   industryId BigInt   @map("industry_id")
   ordinal    Int      @default(0)
+  isPrimary  Boolean  @default(false) @map("is_primary")
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "company_industries_company_id_fk")
   industry   Industry @relation(fields: [industryId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "company_industries_industry_id_fk")
@@ -236,11 +265,13 @@ model CompanyIndustry {
   @@id([companyId, industryId])
   @@unique([companyId, ordinal], map: "company_industries_company_ordinal_uq")
   @@index([industryId], map: "company_industries_industry_id_idx")
+  @@unique([companyId], map: "company_industries_primary_uq", where: raw("is_primary"))
   @@map("company_industries")
 }
 
 model CompanyMembership {
   id        BigInt    @id @default(autoincrement())
+  publicId  String    @unique(map: "company_memberships_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
   companyId BigInt    @map("company_id")
   userId    BigInt    @map("user_id")
   role      String
@@ -273,6 +304,7 @@ model Skill {
   id               BigInt            @id @default(autoincrement())
   publicId         String            @unique(map: "skills_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
   categoryId       BigInt?           @map("category_id")
+  canonicalSkillId BigInt?           @map("canonical_skill_id")
   name             String
   normalizedName   String            @unique(map: "skills_normalized_name_uq") @map("normalized_name")
   description      String?
@@ -282,10 +314,30 @@ model Skill {
   jobVersionSkills JobVersionSkill[]
   resumeSkills     ResumeSkill[]
   category         SkillCategory?    @relation(fields: [categoryId], references: [id], onUpdate: NoAction, map: "skills_category_id_fk")
+  /// Set on retired duplicates: the single canonical skill this row is a spelling variant of.
+  canonical        Skill?            @relation("SkillVariants", fields: [canonicalSkillId], references: [id], onUpdate: NoAction, map: "skills_canonical_skill_id_fk")
+  variants         Skill[]           @relation("SkillVariants")
+  aliases          SkillAlias[]
+  searchSignals    CandidateJobSearchSignal[]
 
   @@index([categoryId, isActive], map: "skills_category_active_idx")
   @@index([normalizedName(ops: raw("gin_trgm_ops"))], map: "skills_normalized_name_trgm_idx", type: Gin)
   @@map("skills")
+}
+
+/// Alternative strings (acronyms, translations, spellings) of a canonical skill.
+/// A string is either a skills.normalized_name or an alias, never both.
+model SkillAlias {
+  id              BigInt   @id @default(autoincrement())
+  skillId         BigInt   @map("skill_id")
+  alias           String
+  normalizedAlias String   @unique(map: "skill_aliases_normalized_alias_uq") @map("normalized_alias")
+  source          String   @default("MANUAL") @db.VarChar(32)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  skill           Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "skill_aliases_skill_id_fk")
+
+  @@index([skillId], map: "skill_aliases_skill_idx")
+  @@map("skill_aliases")
 }
 
 model FileObject {
@@ -301,46 +353,16 @@ model FileObject {
   status           String            @default("UPLOADING")
   createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   deletedAt        DateTime?         @map("deleted_at") @db.Timestamptz(6)
-  discordParts     DiscordFilePart[]
   uploadedBy       User              @relation("FileUploadedBy", fields: [uploadedByUserId], references: [id], onUpdate: NoAction, map: "file_objects_uploaded_by_user_id_fk")
   avatarUsers      User[]            @relation("UserAvatarFile")
   resumeVersions   ResumeVersion[]
+  resumeProfileFiles       ResumeParseProfile[]      @relation("ResumeParseProfileFile")
+  resumeProfileCorrections ResumeProfileCorrection[] @relation("ResumeProfileCorrectionFile")
+  logoCompanies            Company[]                 @relation("CompanyLogoFile")
+  coverCompanies           Company[]                 @relation("CompanyCoverFile")
 
   @@unique([storageProvider, bucket, objectKey], map: "file_objects_storage_key_uq")
   @@map("file_objects")
-}
-
-model DiscordStorageChunk {
-  id                 BigInt            @id @default(autoincrement())
-  channelId          String            @map("channel_id") @db.VarChar(32)
-  sha256             String            @db.VarChar(64)
-  sizeBytes          BigInt            @map("size_bytes")
-  status             String            @default("UPLOADING") @db.VarChar(32)
-  messageId          String?           @map("message_id") @db.VarChar(32)
-  attachmentId       String?           @map("attachment_id") @db.VarChar(32)
-  attachmentFilename String?           @map("attachment_filename")
-  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime          @default(now()) @map("updated_at") @db.Timestamptz(6)
-  deletedAt          DateTime?         @map("deleted_at") @db.Timestamptz(6)
-  fileParts          DiscordFilePart[]
-
-  @@index([status])
-  @@index([channelId, messageId], map: "discord_storage_chunks_message_idx")
-  @@map("discord_storage_chunks")
-}
-
-model DiscordFilePart {
-  id           BigInt              @id @default(autoincrement())
-  fileObjectId BigInt              @map("file_object_id")
-  chunkId      BigInt              @map("chunk_id")
-  ordinal      Int
-  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
-  chunk        DiscordStorageChunk @relation(fields: [chunkId], references: [id], onUpdate: NoAction, map: "discord_file_parts_chunk_fk")
-  fileObject   FileObject          @relation(fields: [fileObjectId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "discord_file_parts_file_object_fk")
-
-  @@unique([fileObjectId, ordinal], map: "discord_file_parts_file_ordinal_uq")
-  @@index([chunkId])
-  @@map("discord_file_parts")
 }
 
 model Resume {
@@ -348,6 +370,8 @@ model Resume {
   publicId                                                       String           @unique(map: "resumes_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
   candidateProfileId                                             BigInt           @unique(map: "resumes_one_default_per_candidate_uq", where: raw("((is_default = true) AND (deleted_at IS NULL))")) @map("candidate_profile_id")
   name                                                           String
+  suggestedName                                                  String?          @map("suggested_name") @db.VarChar(120)
+  nameIsCustom                                                   Boolean          @default(false) @map("name_is_custom")
   isDefault                                                      Boolean          @default(false) @map("is_default")
   createdAt                                                      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                                                      DateTime         @default(now()) @map("updated_at") @db.Timestamptz(6)
@@ -356,7 +380,10 @@ model Resume {
   versions                                                       ResumeVersion[]  @relation("ResumeVersions")
   candidateProfile                                               CandidateProfile @relation(fields: [candidateProfileId], references: [id], onUpdate: NoAction, map: "resumes_candidate_profile_id_fk")
   resume_versions_resumes_current_version_id_idToresume_versions ResumeVersion?   @relation("resumes_current_version_id_idToresume_versions", fields: [currentVersionId, id], references: [id, resumeId], onUpdate: NoAction, map: "resumes_current_version_belongs_to_resume_fk")
+  recommendationRuns                                             CandidateJobRecommendationRun[]
+  cvJobAssessmentRuns CvJobAssessmentRun[]
 
+  @@unique([id, candidateProfileId], map: "resumes_id_candidate_uq")
   @@index([candidateProfileId, deletedAt], map: "resumes_candidate_active_idx")
   @@map("resumes")
 }
@@ -375,6 +402,9 @@ model ResumeVersion {
   fileObject                                             FileObject       @relation(fields: [fileObjectId], references: [id], onUpdate: NoAction, map: "resume_versions_file_object_id_fk")
   resume                                                 Resume           @relation("ResumeVersions", fields: [resumeId], references: [id], onUpdate: NoAction, map: "resume_versions_resume_id_fk")
   resumes_resumes_current_version_id_idToresume_versions Resume[]         @relation("resumes_current_version_id_idToresume_versions")
+  recommendationRuns                                     CandidateJobRecommendationRun[]
+  cvJobAssessmentRuns CvJobAssessmentRun[]
+  parseProfiles                                          ResumeParseProfile[]
 
   @@unique([id, resumeId], map: "resume_versions_id_resume_uq")
   @@unique([resumeId, versionNo], map: "resume_versions_resume_version_uq")
@@ -401,6 +431,9 @@ model Job {
   company                                                         Company       @relation(fields: [companyId], references: [id], onUpdate: NoAction, map: "jobs_company_id_fk")
   createdBy                                                       User          @relation("JobCreatedBy", fields: [createdByUserId], references: [id], onUpdate: NoAction, map: "jobs_created_by_user_id_fk")
   job_versions_jobs_current_published_version_id_idTojob_versions JobVersion?   @relation("jobs_current_published_version_id_idTojob_versions", fields: [currentPublishedVersionId, id], references: [id, jobId], onUpdate: NoAction, map: "jobs_current_published_version_belongs_to_job_fk")
+ notificationEvents NotificationEvent[]
+ notificationPreferences NotificationPreference[]
+  source JobSource?
 
   @@unique([companyId, slug], map: "jobs_company_slug_uq")
   @@index([companyId, status], map: "jobs_company_status_idx")
@@ -431,8 +464,8 @@ model JobVersion {
   summary                                                 String?
   description                                             String
   responsibilities                                        String?
-  requirements                                            String?
-  benefits                                                String?
+  requirements                                            String[]              @default([])
+  benefits                                                String[]              @default([])
   employmentType                                          String?               @map("employment_type")
   workplaceType                                           String?               @map("workplace_type")
   experienceMinMonths                                     Int?                  @map("experience_min_months")
@@ -441,6 +474,20 @@ model JobVersion {
   salaryMin                                               Decimal?              @map("salary_min") @db.Decimal(19, 4)
   salaryMax                                               Decimal?              @map("salary_max") @db.Decimal(19, 4)
   salaryCurrency                                          String?               @map("salary_currency") @db.Char(3)
+  seniorityLevel                                          String?               @map("seniority_level")
+  seniorityLabel                                          String?               @map("seniority_label")
+  openings                                                Int?
+  genderRequirement                                       String?               @map("gender_requirement")
+  ageMin                                                  Int?                  @map("age_min") @db.SmallInt
+  ageMax                                                  Int?                  @map("age_max") @db.SmallInt
+  requirementTags                                         String[]              @default([]) @map("requirement_tags")
+  salaryNegotiable                                        Boolean               @default(false) @map("salary_negotiable")
+  salaryPeriod                                            String?               @map("salary_period")
+  salaryBasis                                             String?               @map("salary_basis")
+  workingTime                                             String[]              @default([]) @map("working_time")
+  howToApply                                              String[]              @default([]) @map("how_to_apply")
+  managementExperienceMonths                              Int?                  @map("management_experience_months")
+  softSkills                                              String[]              @default([]) @map("soft_skills")
   applicationDeadline                                     DateTime?             @map("application_deadline") @db.Timestamptz(6)
   createdByUserId                                         BigInt                @map("created_by_user_id")
   publishedAt                                             DateTime?             @map("published_at") @db.Timestamptz(6)
@@ -449,8 +496,13 @@ model JobVersion {
   applications                                            Application[]
   skills                                                  JobVersionSkill[]
   locations                                               JobVersionLocation[]
+  categories                                              JobVersionCategory[]
+  industries                                              JobVersionIndustry[]
+  benefitTags                                             JobVersionBenefitTag[]
   intelligenceRuns                                        JobIntelligenceRun[]
   embeddings                                              EmbeddingRecord[]
+  recommendationItems                                     CandidateJobRecommendationItem[]
+  cvJobAssessmentRuns CvJobAssessmentRun[]
   createdBy                                               User                  @relation("JobVersionCreatedBy", fields: [createdByUserId], references: [id], onUpdate: NoAction, map: "job_versions_created_by_user_id_fk")
   job                                                     Job                   @relation("JobVersions", fields: [jobId], references: [id], onUpdate: NoAction, map: "job_versions_job_id_fk")
   jobs_jobs_current_published_version_id_idTojob_versions Job[]                 @relation("jobs_current_published_version_id_idTojob_versions")
@@ -464,22 +516,34 @@ model JobVersion {
 
 model JobVersionLocation {
   id           BigInt     @id @default(autoincrement())
+  publicId     String     @unique(map: "job_version_locations_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
   jobVersionId BigInt     @map("job_version_id")
   displayName  String     @map("display_name")
   city         String?
   region       String?
   countryCode  String?    @map("country_code") @db.Char(2)
+  streetAddress String?   @map("street_address")
+  ward         String?
+  postalCode   String?    @map("postal_code")
+  addressText  String?    @map("address_text")
+  provinceId   BigInt?    @map("province_id")
+  wardId       BigInt?    @map("ward_id")
+  provinceLocation Location? @relation("LocationProvince", fields: [provinceId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  wardLocation Location?  @relation("LocationWard", fields: [wardId], references: [id], onDelete: SetNull, onUpdate: NoAction)
   ordinal      Int        @default(0)
   createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   jobVersion   JobVersion @relation(fields: [jobVersionId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "job_version_locations_job_version_id_fk")
 
   @@unique([jobVersionId, ordinal], map: "job_version_locations_version_ordinal_uq")
   @@index([countryCode, region, city], map: "job_version_locations_geo_idx")
+  @@index([provinceId], map: "job_version_locations_province_idx", where: raw("(province_id IS NOT NULL)"))
+  @@index([wardId], map: "job_version_locations_ward_idx", where: raw("(ward_id IS NOT NULL)"))
   @@map("job_version_locations")
 }
 
 model JobVersionSkill {
   id                  BigInt             @id @default(autoincrement())
+  publicId            String             @unique(map: "job_version_skills_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
   jobVersionId        BigInt             @map("job_version_id")
   skillId             BigInt             @map("skill_id")
   importance          Int                @default(3) @db.SmallInt
@@ -532,16 +596,24 @@ model Application {
   createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime                  @default(now()) @map("updated_at") @db.Timestamptz(6)
   currentMatchRunId  BigInt?                   @map("current_match_run_id")
+  resumeParseRunId   BigInt?                   @map("resume_parse_run_id")
+  currentAssessmentRunId BigInt?                @map("current_assessment_run_id")
   matchRuns          ApplicationMatchRun[]     @relation("ApplicationMatchRuns")
   history            ApplicationStageHistory[]
   interviews         Interview[]
+ views ApplicationView[]
+ notificationEvents NotificationEvent[]
   candidateProfile   CandidateProfile          @relation(fields: [candidateProfileId], references: [id], onUpdate: NoAction, map: "applications_candidate_profile_id_fk")
   currentMatchRun    ApplicationMatchRun?      @relation("ApplicationCurrentMatchRun", fields: [currentMatchRunId, id], references: [id, applicationId], onUpdate: NoAction, map: "applications_current_match_run_belongs_to_application_fk")
   currentStage       RecruitmentStage          @relation(fields: [currentStageId], references: [id], onUpdate: NoAction, map: "applications_current_stage_id_fk")
-  job                Job                       @relation(fields: [jobId], references: [id], onUpdate: NoAction, map: "applications_job_id_fk")
-  jobVersion         JobVersion                @relation(fields: [jobVersionId], references: [id], onUpdate: NoAction, map: "applications_job_version_id_fk")
+  job                Job                       @relation(fields: [jobId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "applications_job_id_fk")
+  jobVersion         JobVersion                @relation(fields: [jobVersionId, jobId], references: [id, jobId], onDelete: Restrict, onUpdate: NoAction, map: "applications_job_version_id_fk")
   resumeVersion      ResumeVersion             @relation(fields: [resumeVersionId], references: [id], onUpdate: NoAction, map: "applications_resume_version_id_fk")
+  resumeParseRun     ResumeParseRun?           @relation("ApplicationResumeParseRun", fields: [resumeParseRunId, resumeVersionId], references: [id, resumeVersionId], onDelete: NoAction, onUpdate: NoAction, map: "applications_resume_parse_run_version_fk")
+  currentAssessmentRun CvJobAssessmentRun?      @relation("ApplicationCurrentAssessmentRun", fields: [currentAssessmentRunId, candidateProfileId, jobVersionId, resumeParseRunId], references: [id, candidateProfileId, jobVersionId, resumeParseRunId], onDelete: NoAction, onUpdate: NoAction, map: "applications_current_assessment_run_pair_fk")
 
+  @@index([resumeParseRunId], map: "applications_resume_parse_run_idx")
+  @@index([currentAssessmentRunId], map: "applications_current_assessment_run_idx")
   @@unique([jobId, candidateProfileId], map: "applications_job_candidate_uq")
   @@index([candidateProfileId, appliedAt(sort: Desc)], map: "applications_candidate_applied_idx")
   @@index([jobId, currentStageId, appliedAt(sort: Desc)], map: "applications_job_stage_applied_idx")
@@ -561,10 +633,14 @@ model Interview {
   cancelledAt       DateTime?        @map("cancelled_at") @db.Timestamptz(6)
   createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime         @default(now()) @map("updated_at") @db.Timestamptz(6)
+ scheduleRevision Int @default(1) @map("schedule_revision")
+ candidateConfirmedRevision Int? @map("candidate_confirmed_revision")
+ candidateConfirmedAt DateTime? @map("candidate_confirmed_at") @db.Timestamptz(6)
   application       Application      @relation(fields: [applicationId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "interviews_application_id_fk")
   scheduledBy       User             @relation("InterviewScheduledBy", fields: [scheduledByUserId], references: [id], onUpdate: NoAction, map: "interviews_scheduled_by_user_id_fk")
   interviewer       User             @relation("InterviewInterviewer", fields: [interviewerUserId], references: [id], onUpdate: NoAction, map: "interviews_interviewer_user_id_fk")
   events            InterviewEvent[]
+ notificationEvents NotificationEvent[]
 
   @@index([applicationId, startsAt], map: "interviews_application_starts_idx")
   @@index([interviewerUserId, startsAt], map: "interviews_interviewer_starts_idx")
@@ -573,6 +649,7 @@ model Interview {
 
 model InterviewEvent {
   id          BigInt    @id @default(autoincrement())
+ publicId String @unique(map: "interview_events_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
   interviewId BigInt    @map("interview_id")
   actorUserId BigInt    @map("actor_user_id")
   eventType   String    @map("event_type")
@@ -580,6 +657,7 @@ model InterviewEvent {
   endsAt      DateTime? @map("ends_at") @db.Timestamptz(6)
   timezone    String?
   note        String?
+ scheduleRevision Int? @map("schedule_revision")
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   interview   Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "interview_events_interview_id_fk")
   actor       User      @relation("InterviewEventActor", fields: [actorUserId], references: [id], onUpdate: NoAction, map: "interview_events_actor_user_id_fk")
@@ -590,6 +668,7 @@ model InterviewEvent {
 
 model ApplicationStageHistory {
   id              BigInt            @id @default(autoincrement())
+  publicId        String            @unique(map: "application_stage_history_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
   applicationId   BigInt            @map("application_id")
   fromStageId     BigInt?           @map("from_stage_id")
   toStageId       BigInt            @map("to_stage_id")
@@ -601,7 +680,7 @@ model ApplicationStageHistory {
   fromStage       RecruitmentStage? @relation("StageHistoryFrom", fields: [fromStageId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "application_stage_history_from_stage_id_fk")
   toStage         RecruitmentStage  @relation("StageHistoryTo", fields: [toStageId], references: [id], onUpdate: NoAction, map: "application_stage_history_to_stage_id_fk")
 
-  @@index([applicationId, createdAt(sort: Desc)], map: "application_stage_history_application_created_idx")
+ @@index([applicationId, createdAt(sort: Desc), id(sort: Desc)], map: "application_stage_history_application_created_idx")
   @@map("application_stage_history")
 }
 
@@ -618,6 +697,7 @@ model AiPipelineVersion {
   matchRuns           ApplicationMatchRun[]
   jobIntelligenceRuns JobIntelligenceRun[]
   parseRuns           ResumeParseRun[]
+  embeddings          EmbeddingRecord[]
 
   @@map("ai_pipeline_versions")
 }
@@ -663,6 +743,10 @@ model ResumeParseRun {
   completedAt       DateTime?             @map("completed_at") @db.Timestamptz(6)
   errorCode         String?               @map("error_code")
   errorMessage      String?               @map("error_message")
+  progressStage     String?               @map("progress_stage")
+  progressPercent   Int?                  @map("progress_percent") @db.SmallInt
+  progressParts     String[]              @default([]) @map("progress_parts")
+  progressCounts    Json                  @default("{}") @map("progress_counts")
   createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   matchRuns         ApplicationMatchRun[]
   educations        ResumeEducation[]
@@ -671,9 +755,128 @@ model ResumeParseRun {
   pipelineVersion   AiPipelineVersion     @relation(fields: [pipelineVersionId], references: [id], onUpdate: NoAction, map: "resume_parse_runs_pipeline_version_id_fk")
   resumeVersion     ResumeVersion         @relation(fields: [resumeVersionId], references: [id], onUpdate: NoAction, map: "resume_parse_runs_resume_version_id_fk")
   skills            ResumeSkill[]
+  recommendationRuns CandidateJobRecommendationRun[]
+  cvJobAssessmentRuns CvJobAssessmentRun[]
+  profiles          ResumeParseProfile[]
+  applications      Application[]         @relation("ApplicationResumeParseRun")
 
+  @@unique([id, resumeVersionId], map: "resume_parse_runs_id_version_uq")
   @@index([resumeVersionId, createdAt(sort: Desc)], map: "resume_parse_runs_version_created_idx")
   @@map("resume_parse_runs")
+}
+
+model CandidateJobRecommendationRun {
+  id                         BigInt                           @id @default(autoincrement())
+  publicId                   String                           @unique(map: "candidate_job_recommendation_runs_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  candidateProfileId         BigInt                           @map("candidate_profile_id")
+  resumeId                   BigInt                           @map("resume_id")
+  resumeVersionId            BigInt                           @map("resume_version_id")
+  resumeParseRunId           BigInt                           @map("resume_parse_run_id")
+  status                     String                           @default("PENDING")
+  phase                      String                           @default("RETRIEVING")
+  requestHash                String                           @map("request_hash") @db.VarChar(64)
+  sourceHash                 String                           @map("source_hash") @db.VarChar(64)
+  corpusHash                 String                           @map("corpus_hash") @db.VarChar(64)
+  policyVersion              String                           @map("policy_version")
+  filters                    Json
+  sourceManifest             Json                             @map("source_manifest")
+  corpusManifest             Json                             @map("corpus_manifest")
+  configuredModelFingerprint String?                          @map("configured_model_fingerprint")
+  embeddingProfile           Json?                            @map("embedding_profile")
+  llmProfile                 Json?                            @map("llm_profile")
+  eligibleTotal              Int                              @default(0) @map("eligible_total")
+  indexedTotal               Int                              @default(0) @map("indexed_total")
+  retrievedTotal             Int                              @default(0) @map("retrieved_total")
+  assessedTotal              Int                              @default(0) @map("assessed_total")
+  assessmentFailedTotal      Int                              @default(0) @map("assessment_failed_total")
+  rankedTotal                Int                              @default(0) @map("ranked_total")
+  completion                 String?
+  warnings                   Json                             @default("[]")
+  claimToken                 String?                          @map("claim_token") @db.Uuid
+  heartbeatAt                DateTime?                        @map("heartbeat_at") @db.Timestamptz(6)
+  startedAt                  DateTime?                        @map("started_at") @db.Timestamptz(6)
+  completedAt                DateTime?                        @map("completed_at") @db.Timestamptz(6)
+  createdAt                  DateTime                         @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt                  DateTime                         @map("expires_at") @db.Timestamptz(6)
+  errorCode                  String?                          @map("error_code")
+  errorMessage               String?                          @map("error_message")
+  candidateProfile           CandidateProfile                 @relation(fields: [candidateProfileId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "candidate_job_recommendation_runs_candidate_fk")
+  resume                     Resume                           @relation(fields: [resumeId, candidateProfileId], references: [id, candidateProfileId], onDelete: NoAction, onUpdate: NoAction, map: "candidate_job_recommendation_runs_resume_owner_fk")
+  resumeVersion              ResumeVersion                    @relation(fields: [resumeVersionId, resumeId], references: [id, resumeId], onDelete: NoAction, onUpdate: NoAction, map: "candidate_job_recommendation_runs_resume_version_fk")
+  resumeParseRun             ResumeParseRun                   @relation(fields: [resumeParseRunId, resumeVersionId], references: [id, resumeVersionId], onDelete: NoAction, onUpdate: NoAction, map: "candidate_job_recommendation_runs_parse_version_fk")
+  items                      CandidateJobRecommendationItem[]
+
+  @@unique([candidateProfileId, requestHash], map: "candidate_job_recommendation_runs_active_request_uq", where: raw("(status IN ('PENDING', 'PROCESSING'))"))
+  @@index([candidateProfileId, requestHash, createdAt(sort: Desc)], map: "candidate_job_recommendation_runs_request_created_idx")
+  @@index([status, heartbeatAt], map: "candidate_job_recommendation_runs_status_heartbeat_idx")
+  @@index([resumeId, candidateProfileId], map: "candidate_job_recommendation_runs_resume_owner_idx")
+  @@index([resumeVersionId, resumeId], map: "candidate_job_recommendation_runs_resume_version_idx")
+  @@index([resumeParseRunId, resumeVersionId], map: "candidate_job_recommendation_runs_parse_version_idx")
+  @@map("candidate_job_recommendation_runs")
+}
+
+model CandidateJobRecommendationItem {
+  id                   BigInt                        @id @default(autoincrement())
+  runId                BigInt                        @map("run_id")
+  jobVersionId         BigInt                        @map("job_version_id")
+  jobSourceHash        String                        @map("job_source_hash") @db.VarChar(64)
+  inputHash            String                        @map("input_hash") @db.VarChar(64)
+  assessmentKey        String?                       @map("assessment_key") @db.VarChar(64)
+  retrievalSimilarity  Float                         @map("retrieval_similarity") @db.DoublePrecision
+  assessmentStatus     String                        @default("PENDING") @map("assessment_status")
+  relevance            String?
+  sourceEvidence       Json                          @map("source_evidence")
+  selectedUnitManifest Json?                         @map("selected_unit_manifest")
+  assessment           Json?
+  errorCode            String?                       @map("error_code")
+  rank                 Int?
+  run                  CandidateJobRecommendationRun @relation(fields: [runId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "candidate_job_recommendation_items_run_fk")
+  jobVersion           JobVersion                    @relation(fields: [jobVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "candidate_job_recommendation_items_job_version_fk")
+
+  @@unique([runId, jobVersionId], map: "candidate_job_recommendation_items_run_version_uq")
+  @@unique([runId, rank], map: "candidate_job_recommendation_items_run_rank_uq")
+  @@index([assessmentKey], map: "candidate_job_recommendation_items_assessment_key_idx")
+  @@index([jobVersionId], map: "candidate_job_recommendation_items_job_version_idx")
+  @@map("candidate_job_recommendation_items")
+}
+
+model CvJobAssessmentRun {
+  id                 BigInt           @id @default(autoincrement())
+  publicId           String           @unique(map: "cv_job_assessment_runs_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  candidateProfileId BigInt           @map("candidate_profile_id")
+  resumeId           BigInt           @map("resume_id")
+  resumeVersionId    BigInt           @map("resume_version_id")
+  resumeParseRunId   BigInt           @map("resume_parse_run_id")
+  jobVersionId       BigInt           @map("job_version_id")
+  assessmentKey      String           @map("assessment_key") @db.VarChar(64)
+  inputHash          String           @map("input_hash") @db.VarChar(64)
+  expectedProfile    Json             @map("expected_profile")
+  assessment         Json?
+  sourceEvidence     Json             @map("source_evidence")
+  status             String           @default("PENDING")
+  claimToken         String?          @map("claim_token") @db.Uuid
+  heartbeatAt        DateTime?        @map("heartbeat_at") @db.Timestamptz(6)
+  startedAt          DateTime?        @map("started_at") @db.Timestamptz(6)
+  completedAt        DateTime?        @map("completed_at") @db.Timestamptz(6)
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  errorCode          String?          @map("error_code")
+  errorMessage       String?          @map("error_message")
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "cv_job_assessment_runs_candidate_fk")
+  resume             Resume           @relation(fields: [resumeId, candidateProfileId], references: [id, candidateProfileId], onDelete: NoAction, onUpdate: NoAction, map: "cv_job_assessment_runs_resume_owner_fk")
+  resumeVersion      ResumeVersion    @relation(fields: [resumeVersionId, resumeId], references: [id, resumeId], onDelete: NoAction, onUpdate: NoAction, map: "cv_job_assessment_runs_resume_version_fk")
+  resumeParseRun     ResumeParseRun   @relation(fields: [resumeParseRunId, resumeVersionId], references: [id, resumeVersionId], onDelete: NoAction, onUpdate: NoAction, map: "cv_job_assessment_runs_parse_version_fk")
+  jobVersion         JobVersion       @relation(fields: [jobVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "cv_job_assessment_runs_job_version_fk")
+  applications       Application[]    @relation("ApplicationCurrentAssessmentRun")
+
+  @@unique([candidateProfileId, assessmentKey], map: "cv_job_assessment_runs_candidate_key_uq")
+  @@unique([id, candidateProfileId, jobVersionId, resumeParseRunId], map: "cv_job_assessment_runs_application_pointer_uq")
+  @@index([status, heartbeatAt], map: "cv_job_assessment_runs_status_heartbeat_idx")
+  @@index([candidateProfileId, jobVersionId, resumeParseRunId, createdAt(sort: Desc), id(sort: Desc)], map: "cv_job_assessment_runs_pair_created_idx")
+  @@index([resumeId, candidateProfileId], map: "cv_job_assessment_runs_resume_owner_idx")
+  @@index([resumeVersionId, resumeId], map: "cv_job_assessment_runs_resume_version_idx")
+  @@index([resumeParseRunId, resumeVersionId], map: "cv_job_assessment_runs_parse_version_idx")
+  @@index([jobVersionId], map: "cv_job_assessment_runs_job_version_idx")
+  @@map("cv_job_assessment_runs")
 }
 
 model ResumeSkill {
@@ -704,6 +907,10 @@ model ResumeExperience {
   experienceMonths Int?           @map("experience_months")
   ordinal          Int            @default(0)
   confidence       Decimal?       @db.Decimal(7, 6)
+  rawDateRange       String?        @map("raw_date_range")
+  startDatePrecision String?        @map("start_date_precision")
+  endDatePrecision   String?        @map("end_date_precision")
+  employmentType     String?        @map("employment_type")
   createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   parseRun         ResumeParseRun @relation(fields: [parseRunId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "resume_experiences_parse_run_id_fk")
 
@@ -722,11 +929,53 @@ model ResumeEducation {
   description     String?
   ordinal         Int            @default(0)
   confidence      Decimal?       @db.Decimal(7, 6)
+  rawDateRange        String?        @map("raw_date_range")
+  startDatePrecision  String?        @map("start_date_precision")
+  endDatePrecision    String?        @map("end_date_precision")
+  degreeLevel         String?        @map("degree_level")
   createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   parseRun        ResumeParseRun @relation(fields: [parseRunId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "resume_educations_parse_run_id_fk")
 
   @@index([parseRunId, ordinal], map: "resume_educations_parse_ordinal_idx")
   @@map("resume_educations")
+}
+
+model ResumeParseProfile {
+  id                  BigInt                    @id @default(autoincrement())
+  publicId            String                    @unique(map: "resume_parse_profiles_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  parseRunId          BigInt                    @unique(map: "resume_parse_profiles_parse_run_uq") @map("parse_run_id")
+  resumeVersionId     BigInt                    @map("resume_version_id")
+  profileFileObjectId BigInt                    @unique(map: "resume_parse_profiles_file_object_uq") @map("profile_file_object_id")
+  schemaVersion       String                    @map("schema_version")
+  sha256              String                    @db.VarChar(64)
+  sizeBytes           BigInt                    @map("size_bytes")
+  createdAt           DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  parseRun            ResumeParseRun            @relation(fields: [parseRunId, resumeVersionId], references: [id, resumeVersionId], onDelete: Cascade, onUpdate: NoAction, map: "resume_parse_profiles_run_version_fk")
+  resumeVersion       ResumeVersion             @relation(fields: [resumeVersionId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "resume_parse_profiles_resume_version_fk")
+  fileObject          FileObject                @relation("ResumeParseProfileFile", fields: [profileFileObjectId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "resume_parse_profiles_file_object_fk")
+  corrections         ResumeProfileCorrection[]
+
+  @@index([resumeVersionId, createdAt(sort: Desc)], map: "resume_parse_profiles_version_created_idx")
+  @@map("resume_parse_profiles")
+}
+
+model ResumeProfileCorrection {
+  id           BigInt             @id @default(autoincrement())
+  publicId     String             @unique(map: "resume_profile_corrections_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  profileId    BigInt             @map("profile_id")
+  seq          Int
+  fileObjectId BigInt             @unique(map: "resume_profile_corrections_file_object_uq") @map("file_object_id")
+  sha256       String             @db.VarChar(64)
+  sizeBytes    BigInt             @map("size_bytes")
+  authorUserId BigInt             @map("author_user_id")
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  profile      ResumeParseProfile @relation(fields: [profileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "resume_profile_corrections_profile_fk")
+  fileObject   FileObject         @relation("ResumeProfileCorrectionFile", fields: [fileObjectId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "resume_profile_corrections_file_object_fk")
+  author       User               @relation("ResumeProfileCorrectionAuthor", fields: [authorUserId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "resume_profile_corrections_author_fk")
+
+  @@unique([profileId, seq], map: "resume_profile_corrections_profile_seq_uq")
+  @@index([authorUserId], map: "resume_profile_corrections_author_idx")
+  @@map("resume_profile_corrections")
 }
 
 model ApplicationMatchRun {
@@ -737,11 +986,14 @@ model ApplicationMatchRun {
   jobVersionId           BigInt                @map("job_version_id")
   pipelineVersionId      BigInt                @map("pipeline_version_id")
   status                 String                @default("PENDING")
+  claimToken             String?               @map("claim_token") @db.Uuid
+  heartbeatAt            DateTime?             @map("heartbeat_at") @db.Timestamptz(6)
   overallScore           Decimal?              @map("overall_score") @db.Decimal(5, 2)
   startedAt              DateTime?             @map("started_at") @db.Timestamptz(6)
   completedAt            DateTime?             @map("completed_at") @db.Timestamptz(6)
   errorCode              String?               @map("error_code")
   errorMessage           String?               @map("error_message")
+  idempotencyKey         String?               @map("idempotency_key")
   createdAt              DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   application            Application           @relation("ApplicationMatchRuns", fields: [applicationId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "application_match_runs_application_id_fk")
   jobVersion             JobVersion            @relation(fields: [jobVersionId], references: [id], onUpdate: NoAction, map: "application_match_runs_job_version_id_fk")
@@ -752,8 +1004,10 @@ model ApplicationMatchRun {
   skillResults           MatchSkillResult[]
 
   @@unique([id, applicationId], map: "application_match_runs_id_application_uq")
+  @@unique([idempotencyKey], map: "application_match_runs_idempotency_uq")
   @@index([applicationId, createdAt(sort: Desc)], map: "application_match_runs_application_created_idx")
   @@index([jobVersionId, overallScore(sort: Desc)], map: "application_match_runs_job_score_idx", where: raw("(status = 'SUCCEEDED'::text)"))
+  @@index([status, heartbeatAt], map: "application_match_runs_status_heartbeat_idx")
   @@map("application_match_runs")
 }
 
@@ -809,9 +1063,11 @@ model EmbeddingRecord {
   maxLength        Int                   @map("max_length")
   normalized       Boolean
   configHash       String                @map("config_hash") @db.Char(64)
-  embedding        Unsupported("vector")
+  embedding        Unsupported("vector(1024)")
   supersededAt     DateTime?             @map("superseded_at") @db.Timestamptz(6)
   createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  pipelineVersionId BigInt?               @map("pipeline_version_id")
+  pipelineVersion   AiPipelineVersion?    @relation(fields: [pipelineVersionId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "embedding_records_pipeline_version_id_fk")
   resumeParseRun   ResumeParseRun?       @relation(fields: [resumeParseRunId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "embedding_records_resume_parse_run_id_fk")
   jobVersion       JobVersion?           @relation(fields: [jobVersionId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "embedding_records_job_version_id_fk")
 
@@ -821,4 +1077,344 @@ model EmbeddingRecord {
   @@index([jobVersionId, supersededAt], map: "embedding_records_job_current_idx")
   @@index([provider, model, revision, configHash, task], map: "embedding_records_profile_idx")
   @@map("embedding_records")
+}
+
+model ApplicationView {
+ applicationId BigInt @map("application_id")
+ userId BigInt @map("user_id")
+ firstViewedAt DateTime @default(now()) @map("first_viewed_at") @db.Timestamptz(6)
+ lastViewedAt DateTime @default(now()) @map("last_viewed_at") @db.Timestamptz(6)
+ application Application @relation(fields: [applicationId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "application_views_application_fk")
+ user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "application_views_user_fk")
+
+ @@id([applicationId, userId])
+ @@index([userId, lastViewedAt(sort: Desc)], map: "application_views_user_viewed_idx")
+ @@map("application_views")
+}
+
+model NotificationEvent {
+ id BigInt @id @default(autoincrement())
+ publicId String @unique(map: "notification_events_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+ eventKey String @unique(map: "notification_events_event_key_uq") @map("event_key") @db.VarChar(256)
+ type String @db.VarChar(64)
+ actorUserId BigInt? @map("actor_user_id")
+ companyId BigInt? @map("company_id")
+ jobId BigInt? @map("job_id")
+ applicationId BigInt? @map("application_id")
+ interviewId BigInt? @map("interview_id")
+ roleRequestId BigInt? @map("role_request_id")
+ payload Json
+ createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+ status String @default("PENDING") @db.VarChar(16)
+ attempts Int @default(0)
+ nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+ claimToken String? @map("claim_token") @db.Uuid
+ heartbeatAt DateTime? @map("heartbeat_at") @db.Timestamptz(6)
+ lastErrorCode String? @map("last_error_code") @db.VarChar(128)
+ actor User? @relation("NotificationEventActor", fields: [actorUserId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "notification_events_actor_fk")
+ company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "notification_events_company_fk")
+ job Job? @relation(fields: [jobId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "notification_events_job_fk")
+ application Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "notification_events_application_fk")
+ interview Interview? @relation(fields: [interviewId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "notification_events_interview_fk")
+ roleRequest RoleRequest? @relation(fields: [roleRequestId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "notification_events_role_request_fk")
+ notifications Notification[]
+
+ @@index([status, nextAttemptAt, id], map: "notification_events_due_idx")
+ @@index([status, heartbeatAt], map: "notification_events_heartbeat_idx")
+ @@index([actorUserId], map: "notification_events_actor_user_id_idx")
+ @@index([companyId], map: "notification_events_company_id_idx")
+ @@index([jobId], map: "notification_events_job_id_idx")
+ @@index([applicationId], map: "notification_events_application_id_idx")
+ @@index([interviewId], map: "notification_events_interview_id_idx")
+ @@index([roleRequestId], map: "notification_events_role_request_id_idx")
+ @@map("notification_events")
+}
+
+model Notification {
+ id BigInt @id @default(autoincrement())
+ publicId String @unique(map: "notifications_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+ eventId BigInt @map("event_id")
+ userId BigInt @map("user_id")
+ workspace String @db.VarChar(16)
+ readAt DateTime? @map("read_at") @db.Timestamptz(6)
+ createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+ event NotificationEvent @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "notifications_event_fk")
+ user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "notifications_user_fk")
+ deliveryItems NotificationDeliveryItem[]
+
+ @@unique([eventId, userId, workspace], map: "notifications_event_user_workspace_uq")
+ @@index([userId, workspace, createdAt(sort: Desc), id(sort: Desc)], map: "notifications_user_workspace_created_idx")
+ @@index([userId, workspace, createdAt(sort: Desc)], map: "notifications_unread_idx", where: raw("(read_at IS NULL)"))
+ @@map("notifications")
+}
+
+model NotificationPreference {
+ id BigInt @id @default(autoincrement())
+ userId BigInt @map("user_id")
+ workspace String @db.VarChar(16)
+ scopeKey String @map("scope_key") @db.VarChar(32)
+ companyId BigInt? @map("company_id")
+ jobId BigInt? @map("job_id")
+ pushEnabled Boolean? @map("push_enabled")
+ emailEnabled Boolean? @map("email_enabled")
+ follow Boolean?
+ operationsEnabled Boolean @default(false) @map("operations_enabled")
+ updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+ user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "notification_preferences_user_fk")
+ company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "notification_preferences_company_fk")
+ job Job? @relation(fields: [jobId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "notification_preferences_job_fk")
+
+ @@unique([userId, workspace, scopeKey], map: "notification_preferences_user_workspace_scope_uq")
+ @@index([companyId], map: "notification_preferences_company_id_idx")
+ @@index([jobId], map: "notification_preferences_job_id_idx")
+ @@map("notification_preferences")
+}
+
+model WebPushSubscription {
+ id BigInt @id @default(autoincrement())
+ publicId String @unique(map: "web_push_subscriptions_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+ bindingId String @map("binding_id") @db.Uuid
+ userId BigInt @map("user_id")
+ sessionId BigInt @map("session_id")
+ origin String @db.VarChar(255)
+ endpoint String @db.VarChar(2048)
+ endpointHash String @unique(map: "web_push_subscriptions_endpoint_hash_uq") @map("endpoint_hash") @db.Char(64)
+ p256dh String @db.VarChar(128)
+ auth String @db.VarChar(64)
+ expiresAt DateTime? @map("expires_at") @db.Timestamptz(6)
+ revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+ lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+ createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+ updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+ user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "web_push_subscriptions_user_fk")
+ session AuthSession @relation(fields: [sessionId, userId], references: [id, userId], onDelete: Cascade, onUpdate: NoAction, map: "web_push_subscriptions_session_user_fk")
+ deliveries NotificationDelivery[]
+
+ @@unique([id, userId], map: "web_push_subscriptions_id_user_uq")
+ @@index([userId, revokedAt], map: "web_push_subscriptions_user_revoked_idx")
+ @@index([sessionId, revokedAt], map: "web_push_subscriptions_session_revoked_idx")
+ @@map("web_push_subscriptions")
+}
+
+model NotificationDelivery {
+ id BigInt @id @default(autoincrement())
+ publicId String @unique(map: "notification_deliveries_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+ recipientUserId BigInt @map("recipient_user_id")
+ workspace String @db.VarChar(16)
+ channel String @db.VarChar(8)
+ subscriptionId BigInt? @map("subscription_id")
+ deliveryKey String @unique(map: "notification_deliveries_delivery_key_uq") @map("delivery_key") @db.VarChar(256)
+ status String @default("PENDING") @db.VarChar(16)
+ availableAt DateTime @default(now()) @map("available_at") @db.Timestamptz(6)
+ attempts Int @default(0)
+ firstAttemptAt DateTime? @map("first_attempt_at") @db.Timestamptz(6)
+ claimToken String? @map("claim_token") @db.Uuid
+ heartbeatAt DateTime? @map("heartbeat_at") @db.Timestamptz(6)
+ providerMessageId String? @map("provider_message_id") @db.VarChar(256)
+ providerAcceptedAt DateTime? @map("provider_accepted_at") @db.Timestamptz(6)
+ lastErrorCode String? @map("last_error_code") @db.VarChar(128)
+ payload Json?
+ createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+ updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+ recipient User @relation(fields: [recipientUserId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "notification_deliveries_recipient_fk")
+ subscription WebPushSubscription? @relation(fields: [subscriptionId, recipientUserId], references: [id, userId], onDelete: Restrict, onUpdate: NoAction, map: "notification_deliveries_subscription_owner_fk")
+ items NotificationDeliveryItem[]
+
+ @@index([status, availableAt, id], map: "notification_deliveries_due_idx")
+ @@index([status, heartbeatAt], map: "notification_deliveries_heartbeat_idx")
+ @@index([recipientUserId], map: "notification_deliveries_recipient_user_id_idx")
+ @@index([subscriptionId, recipientUserId], map: "notification_deliveries_subscription_id_recipient_user_id_idx")
+ @@map("notification_deliveries")
+}
+
+model NotificationDeliveryItem {
+ deliveryId BigInt @map("delivery_id")
+ notificationId BigInt @map("notification_id")
+ delivery NotificationDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "notification_delivery_items_delivery_fk")
+ notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "notification_delivery_items_notification_fk")
+
+ @@id([deliveryId, notificationId])
+ @@index([notificationId], map: "notification_delivery_items_notification_idx")
+ @@map("notification_delivery_items")
+}
+
+model AiRunRecovery {
+  id            BigInt    @id @default(autoincrement())
+  runType       String    @map("run_type")
+  runId         BigInt    @map("run_id")
+  attempts      Int       @default(0)
+  lastErrorCode String?   @map("last_error_code")
+  lastAttemptAt DateTime? @map("last_attempt_at") @db.Timestamptz(6)
+  nextAttemptAt DateTime? @map("next_attempt_at") @db.Timestamptz(6)
+  gaveUpAt      DateTime? @map("gave_up_at") @db.Timestamptz(6)
+  gaveUpReason  String?   @map("gave_up_reason")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([runType, runId], map: "ai_run_recoveries_run_uq")
+  @@index([gaveUpAt], map: "ai_run_recoveries_gave_up_idx", where: raw("(gave_up_at IS NOT NULL)"))
+  @@map("ai_run_recoveries")
+}
+
+model JobSource {
+  jobId      BigInt   @id @map("job_id")
+  source     String
+  externalId String   @map("external_id")
+  sourceUrl  String   @map("source_url")
+  sourceHash String   @map("source_hash")
+  crawledAt  DateTime @map("crawled_at") @db.Timestamptz(6)
+  importedAt DateTime @default(now()) @map("imported_at") @db.Timestamptz(6)
+  job        Job      @relation(fields: [jobId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([source, externalId], map: "job_sources_external_uq")
+  @@map("job_sources")
+}
+
+model CompanySource {
+  companyId  BigInt   @id @map("company_id")
+  source     String
+  externalId String   @map("external_id")
+  sourceUrl  String   @map("source_url")
+  sourceHash String   @map("source_hash")
+  crawledAt  DateTime @map("crawled_at") @db.Timestamptz(6)
+  importedAt DateTime @default(now()) @map("imported_at") @db.Timestamptz(6)
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([source, externalId], map: "company_sources_external_uq")
+  @@map("company_sources")
+}
+
+model JobCategory {
+  id            BigInt               @id @default(autoincrement())
+  publicId      String               @unique(map: "job_categories_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  source        String
+  externalId    Int                  @map("external_id")
+  level         Int                  @db.SmallInt
+  name          String
+  slug          String               @unique(map: "job_categories_slug_uq")
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime             @default(now()) @map("updated_at") @db.Timestamptz(6)
+  parents       JobCategoryEdge[]    @relation("EdgeChild")
+  children      JobCategoryEdge[]    @relation("EdgeParent")
+  level1Versions JobVersionCategory[] @relation("Level1Category")
+  level2Versions JobVersionCategory[] @relation("Level2Category")
+  level3Versions JobVersionCategory[] @relation("Level3Category")
+  searchSignals  CandidateJobSearchSignal[]
+
+  @@unique([source, externalId], map: "job_categories_external_uq")
+  @@map("job_categories")
+}
+
+model JobCategoryEdge {
+  parentId BigInt      @map("parent_id")
+  childId  BigInt      @map("child_id")
+  parent   JobCategory @relation("EdgeParent", fields: [parentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  child    JobCategory @relation("EdgeChild", fields: [childId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([parentId, childId])
+  @@index([childId], map: "job_category_edges_child_idx")
+  @@map("job_category_edges")
+}
+
+model JobVersionCategory {
+  jobVersionId      BigInt       @map("job_version_id")
+  ordinal           Int
+  level1CategoryId  BigInt       @map("level1_category_id")
+  level2CategoryId  BigInt?      @map("level2_category_id")
+  level3CategoryId  BigInt?      @map("level3_category_id")
+  jobVersion        JobVersion   @relation(fields: [jobVersionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  level1Category    JobCategory  @relation("Level1Category", fields: [level1CategoryId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  level2Category    JobCategory? @relation("Level2Category", fields: [level2CategoryId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  level3Category    JobCategory? @relation("Level3Category", fields: [level3CategoryId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([jobVersionId, ordinal])
+  @@index([level1CategoryId], map: "job_version_categories_level1_idx")
+  @@index([level2CategoryId], map: "job_version_categories_level2_idx")
+  @@index([level3CategoryId], map: "job_version_categories_level3_idx")
+  @@map("job_version_categories")
+}
+
+model JobVersionIndustry {
+  jobVersionId BigInt     @map("job_version_id")
+  industryId   BigInt     @map("industry_id")
+  ordinal      Int        @default(0)
+  jobVersion   JobVersion @relation(fields: [jobVersionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  industry     Industry   @relation(fields: [industryId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([jobVersionId, industryId])
+  @@index([industryId], map: "job_version_industries_industry_idx")
+  @@map("job_version_industries")
+}
+
+model BenefitTag {
+  id             BigInt                 @id @default(autoincrement())
+  publicId       String                 @unique(map: "benefit_tags_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  name           String
+  normalizedName String                 @unique(map: "benefit_tags_normalized_name_uq") @map("normalized_name")
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  jobVersions    JobVersionBenefitTag[]
+
+  @@map("benefit_tags")
+}
+
+model JobVersionBenefitTag {
+  jobVersionId BigInt     @map("job_version_id")
+  benefitTagId BigInt     @map("benefit_tag_id")
+  kind         String
+  ordinal      Int        @default(0)
+  jobVersion   JobVersion @relation(fields: [jobVersionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  benefitTag   BenefitTag @relation(fields: [benefitTagId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([jobVersionId, benefitTagId, kind])
+  @@index([benefitTagId], map: "job_version_benefit_tags_tag_idx")
+  @@map("job_version_benefit_tags")
+}
+
+model Location {
+  id             BigInt              @id @default(autoincrement())
+  publicId       String              @unique(map: "locations_public_id_uq") @default(dbgenerated("generate_public_id()")) @map("public_id") @db.VarChar(12)
+  source         String
+  externalId     Int                 @map("external_id")
+  kind           String
+  parentId       BigInt?             @map("parent_id")
+  mergedIntoId   BigInt?             @map("merged_into_id")
+  name           String
+  fullName       String              @map("full_name")
+  nameWithPrefix String              @map("name_with_prefix")
+  alias          String
+  isDeprecated   Boolean             @default(false) @map("is_deprecated")
+  countryCode    String?             @map("country_code") @db.Char(2)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime            @default(now()) @map("updated_at") @db.Timestamptz(6)
+  parent         Location?           @relation("LocationParent", fields: [parentId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  children       Location[]          @relation("LocationParent")
+  mergedInto     Location?           @relation("LocationMerge", fields: [mergedIntoId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  mergedFrom     Location[]          @relation("LocationMerge")
+  provinceJobs   JobVersionLocation[] @relation("LocationProvince")
+  wardJobs       JobVersionLocation[] @relation("LocationWard")
+
+  @@unique([source, externalId], map: "locations_external_uq")
+  @@index([parentId], map: "locations_parent_idx", where: raw("(parent_id IS NOT NULL)"))
+  @@index([kind, isDeprecated], map: "locations_kind_idx")
+  @@index([alias], map: "locations_alias_idx")
+  @@map("locations")
+}
+
+/// Normalized, expiring job-search interest (canonical category or skill only; never raw query text).
+model CandidateJobSearchSignal {
+  id                 BigInt           @id @default(autoincrement())
+  candidateProfileId BigInt           @map("candidate_profile_id")
+  categoryId         BigInt?          @map("category_id")
+  skillId            BigInt?          @map("skill_id")
+  lastSearchedAt     DateTime         @map("last_searched_at") @db.Timestamptz(6)
+  expiresAt          DateTime         @map("expires_at") @db.Timestamptz(6)
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "candidate_job_search_signals_candidate_fk")
+  category           JobCategory?     @relation(fields: [categoryId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "candidate_job_search_signals_category_fk")
+  skill              Skill?           @relation(fields: [skillId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "candidate_job_search_signals_skill_fk")
+
+  @@unique([candidateProfileId, categoryId], map: "candidate_job_search_signals_category_uq")
+  @@unique([candidateProfileId, skillId], map: "candidate_job_search_signals_skill_uq")
+  @@index([candidateProfileId, expiresAt], map: "candidate_job_search_signals_candidate_expires_idx")
+  @@index([expiresAt], map: "candidate_job_search_signals_expires_idx")
+  @@map("candidate_job_search_signals")
 }

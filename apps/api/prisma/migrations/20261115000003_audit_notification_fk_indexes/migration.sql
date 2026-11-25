@@ -1,0 +1,10 @@
+CREATE INDEX notification_events_actor_user_id_idx ON public.notification_events (actor_user_id);
+CREATE INDEX notification_events_company_id_idx ON public.notification_events (company_id);
+CREATE INDEX notification_events_job_id_idx ON public.notification_events (job_id);
+CREATE INDEX notification_events_application_id_idx ON public.notification_events (application_id);
+CREATE INDEX notification_events_interview_id_idx ON public.notification_events (interview_id);
+CREATE INDEX notification_events_role_request_id_idx ON public.notification_events (role_request_id);
+CREATE INDEX notification_preferences_company_id_idx ON public.notification_preferences (company_id);
+CREATE INDEX notification_preferences_job_id_idx ON public.notification_preferences (job_id);
+CREATE INDEX notification_deliveries_recipient_user_id_idx ON public.notification_deliveries (recipient_user_id);
+CREATE INDEX notification_deliveries_subscription_id_recipient_user_id_idx ON public.notification_deliveries (subscription_id, recipient_user_id);
