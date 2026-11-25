@@ -9,6 +9,7 @@ import { Reflector } from '@nestjs/core';
 import { ROLES_KEY } from '../decorators/roles.decorator';
 import type { AuthenticatedUser } from '../types/authenticated-user.type';
 import type { AppRole } from '../types/role.type';
+import { hasRoleAccess } from '../utils/role.util';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -35,7 +36,7 @@ export class RolesGuard implements CanActivate {
     }
 
     const hasRequiredRole = requiredRoles.some((requiredRole) =>
-      user.roles.includes(requiredRole),
+      hasRoleAccess(user.roles, requiredRole),
     );
 
     if (!hasRequiredRole) {

@@ -23,6 +23,14 @@ export const LOG_REDACTION_PATHS = [
   '*.tokenHash',
   '*.rawText',
   '*.rawOutput',
+  'p256dh',
+  'auth',
+  'endpoint',
+  'vapidPrivateKey',
+  '*.p256dh',
+  '*.auth',
+  '*.endpoint',
+  '*.vapidPrivateKey',
 ] as const;
 
 interface RequestLogSource {

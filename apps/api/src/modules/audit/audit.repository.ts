@@ -16,6 +16,32 @@ export interface CreateAuditEventInput {
 export interface ListAuditEventsInput {
   skip: number;
   take: number;
+  action?: string;
+  actorId?: string;
+  entityType?: string;
+  from?: Date;
+  to?: Date;
+}
+
+function auditWhere(
+  filters: Pick<
+    ListAuditEventsInput,
+    'action' | 'actorId' | 'entityType' | 'from' | 'to'
+  >,
+): Prisma.AuditEventWhereInput {
+  return {
+    ...(filters.action ? { action: filters.action } : {}),
+    ...(filters.actorId ? { actor: { publicId: filters.actorId } } : {}),
+    ...(filters.entityType ? { entityType: filters.entityType } : {}),
+    ...(filters.from || filters.to
+      ? {
+          createdAt: {
+            ...(filters.from ? { gte: filters.from } : {}),
+            ...(filters.to ? { lte: filters.to } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 @Injectable()
@@ -37,6 +63,7 @@ export class AuditRepository {
 
   list(input: ListAuditEventsInput, db: AuditDbClient = this.prisma) {
     return db.auditEvent.findMany({
+      where: auditWhere(input),
       select: {
         id: true,
         action: true,
@@ -53,7 +80,13 @@ export class AuditRepository {
     });
   }
 
-  count(db: AuditDbClient = this.prisma) {
-    return db.auditEvent.count();
+  count(
+    filters?: Pick<
+      ListAuditEventsInput,
+      'action' | 'actorId' | 'entityType' | 'from' | 'to'
+    >,
+    db: AuditDbClient = this.prisma,
+  ) {
+    return db.auditEvent.count({ where: auditWhere(filters ?? {}) });
   }
 }

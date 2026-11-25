@@ -1,27 +1,42 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { Prisma } from '../../generated/prisma/client';
+import { NotificationPublisher } from '../notifications/notification.publisher';
+import { DomainRealtimePublisher } from '../../infrastructure/realtime/domain-realtime.publisher';
+import { AiRunRealtimeNotifier } from '../ai-run-recovery/ai-run-realtime.notifier';
+import { resolveNotificationsConfig } from '../../config/notifications.config';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
+import { AiRunRecoveryRepository } from '../ai-run-recovery/ai-run-recovery.repository';
+import type { AiRunRetryType } from '../ai-run-recovery/ai-run-recovery.constants';
 import { AuditService } from '../audit/audit.service';
+import { assertApplicationDateRange } from '../applications/dto/application-list-query.dto';
 import { CompanyIndustriesRepository } from '../companies/repositories/company-industries.repository';
 import { CompanyMembershipsRepository } from '../companies/repositories/company-memberships.repository';
 import { CompaniesRepository } from '../companies/repositories/companies.repository';
 import { IndustriesRepository } from '../companies/repositories/industries.repository';
 import { normalizeCompanySlug } from '../companies/utils/company-slug.util';
 import type {
+  AdminAiRunRetryDto,
   AdminApplicationsQueryDto,
   AdminAiRunsQueryDto,
   AdminAuditEventsQueryDto,
   AdminCompanyStatusDto,
   AdminCompaniesQueryDto,
+  AdminJobStatusDto,
   AdminJobsQueryDto,
   AdminRecruiterRequestDecisionDto,
   AdminRecruiterRequestsQueryDto,
   AdminUserStatusDto,
   AdminUsersQueryDto,
+  AdminCompanyOwnerDto,
+  AdminRecruitersQueryDto,
+  AdminNotificationOperationsQueryDto,
 } from './admin.dto';
 import { AdminRepository } from './admin.repository';
 
@@ -88,6 +103,11 @@ export class AdminService {
     private readonly membershipsRepository: CompanyMembershipsRepository,
     private readonly companyIndustriesRepository: CompanyIndustriesRepository,
     private readonly industriesRepository: IndustriesRepository,
+    private readonly aiRunRecoveryRepository: AiRunRecoveryRepository,
+    private readonly runRealtime: AiRunRealtimeNotifier,
+    private readonly realtime: DomainRealtimePublisher,
+    @Optional()
+    private readonly notificationPublisher?: NotificationPublisher,
   ) {}
 
   async getOverview() {
@@ -102,10 +122,12 @@ export class AdminService {
         resumeParse: result.failedResumeParses,
         jobIntelligence: result.failedJobRuns,
         applicationMatch: result.failedMatchRuns,
+        recommendation: result.failedRecommendationRuns,
         total:
           result.failedResumeParses +
           result.failedJobRuns +
-          result.failedMatchRuns,
+          result.failedMatchRuns +
+          result.failedRecommendationRuns,
       },
     };
   }
@@ -125,6 +147,174 @@ export class AdminService {
       })),
       pagination: pagination(query.page, query.limit, result.total),
     };
+  }
+
+  async listEligibleRecruiters(query: AdminRecruitersQueryDto) {
+    const { items, total } =
+      await this.adminRepository.listEligibleRecruiters(query);
+    return {
+      items: items.map((user) => ({
+        id: user.publicId,
+        email: user.email,
+        fullName: user.recruiterProfile?.fullName ?? null,
+      })),
+      pagination: pagination(query.page, query.limit, total),
+    };
+  }
+
+  async assignCompanyOwner(
+    actorUserId: bigint,
+    companyId: string,
+    dto: AdminCompanyOwnerDto,
+  ) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const internalCompanyId =
+        await this.adminRepository.lockCompanyByPublicId(companyId, tx);
+      if (!internalCompanyId) throw new NotFoundException('Company not found');
+      const company = await this.adminRepository.findCompanyOperationalById(
+        internalCompanyId,
+        tx,
+      );
+      if (!company || company.deletedAt)
+        throw new NotFoundException('Company not found');
+
+      const targetId = await this.adminRepository.lockUserByPublicId(
+        dto.newOwnerUserId,
+        tx,
+      );
+      if (!targetId) throw new NotFoundException('User not found');
+      const target = await this.adminRepository.findEligibleRecruiterById(
+        targetId,
+        tx,
+      );
+      if (!target)
+        throw new BadRequestException('New owner must be an active recruiter');
+
+      const owners = await this.membershipsRepository.findActiveOwners(
+        company.id,
+        tx,
+      );
+      const previousMembership =
+        await this.membershipsRepository.findByCompanyAndUser(
+          company.id,
+          target.id,
+          tx,
+        );
+      const expected = new Set(dto.expectedOwnerUserIds);
+      if (
+        owners.length !== expected.size ||
+        owners.some((owner) => !expected.has(owner.user.publicId))
+      ) {
+        throw new ConflictException(
+          'Company ownership changed. Reload and try again.',
+        );
+      }
+      const outgoing = owners.filter((owner) => owner.userId !== target.id);
+      if (owners.length > 0 && outgoing.length === 0) {
+        throw new BadRequestException('User is already the company owner');
+      }
+      if (owners.length === 0) {
+        if (dto.confirmation !== 'ASSIGN_OWNER')
+          throw new BadRequestException('Confirmation must be ASSIGN_OWNER');
+        if (dto.previousOwnerAction !== undefined)
+          throw new BadRequestException(
+            'Previous owner action is not allowed for initial assignment',
+          );
+      } else {
+        if (dto.confirmation !== 'TRANSFER_OWNER')
+          throw new BadRequestException('Confirmation must be TRANSFER_OWNER');
+        if (
+          dto.previousOwnerAction !== 'KEEP_AS_RECRUITER' &&
+          dto.previousOwnerAction !== 'REMOVE_COMPANY_ACCESS'
+        ) {
+          throw new BadRequestException(
+            'Previous owner action is required for transfer',
+          );
+        }
+      }
+
+      if (outgoing.length > 0) {
+        await this.membershipsRepository.updateOutgoingOwners(
+          outgoing.map((owner) => owner.id),
+          dto.previousOwnerAction === 'KEEP_AS_RECRUITER' ? 'ACTIVE' : 'LEFT',
+          tx,
+        );
+      }
+      const nextMembership = await this.membershipsRepository.upsertActiveOwner(
+        {
+          companyId: company.id,
+          userId: target.id,
+          joinedAt: previousMembership?.joinedAt ?? new Date(),
+        },
+        tx,
+      );
+      const previousOwnerAction = dto.previousOwnerAction ?? null;
+      const auditRecord = await this.auditService.record(
+        {
+          actorUserId,
+          action:
+            owners.length === 0
+              ? 'ADMIN_COMPANY_OWNER_ASSIGNED'
+              : 'ADMIN_COMPANY_OWNER_TRANSFERRED',
+          entityType: 'COMPANY',
+          entityId: company.publicId,
+          metadata: {
+            outgoingOwners: outgoing.map((owner) => ({
+              userId: owner.user.publicId,
+              membershipId: owner.publicId,
+              role: owner.role,
+              status: owner.status,
+            })),
+            target: {
+              userId: target.publicId,
+              membershipId: nextMembership.publicId,
+              previousMembership: previousMembership
+                ? {
+                    id: previousMembership.publicId,
+                    role: previousMembership.role,
+                    status: previousMembership.status,
+                    joinedAt:
+                      previousMembership.joinedAt?.toISOString() ?? null,
+                  }
+                : null,
+            },
+            previousOwnerAction,
+            reason: dto.reason,
+          },
+        },
+        tx,
+      );
+      const affectedUsers = [
+        { userId: target.id.toString(), hasCompanyAccess: true, isOwner: true },
+        ...outgoing.map((owner) => ({
+          userId: owner.userId.toString(),
+          hasCompanyAccess: dto.previousOwnerAction === 'KEEP_AS_RECRUITER',
+          isOwner: false,
+        })),
+      ];
+      await this.notificationPublisher?.recordEvent(
+        {
+          eventKey: `company-owner-audit/${auditRecord.id}`,
+          type: 'COMPANY_OWNER_CHANGED',
+          actorUserId,
+          companyId: company.id,
+          payload: { affectedUsers },
+        },
+        tx,
+      );
+      return {
+        id: company.publicId,
+        ownerUserId: target.publicId,
+        previousOwnerUserIds: outgoing.map((owner) => owner.user.publicId),
+        previousOwnerAction,
+      };
+    });
+    // Incoming and outgoing owners may no longer share a company membership,
+    // so they are hinted directly; remaining members via the company.
+    for (const userId of [result.ownerUserId, ...result.previousOwnerUserIds])
+      await this.realtime.userChanged(userId, 'access');
+    await this.realtime.companyAccessChanged(result.id);
+    return result;
   }
 
   async listRecruiterRequests(query: AdminRecruiterRequestsQueryDto) {
@@ -170,8 +360,15 @@ export class AdminService {
       throw new BadRequestException(
         `Confirmation must be ${expectedConfirmation}`,
       );
+    const initialRequest =
+      await this.adminRepository.findRoleRequestForReviewByPublicId(requestId);
+    if (!initialRequest)
+      throw new NotFoundException('Recruiter request not found');
 
-    return this.prisma.$transaction(async (tx) => {
+    const decided = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<Array<{ id: bigint }>>(
+        Prisma.sql`SELECT id FROM users WHERE id = ${initialRequest.userId} FOR UPDATE`,
+      );
       const internalRequestId =
         await this.adminRepository.lockRoleRequestByPublicId(requestId, tx);
       if (!internalRequestId)
@@ -223,11 +420,25 @@ export class AdminService {
           },
           tx,
         );
+        await this.notificationPublisher?.recordEvent(
+          {
+            eventKey: `recruiter-request/${request.publicId}/REJECTED`,
+            type: 'RECRUITER_ACCESS_DECIDED',
+            actorUserId,
+            roleRequestId: request.id,
+            payload: { status: 'REJECTED' },
+          },
+          tx,
+        );
         return {
-          id: request.publicId,
-          status: 'REJECTED' as const,
-          reviewedAt,
-          reason: dto.reason,
+          response: {
+            id: request.publicId,
+            status: 'REJECTED' as const,
+            reviewedAt,
+            reason: dto.reason,
+          },
+          userPublicId: request.user.publicId,
+          approved: false,
         };
       }
 
@@ -309,18 +520,38 @@ export class AdminService {
         },
         tx,
       );
-      return {
-        id: request.publicId,
-        status: 'APPROVED' as const,
-        reviewedAt,
-        reason: dto.reason,
-        company: {
-          id: company.publicId,
-          name: company.name,
-          slug: company.slug,
+      await this.notificationPublisher?.recordEvent(
+        {
+          eventKey: `recruiter-request/${request.publicId}/APPROVED`,
+          type: 'RECRUITER_ACCESS_DECIDED',
+          actorUserId,
+          roleRequestId: request.id,
+          companyId: company.id,
+          payload: { status: 'APPROVED' },
         },
+        tx,
+      );
+      return {
+        response: {
+          id: request.publicId,
+          status: 'APPROVED' as const,
+          reviewedAt,
+          reason: dto.reason,
+          company: {
+            id: company.publicId,
+            name: company.name,
+            slug: company.slug,
+          },
+        },
+        userPublicId: request.user.publicId,
+        approved: true,
       };
     });
+    await this.realtime.userChanged(decided.userPublicId, 'account');
+    if (decided.approved)
+      await this.realtime.userChanged(decided.userPublicId, 'access');
+    await this.realtime.adminChanged('recruiter-requests');
+    return decided.response;
   }
 
   async listCompanies(query: AdminCompaniesQueryDto) {
@@ -333,8 +564,10 @@ export class AdminService {
         status: company.status,
         membershipCount: company._count.memberships,
         jobCount: company._count.jobs,
+        hasOwner: company.memberships.length > 0,
         createdAt: company.createdAt,
         updatedAt: company.updatedAt,
+        deletedAt: company.deletedAt,
       })),
       pagination: pagination(query.page, query.limit, result.total),
     };
@@ -351,8 +584,9 @@ export class AdminService {
       status: company.status,
       createdAt: company.createdAt,
       updatedAt: company.updatedAt,
+      deletedAt: company.deletedAt,
       memberships: company.memberships.map((membership) => ({
-        id: membership.id.toString(),
+        id: membership.publicId,
         role: membership.role,
         status: membership.status,
         joinedAt: membership.joinedAt,
@@ -407,14 +641,68 @@ export class AdminService {
       pagination: pagination(query.page, query.limit, result.total),
     };
   }
+  async getNotificationOperations(query: AdminNotificationOperationsQueryDto) {
+    const from = query.appliedFrom ? new Date(query.appliedFrom) : undefined;
+    const to = query.appliedBefore ? new Date(query.appliedBefore) : undefined;
+    if (from !== undefined && Number.isNaN(from.getTime()))
+      throw new BadRequestException('appliedFrom must be a valid ISO date');
+    if (to !== undefined && Number.isNaN(to.getTime()))
+      throw new BadRequestException('appliedBefore must be a valid ISO date');
+    if (from && to && from >= to)
+      throw new BadRequestException('appliedFrom must precede appliedBefore');
+
+    const config = resolveNotificationsConfig();
+    const channels = {
+      push: { enabled: config.push.enabled, reason: config.push.reason },
+      email: { enabled: config.email.enabled, reason: config.email.reason },
+    };
+
+    const result = await this.adminRepository.getNotificationOperations({
+      kind: query.kind,
+      status: query.status,
+      companyId: query.companyId,
+      from,
+      to,
+      page: query.page,
+      limit: query.limit,
+    });
+
+    return {
+      items: result.items.map((item) => ({
+        id: item.id,
+        kind: item.kind,
+        sourceType: item.sourceType,
+        sourceId: item.sourceId,
+        company: item.company,
+        code: item.code,
+        status: item.status,
+        attempts: item.attempts,
+        createdAt: item.createdAt.toISOString(),
+        completedAt: item.completedAt ? item.completedAt.toISOString() : null,
+        providerAcceptedAt: item.providerAcceptedAt
+          ? item.providerAcceptedAt.toISOString()
+          : null,
+        providerMessageId: item.providerMessageId,
+      })),
+      pagination: pagination(query.page, query.limit, result.total),
+      summary: {
+        ...result.summary,
+        channels,
+      },
+    };
+  }
 
   async listApplications(query: AdminApplicationsQueryDto) {
-    const result = await this.adminRepository.listApplications(query);
+    assertApplicationDateRange(query);
+    const now = new Date();
+    const result = await this.adminRepository.listApplications(query, now);
     return {
       items: result.items.map((application) => ({
         id: application.publicId,
         source: application.source,
         appliedAt: application.appliedAt,
+        stageEnteredAt: application.stageEnteredAt,
+        idleDays: application.idleDays,
         withdrawnAt: application.withdrawnAt,
         createdAt: application.createdAt,
         candidateProfile: {
@@ -422,7 +710,12 @@ export class AdminService {
           fullName: application.candidateProfile.fullName,
           user: application.candidateProfile.user,
         },
-        currentStage: application.currentStage,
+        currentStage: {
+          id: application.currentStage.publicId,
+          code: application.currentStage.code,
+          name: application.currentStage.name,
+          isTerminal: application.currentStage.isTerminal,
+        },
         job: {
           id: application.job.publicId,
           slug: application.job.slug,
@@ -431,7 +724,11 @@ export class AdminService {
             name: application.job.company.name,
           },
         },
-        jobVersion: application.jobVersion,
+        jobVersion: {
+          id: application.jobVersion.publicId,
+          versionNo: application.jobVersion.versionNo,
+          title: application.jobVersion.title,
+        },
         currentMatchRun: application.currentMatchRun
           ? {
               id: application.currentMatchRun.publicId,
@@ -442,19 +739,94 @@ export class AdminService {
           : null,
       })),
       pagination: pagination(query.page, query.limit, result.total),
+      summary: result.summary,
+      groups: result.groups,
     };
   }
 
   async listAiRuns(query: AdminAiRunsQueryDto) {
     const result = await this.adminRepository.listAiRuns(query);
+    const recoveries = await this.aiRunRecoveryRepository.findByRuns(
+      result.items.map((item) => ({ type: item.type, id: item.sortId })),
+    );
+    const items = result.items.map(({ sortId, ...item }) => {
+      const recovery = recoveries.get(`${item.type}:${sortId}`);
+      return {
+        ...item,
+        recovery: recovery
+          ? {
+              attempts: recovery.attempts,
+              lastErrorCode: recovery.lastErrorCode,
+              nextAttemptAt: recovery.nextAttemptAt,
+              gaveUpAt: recovery.gaveUpAt,
+              gaveUpReason: recovery.gaveUpReason,
+            }
+          : null,
+      };
+    });
     return {
-      items: result.items,
+      items,
       pagination: pagination(query.page, query.limit, result.total),
     };
   }
 
+  /**
+   * Manual override: moves a FAILED run back to PENDING in place and resets its
+   * automatic-recovery bookkeeping. The worker reconciler delivers it to the
+   * queue within one reconcile interval.
+   */
+  async retryAiRun(
+    actorUserId: bigint,
+    type: AiRunRetryType,
+    runId: string,
+    dto: AdminAiRunRetryDto,
+  ) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const requeued =
+        await this.aiRunRecoveryRepository.requeueFailedByPublicId(
+          type,
+          runId,
+          tx,
+        );
+      if (requeued === 'NOT_FOUND')
+        throw new NotFoundException('AI run not found');
+      if (requeued === 'NOT_FAILED')
+        throw new ConflictException('Only failed AI runs can be retried');
+      await this.auditService.record(
+        {
+          actorUserId,
+          action: 'ADMIN_AI_RUN_RETRIED',
+          entityType: 'AI_RUN',
+          entityId: runId,
+          metadata: {
+            runType: type,
+            previousErrorCode: requeued.previousErrorCode,
+            reason: dto.reason,
+          },
+        },
+        tx,
+      );
+      return { id: runId, type, status: 'PENDING' as const };
+    });
+    await this.runRealtime.runChanged(type, runId);
+    await this.realtime.adminChanged('ai-runs');
+    return result;
+  }
+
   async listAuditEvents(query: AdminAuditEventsQueryDto) {
-    const result = await this.auditService.list(query.page, query.limit);
+    const from = query.from ? new Date(query.from) : undefined;
+    const to = query.to ? new Date(query.to) : undefined;
+    if (from !== undefined && Number.isNaN(from.getTime()))
+      throw new BadRequestException('from must be a valid ISO date');
+    if (to !== undefined && Number.isNaN(to.getTime()))
+      throw new BadRequestException('to must be a valid ISO date');
+    const result = await this.auditService.list(query.page, query.limit, {
+      action: query.action,
+      actorId: query.actorId,
+      entityType: query.entityType,
+      from,
+      to,
+    });
     return {
       items: result.items,
       pagination: pagination(query.page, query.limit, result.total),
@@ -477,7 +849,7 @@ export class AdminService {
         `Confirmation must be ${expectedConfirmation}`,
       );
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const internalUserId = await this.adminRepository.lockUserByPublicId(
         userId,
         tx,
@@ -543,6 +915,12 @@ export class AdminService {
         sessionsRevoked,
       };
     });
+    if (dto.status === 'DISABLED') {
+      // Hub closes every live session of the user; pending deliveries were skipped.
+      await this.realtime.userChanged(result.id, 'access');
+      await this.realtime.adminChanged('notification-operations');
+    }
+    return result;
   }
 
   async changeCompanyStatus(
@@ -557,7 +935,7 @@ export class AdminService {
         `Confirmation must be ${expectedConfirmation}`,
       );
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const internalCompanyId =
         await this.adminRepository.lockCompanyByPublicId(companyId, tx);
       if (!internalCompanyId) throw new NotFoundException('Company not found');
@@ -606,6 +984,107 @@ export class AdminService {
         name: company.name,
         slug: company.slug,
         status: dto.status,
+      };
+    });
+    await this.realtime.companyAccessChanged(result.id);
+    return result;
+  }
+
+  async changeJobStatus(
+    actorUserId: bigint,
+    jobId: string,
+    dto: AdminJobStatusDto,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const internalJobId = await this.adminRepository.lockJobByPublicId(
+        jobId,
+        tx,
+      );
+      if (!internalJobId) throw new NotFoundException('Job not found');
+
+      const job = await this.adminRepository.findJobOperationalById(
+        internalJobId,
+        tx,
+      );
+      if (!job || job.deletedAt) throw new NotFoundException('Job not found');
+
+      if (job.status === 'ARCHIVED') {
+        throw new BadRequestException('Archived jobs cannot be modified');
+      }
+
+      let nextStatus: string;
+      let closedAt: Date | null = job.closedAt;
+      let auditAction: string;
+
+      switch (dto.action) {
+        case 'SUSPEND':
+          if (job.status === 'SUSPENDED') {
+            throw new BadRequestException('Job is already suspended');
+          }
+          nextStatus = 'SUSPENDED';
+          auditAction = 'ADMIN_JOB_SUSPENDED';
+          break;
+
+        case 'CLOSE':
+          if (job.status === 'CLOSED') {
+            throw new BadRequestException('Job is already closed');
+          }
+          nextStatus = 'CLOSED';
+          closedAt = new Date();
+          auditAction = 'ADMIN_JOB_CLOSED';
+          break;
+
+        case 'REINSTATE':
+          if (job.status !== 'SUSPENDED' && job.status !== 'CLOSED') {
+            throw new BadRequestException(
+              'Only suspended or closed jobs can be reinstated',
+            );
+          }
+          if (job.company.status !== 'ACTIVE') {
+            throw new BadRequestException(
+              'Cannot reinstate job for inactive or suspended company',
+            );
+          }
+          nextStatus =
+            job.currentPublishedVersionId !== null ? 'PUBLISHED' : 'DRAFT';
+          closedAt = null;
+          auditAction = 'ADMIN_JOB_REINSTATED';
+          break;
+
+        default:
+          throw new BadRequestException('Unsupported action');
+      }
+
+      await this.adminRepository.updateJobStatus(
+        internalJobId,
+        nextStatus,
+        closedAt,
+        tx,
+      );
+
+      await this.auditService.record(
+        {
+          actorUserId,
+          action: auditAction,
+          entityType: 'JOB',
+          entityId: jobId,
+          metadata: {
+            companyId: job.company.publicId,
+            previousStatus: job.status,
+            nextStatus,
+            action: dto.action,
+            reason: dto.reason,
+          },
+        },
+        tx,
+      );
+
+      return {
+        id: job.publicId,
+        companyId: job.company.publicId,
+        slug: job.slug,
+        status: nextStatus,
+        closedAt,
       };
     });
   }

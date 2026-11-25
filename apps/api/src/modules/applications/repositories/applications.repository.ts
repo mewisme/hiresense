@@ -2,7 +2,16 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { MetricsService } from '../../../infrastructure/metrics/metrics.service';
+import { HARD_JOB_VERSION_SKILL_WHERE } from '../../skills/skill-kind';
 import type { ApplicationSource } from '../types/application-source.type';
+import type { CompanyActor } from '../../companies/company-access.service';
+import { buildCompanyReadWhere } from '../../companies/company-access.policy';
+import { APPLICATION_VIEW_MEMBERSHIP_ROLES } from '../policies/application-access.policy';
+import type { ApplicationSummary } from '@hiresense/types';
+import type {
+  LatestResumeParseRunSummary,
+  ParseRunRef,
+} from '../../resume-parsing/utils/resume-analysis-state.util';
 
 type DbClient = PrismaService | Prisma.TransactionClient;
 
@@ -11,35 +20,38 @@ export interface CreateApplicationInput {
   jobVersionId: bigint;
   candidateProfileId: bigint;
   resumeVersionId: bigint;
+  resumeParseRunId?: bigint | null;
   currentStageId: bigint;
   source?: ApplicationSource;
   coverLetter?: string | null;
 }
 
 export interface RecruiterApplicationsQuery {
-  stageId?: bigint;
+  actor: CompanyActor;
+  companyIds?: string[];
+  jobIds?: string[];
+  stageCodes?: string[];
+  candidateProfileId?: bigint;
+  q?: string;
+  appliedFrom?: string;
+  appliedBefore?: string;
+  viewStatus?: 'ALL' | 'SEEN' | 'UNSEEN';
   jobVersionId?: bigint;
   sortBy: 'APPLIED_AT' | 'MATCH_SCORE';
   sortDirection: 'asc' | 'desc';
   rankingPipelineCode: string;
+  minScore?: number;
+  now: Date;
   skip: number;
   take: number;
 }
 
 const recruiterApplicationListInclude = {
-  job: { select: { publicId: true } },
+  job: { include: { company: true } },
   candidateProfile: true,
-  resumeVersion: {
-    include: {
-      resume: true,
-      parseRuns: {
-        where: { status: 'SUCCEEDED' },
-        orderBy: [{ createdAt: 'desc' as const }, { id: 'desc' as const }],
-        take: 1,
-        select: { id: true, publicId: true },
-      },
-    },
-  },
+  resumeVersion: { include: { resume: true } },
+  // The snapshot the profile and the score are pinned to.
+  resumeParseRun: { select: { id: true, createdAt: true } },
   currentStage: true,
   jobVersion: true,
   currentMatchRun: {
@@ -51,7 +63,9 @@ const recruiterApplicationListInclude = {
       resumeParseRunId: true,
       jobVersionId: true,
       completedAt: true,
-      pipelineVersion: { select: { code: true, semanticVersion: true } },
+      pipelineVersion: {
+        select: { code: true, semanticVersion: true, isActive: true },
+      },
       components: { select: { componentCode: true, details: true } },
       skillResults: {
         select: {
@@ -63,9 +77,24 @@ const recruiterApplicationListInclude = {
   },
 } satisfies Prisma.ApplicationInclude;
 
+type ListTiming = {
+  stageEnteredAt: Date;
+  viewedAt: Date | null;
+  nextInterview: {
+    publicId: string;
+    startsAt: Date;
+    endsAt: Date;
+    timezone: string;
+    candidateConfirmedAt: Date | null;
+  } | null;
+  latestParseRun: LatestResumeParseRunSummary | null;
+  /** Newest succeeded run with a stored profile of the submitted CV. */
+  latestProfiledParseRun: ParseRunRef | null;
+};
 export type RecruiterApplicationListRecord = Prisma.ApplicationGetPayload<{
   include: typeof recruiterApplicationListInclude;
-}>;
+}> &
+  ListTiming;
 
 @Injectable()
 export class ApplicationsRepository {
@@ -98,22 +127,6 @@ export class ApplicationsRepository {
     });
   }
 
-  findByCandidateProfileId(
-    candidateProfileId: bigint,
-    db: DbClient = this.prisma,
-  ) {
-    return db.application.findMany({
-      where: { candidateProfileId },
-      include: {
-        job: { include: { company: true } },
-        jobVersion: true,
-        resumeVersion: { select: { publicId: true } },
-        currentStage: true,
-      },
-      orderBy: { appliedAt: 'desc' },
-    });
-  }
-
   findCandidateOwnedByPublicIdWithDetail(
     publicId: string,
     candidateProfileId: bigint,
@@ -127,6 +140,7 @@ export class ApplicationsRepository {
         jobVersion: {
           include: {
             skills: {
+              where: HARD_JOB_VERSION_SKILL_WHERE,
               include: { skill: true },
               orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
             },
@@ -159,137 +173,278 @@ export class ApplicationsRepository {
   ) {
     return db.application.findFirst({
       where: { publicId, candidateProfileId },
-      include: { currentStage: true },
+      include: {
+        currentStage: true,
+        job: { select: { id: true, companyId: true, publicId: true } },
+      },
     });
   }
 
   async findRecruiterApplications(
-    jobId: bigint,
-    companyId: bigint,
     query: RecruiterApplicationsQuery,
     db: DbClient = this.prisma,
-  ) {
-    const where: Prisma.ApplicationWhereInput = {
-      jobId,
-      job: { companyId },
-      ...(query.stageId ? { currentStageId: query.stageId } : {}),
-      ...(query.jobVersionId ? { jobVersionId: query.jobVersionId } : {}),
-    };
-    if (query.sortBy === 'MATCH_SCORE') {
-      if (!query.jobVersionId)
-        throw new Error('jobVersionId is required for match score ranking');
-      const ids = await this.findRankedRecruiterApplicationIds(
-        jobId,
-        companyId,
-        query,
-        db,
-      );
-      if (ids.length === 0) return [];
-      const items = await db.application.findMany({
-        where: { ...where, id: { in: ids } },
-        include: recruiterApplicationListInclude,
-      });
-      const byId = new Map(items.map((item) => [item.id, item] as const));
-      return ids.flatMap((id) => {
-        const item = byId.get(id);
-        return item ? [item] : [];
-      });
-    }
-    return db.application.findMany({
-      where: {
-        ...where,
-      },
-      include: recruiterApplicationListInclude,
-      orderBy: [
-        { appliedAt: query.sortDirection },
-        { id: query.sortDirection },
-      ],
-      skip: query.skip,
-      take: query.take,
-    });
-  }
-
-  countRecruiterApplications(
-    jobId: bigint,
-    companyId: bigint,
-    query: RecruiterApplicationsQuery,
-    db: DbClient = this.prisma,
-  ) {
-    return db.application.count({
-      where: {
-        jobId,
-        job: { companyId },
-        ...(query.stageId ? { currentStageId: query.stageId } : {}),
-        ...(query.jobVersionId ? { jobVersionId: query.jobVersionId } : {}),
-      },
-    });
-  }
-
-  private async findRankedRecruiterApplicationIds(
-    jobId: bigint,
-    companyId: bigint,
-    query: RecruiterApplicationsQuery,
-    db: DbClient,
-  ) {
-    if (!query.jobVersionId)
-      throw new Error('jobVersionId is required for match score ranking');
-    const stageFilter = query.stageId
-      ? Prisma.sql`AND a.current_stage_id = ${query.stageId}`
-      : Prisma.sql``;
-    const scoreDirection =
+  ): Promise<RecruiterApplicationListRecord[]> {
+    const direction =
       query.sortDirection === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+    const order =
+      query.sortBy === 'MATCH_SCORE'
+        ? Prisma.sql`ranking_score DESC NULLS LAST, applied_at ASC, id ASC`
+        : Prisma.sql`applied_at ${direction}, id ${direction}`;
+    const scoreOrder =
+      query.sortBy === 'MATCH_SCORE'
+        ? Prisma.sql`ranking_score ${direction} NULLS LAST, applied_at ASC, id ASC`
+        : order;
     const startedAt = performance.now();
     try {
-      const rows = await db.$queryRaw<Array<{ id: bigint }>>(
-        Prisma.sql`
-        WITH ranked AS (
-          SELECT
-            a.id,
-            a.applied_at,
-            CASE
-              WHEN mr.status = 'SUCCEEDED'
-                AND mr.overall_score IS NOT NULL
-                AND pv.code = ${query.rankingPipelineCode}
-                AND mr.job_version_id = a.job_version_id
-                AND mr.resume_parse_run_id = latest_parse.id
-              THEN mr.overall_score
-              ELSE NULL
-            END AS ranking_score
-          FROM applications a
-          JOIN jobs j ON j.id = a.job_id
-          LEFT JOIN application_match_runs mr ON mr.id = a.current_match_run_id
-          LEFT JOIN ai_pipeline_versions pv ON pv.id = mr.pipeline_version_id
-          LEFT JOIN LATERAL (
-            SELECT rpr.id
-            FROM resume_parse_runs rpr
-            WHERE rpr.resume_version_id = a.resume_version_id
-              AND rpr.status = 'SUCCEEDED'
-            ORDER BY rpr.created_at DESC, rpr.id DESC
-            LIMIT 1
-          ) latest_parse ON TRUE
-          WHERE a.job_id = ${jobId}
-            AND j.company_id = ${companyId}
-            AND a.job_version_id = ${query.jobVersionId}
-            ${stageFilter}
-        )
-        SELECT id
-        FROM ranked
-        ORDER BY
-          (ranking_score IS NOT NULL) DESC,
-          ranking_score ${scoreDirection} NULLS LAST,
-          applied_at ASC,
-          id ASC
-        LIMIT ${query.take}
-        OFFSET ${query.skip}
-      `,
+      const rows = await db.$queryRaw<
+        Array<{ id: bigint; stageEnteredAt: Date; viewedAt: Date | null }>
+      >(Prisma.sql`
+        ${this.buildApplicationsCte(query)}
+        SELECT id, stage_entered_at AS "stageEnteredAt", viewed_at AS "viewedAt" FROM ranked
+        WHERE ${this.buildListFilter(query)}
+        ORDER BY ${scoreOrder} LIMIT ${query.take} OFFSET ${query.skip}
+      `);
+      if (!rows.length) return [];
+      const items = await db.application.findMany({
+        where: {
+          id: { in: rows.map((row) => row.id) },
+          ...this.buildHydrationWhere(query),
+        },
+        include: {
+          ...recruiterApplicationListInclude,
+          interviews: {
+            where: { status: 'SCHEDULED', endsAt: { gt: query.now } },
+            orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+            take: 1,
+            select: {
+              publicId: true,
+              startsAt: true,
+              endsAt: true,
+              timezone: true,
+              candidateConfirmedAt: true,
+            },
+          },
+        },
+      });
+      const byId = new Map(items.map((item) => [item.id, item]));
+      const latestRuns = await db.resumeParseRun.findMany({
+        where: {
+          resumeVersionId: {
+            in: [...new Set(items.map((item) => item.resumeVersionId))],
+          },
+        },
+        distinct: ['resumeVersionId'],
+        orderBy: [
+          { resumeVersionId: 'asc' },
+          { createdAt: 'desc' },
+          { id: 'desc' },
+        ],
+        select: {
+          id: true,
+          resumeVersionId: true,
+          status: true,
+          createdAt: true,
+          startedAt: true,
+          progressStage: true,
+          progressPercent: true,
+          progressParts: true,
+          progressCounts: true,
+          profiles: { select: { id: true }, take: 1 },
+        },
+      });
+      const latestByVersion = new Map(
+        latestRuns.map((run) => [run.resumeVersionId, run]),
       );
-      return rows.map((row) => row.id);
+      const latestProfiled = await db.resumeParseRun.findMany({
+        where: {
+          resumeVersionId: {
+            in: [...new Set(items.map((item) => item.resumeVersionId))],
+          },
+          status: 'SUCCEEDED',
+          profiles: { some: {} },
+        },
+        distinct: ['resumeVersionId'],
+        orderBy: [
+          { resumeVersionId: 'asc' },
+          { createdAt: 'desc' },
+          { id: 'desc' },
+        ],
+        select: { id: true, resumeVersionId: true, createdAt: true },
+      });
+      const profiledByVersion = new Map(
+        latestProfiled.map((run) => [run.resumeVersionId, run]),
+      );
+      return rows.flatMap((row) => {
+        const item = byId.get(row.id);
+        return item
+          ? [
+              {
+                ...item,
+                stageEnteredAt: row.stageEnteredAt,
+                viewedAt: row.viewedAt,
+                nextInterview: item.interviews[0] ?? null,
+                latestParseRun:
+                  latestByVersion.get(item.resumeVersionId) ?? null,
+                latestProfiledParseRun:
+                  profiledByVersion.get(item.resumeVersionId) ?? null,
+              },
+            ]
+          : [];
+      });
     } finally {
       this.metrics.observeDatabaseQuery(
         'recruiter_application_ranking',
         (performance.now() - startedAt) / 1000,
       );
     }
+  }
+
+  async countRecruiterApplications(
+    query: RecruiterApplicationsQuery,
+    db: DbClient = this.prisma,
+  ) {
+    const rows = await db.$queryRaw<Array<{ count: bigint }>>(Prisma.sql`
+      ${this.buildApplicationsCte(query)}
+      SELECT COUNT(*) AS count FROM ranked WHERE ${this.buildListFilter(query)}
+    `);
+    return Number(rows[0]?.count ?? 0n);
+  }
+
+  async summarizeApplications(
+    query: RecruiterApplicationsQuery,
+    db: DbClient = this.prisma,
+  ): Promise<ApplicationSummary> {
+    const staleCutoff = new Date(query.now.getTime() - 7 * 86_400_000);
+    const rows = await db.$queryRaw<
+      Array<{
+        all: bigint;
+        unseen: bigint;
+        applied: bigint;
+        inProgress: bigint;
+        stale: bigint;
+      }>
+    >(Prisma.sql`
+      ${this.buildApplicationsCte(query)}
+      SELECT COUNT(*) AS all,
+        COUNT(*) FILTER (WHERE viewed_at IS NULL) AS unseen,
+        COUNT(*) FILTER (WHERE stage_code = 'APPLIED') AS applied,
+        COUNT(*) FILTER (WHERE stage_code IN ('SCREENING','SHORTLISTED','INTERVIEW','OFFER')) AS "inProgress",
+        COUNT(*) FILTER (WHERE NOT is_terminal AND stage_entered_at <= ${staleCutoff}) AS stale
+      FROM ranked WHERE ${this.buildScoreFilter(query)}
+    `);
+    const row = rows[0];
+    return {
+      all: Number(row?.all ?? 0),
+      unseen: query.candidateProfileId ? null : Number(row?.unseen ?? 0),
+      applied: Number(row?.applied ?? 0),
+      inProgress: Number(row?.inProgress ?? 0),
+      stale: Number(row?.stale ?? 0),
+    };
+  }
+
+  private buildScoreFilter(query: RecruiterApplicationsQuery) {
+    return query.minScore != null
+      ? Prisma.sql`ranking_score >= ${query.minScore}`
+      : Prisma.sql`TRUE`;
+  }
+
+  private buildListFilter(query: RecruiterApplicationsQuery) {
+    return Prisma.sql`${this.buildScoreFilter(query)}
+      ${query.stageCodes?.length ? Prisma.sql`AND stage_code IN (${Prisma.join(query.stageCodes)})` : Prisma.empty}
+      ${query.viewStatus === 'UNSEEN' ? Prisma.sql`AND viewed_at IS NULL` : query.viewStatus === 'SEEN' ? Prisma.sql`AND viewed_at IS NOT NULL` : Prisma.empty}`;
+  }
+
+  private buildHydrationWhere(
+    query: RecruiterApplicationsQuery,
+  ): Prisma.ApplicationWhereInput {
+    return {
+      ...(query.candidateProfileId
+        ? {
+            candidateProfileId: query.candidateProfileId,
+            candidateProfile: { userId: query.actor.id },
+          }
+        : {}),
+      job: {
+        ...(query.jobIds?.length ? { publicId: { in: query.jobIds } } : {}),
+        company: {
+          ...(query.candidateProfileId
+            ? {}
+            : buildCompanyReadWhere(
+                query.actor,
+                APPLICATION_VIEW_MEMBERSHIP_ROLES,
+              )),
+          ...(query.companyIds?.length
+            ? { publicId: { in: query.companyIds } }
+            : {}),
+        },
+      },
+    };
+  }
+
+  private buildApplicationsCte(query: RecruiterApplicationsQuery): Prisma.Sql {
+    // Derive the global-admin branch from the same policy used by hydration.
+    const companyPolicy = buildCompanyReadWhere(
+      query.actor,
+      APPLICATION_VIEW_MEMBERSHIP_ROLES,
+    );
+    const access = query.candidateProfileId
+      ? Prisma.sql`a.candidate_profile_id = ${query.candidateProfileId} AND cp.user_id = ${query.actor.id}`
+      : Prisma.sql`c.deleted_at IS NULL ${
+          companyPolicy.status
+            ? Prisma.sql`AND c.status = 'ACTIVE' AND EXISTS (
+          SELECT 1 FROM company_memberships cm WHERE cm.company_id = c.id
+            AND cm.user_id = ${query.actor.id} AND cm.status = 'ACTIVE'
+            AND cm.role IN (${Prisma.join([...APPLICATION_VIEW_MEMBERSHIP_ROLES])})
+        )`
+            : Prisma.empty
+        }`;
+    const term = query.q ? `%${query.q.replace(/[\\%_]/g, '\\$&')}%` : null;
+    return Prisma.sql`
+      WITH ranked AS (
+        SELECT a.id, a.applied_at, s.code AS stage_code, s.is_terminal,
+          COALESCE(stage_history.created_at, a.applied_at) AS stage_entered_at,
+          av.last_viewed_at AS viewed_at,
+          CASE WHEN mr.status = 'SUCCEEDED' AND mr.overall_score IS NOT NULL
+            AND pv.code = ${query.rankingPipelineCode} AND pv.is_active = true
+            AND mr.job_version_id = a.job_version_id AND mr.resume_parse_run_id = a.resume_parse_run_id
+            THEN mr.overall_score ELSE NULL END AS ranking_score
+        FROM applications a
+        JOIN jobs j ON j.id = a.job_id
+        JOIN companies c ON c.id = j.company_id
+        JOIN candidate_profiles cp ON cp.id = a.candidate_profile_id
+        JOIN job_versions jv ON jv.id = a.job_version_id
+        JOIN recruitment_stages s ON s.id = a.current_stage_id
+        LEFT JOIN application_views av ON av.application_id = a.id AND av.user_id = ${query.actor.id}
+        LEFT JOIN application_match_runs mr ON mr.id = a.current_match_run_id
+        LEFT JOIN ai_pipeline_versions pv ON pv.id = mr.pipeline_version_id
+        LEFT JOIN LATERAL (
+          SELECT h.created_at FROM application_stage_history h
+          WHERE h.application_id = a.id AND h.to_stage_id = a.current_stage_id
+          ORDER BY h.created_at DESC, h.id DESC LIMIT 1
+        ) stage_history ON TRUE
+        WHERE ${access}
+          ${query.companyIds?.length ? Prisma.sql`AND c.public_id IN (${Prisma.join(query.companyIds)})` : Prisma.empty}
+          ${query.jobIds?.length ? Prisma.sql`AND j.public_id IN (${Prisma.join(query.jobIds)})` : Prisma.empty}
+          ${query.jobVersionId ? Prisma.sql`AND a.job_version_id = ${query.jobVersionId}` : Prisma.empty}
+          ${query.appliedFrom ? Prisma.sql`AND a.applied_at >= ${new Date(query.appliedFrom)}` : Prisma.empty}
+          ${query.appliedBefore ? Prisma.sql`AND a.applied_at < ${new Date(query.appliedBefore)}` : Prisma.empty}
+          ${term ? (query.candidateProfileId ? Prisma.sql`AND jv.title ILIKE ${term}` : Prisma.sql`AND (cp.full_name ILIKE ${term} OR jv.title ILIKE ${term})`) : Prisma.empty}
+      )
+    `;
+  }
+
+  markViewed(
+    applicationId: bigint,
+    userId: bigint,
+    now: Date,
+    db: DbClient = this.prisma,
+  ) {
+    return db.applicationView.upsert({
+      where: { applicationId_userId: { applicationId, userId } },
+      create: { applicationId, userId, firstViewedAt: now, lastViewedAt: now },
+      update: { lastViewedAt: now },
+      select: { firstViewedAt: true, lastViewedAt: true },
+    });
   }
 
   findRecruiterOwnedByPublicIdWithDetail(
@@ -308,6 +463,7 @@ export class ApplicationsRepository {
         jobVersion: {
           include: {
             skills: {
+              where: HARD_JOB_VERSION_SKILL_WHERE,
               include: { skill: true },
               orderBy: [{ isRequired: 'desc' }, { importance: 'desc' }],
             },
@@ -348,7 +504,9 @@ export class ApplicationsRepository {
       select: {
         id: true,
         publicId: true,
+        jobVersionId: true,
         resumeVersionId: true,
+        resumeParseRunId: true,
         resumeVersion: {
           select: {
             id: true,
@@ -368,6 +526,27 @@ export class ApplicationsRepository {
     });
   }
 
+  findRecruiterProfileTarget(
+    publicId: string,
+    companyId: bigint,
+    db: DbClient = this.prisma,
+  ) {
+    return db.application.findFirst({
+      where: {
+        publicId,
+        job: { companyId },
+      },
+      select: {
+        id: true,
+        publicId: true,
+        appliedAt: true,
+        resumeParseRunId: true,
+        resumeVersionId: true,
+        resumeVersion: { select: { publicId: true } },
+      },
+    });
+  }
+
   create(input: CreateApplicationInput, db: DbClient = this.prisma) {
     return db.application.create({
       data: {
@@ -375,6 +554,7 @@ export class ApplicationsRepository {
         jobVersionId: input.jobVersionId,
         candidateProfileId: input.candidateProfileId,
         resumeVersionId: input.resumeVersionId,
+        resumeParseRunId: input.resumeParseRunId ?? null,
         currentStageId: input.currentStageId,
         source: input.source ?? 'DIRECT',
         coverLetter: input.coverLetter ?? null,
@@ -388,6 +568,34 @@ export class ApplicationsRepository {
     });
   }
 
+  /**
+   * Points a new application at the newest valid CV/JD assessment of its exact
+   * (candidate, job version, parse run): SUCCEEDED first, then in-flight.
+   * Never waits for, or starts, an assessment.
+   */
+  async attachLatestAssessmentRun(
+    application: {
+      id: bigint;
+      candidateProfileId: bigint;
+      jobVersionId: bigint;
+      resumeParseRunId: bigint | null;
+    },
+    db: DbClient = this.prisma,
+  ): Promise<void> {
+    if (application.resumeParseRunId == null) return;
+    await db.$executeRaw`
+      UPDATE applications
+      SET current_assessment_run_id = (
+        SELECT r.id FROM cv_job_assessment_runs r
+        WHERE r.candidate_profile_id = ${application.candidateProfileId}
+          AND r.job_version_id = ${application.jobVersionId}
+          AND r.resume_parse_run_id = ${application.resumeParseRunId}
+          AND r.status IN ('SUCCEEDED', 'PENDING', 'PROCESSING')
+        ORDER BY (r.status = 'SUCCEEDED') DESC, r.created_at DESC, r.id DESC
+        LIMIT 1)
+      WHERE id = ${application.id}`;
+  }
+
   updateCurrentStage(
     id: bigint,
     currentStageId: bigint,
@@ -397,7 +605,7 @@ export class ApplicationsRepository {
       where: { id },
       data: { currentStageId },
       include: {
-        job: { select: { publicId: true } },
+        job: { select: { publicId: true, companyId: true } },
         jobVersion: { select: { publicId: true } },
         candidateProfile: { select: { publicId: true } },
         resumeVersion: { select: { publicId: true } },
@@ -415,7 +623,7 @@ export class ApplicationsRepository {
       where: { id },
       data: { currentStageId, withdrawnAt },
       include: {
-        job: { select: { publicId: true } },
+        job: { select: { publicId: true, companyId: true } },
         jobVersion: { select: { publicId: true } },
         candidateProfile: { select: { publicId: true } },
         resumeVersion: { select: { publicId: true } },

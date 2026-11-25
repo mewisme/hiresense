@@ -3,7 +3,17 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 
+import { jobLocationWhere } from '../../jobs/repositories/job-version-location.include';
+
 type DbClient = PrismaService | Prisma.TransactionClient;
+
+export type CompanyWithIndustries = Prisma.CompanyGetPayload<{
+  include: { industries: { include: { industry: true } } };
+}>;
+export type CompanyForAccess = CompanyWithIndustries &
+  Prisma.CompanyGetPayload<{
+    include: { memberships: true };
+  }>;
 
 export interface CreateCompanyInput {
   name: string;
@@ -30,8 +40,11 @@ export interface UpdateCompanyInput {
 
 export interface PublicCompaniesQuery {
   q?: string;
-  industryId?: string;
-  location?: string;
+  industryId?: string[];
+  locationId?: string;
+  sizeMin?: number;
+  sizeMax?: number;
+  minActiveJobs?: number;
   now: Date;
   skip?: number;
   take?: number;
@@ -69,28 +82,75 @@ export class CompaniesRepository {
     });
   }
 
-  findPublicPage(query: PublicCompaniesQuery, db: DbClient = this.prisma) {
-    return db.company.findMany({
-      where: this.createPublicCompanyWhere(query, true),
+  findForAccess(
+    companyPublicId: string,
+    userId: bigint,
+    db: DbClient = this.prisma,
+  ) {
+    return db.company.findFirst({
+      where: { publicId: companyPublicId, deletedAt: null },
       include: {
         industries: {
           include: { industry: true },
           orderBy: { ordinal: 'asc' },
         },
+        memberships: { where: { userId, status: 'ACTIVE' } },
+      },
+    });
+  }
+
+  async findPublicPage(
+    query: PublicCompaniesQuery,
+    db: DbClient = this.prisma,
+  ) {
+    const include = {
+      industries: {
+        include: { industry: true },
+        orderBy: { ordinal: 'asc' as const },
+      },
+      logoFile: { select: { sha256: true } },
+      _count: {
+        select: { jobs: { where: this.createPublicJobWhere(query.now) } },
+      },
+    };
+    if (query.minActiveJobs == null) {
+      return db.company.findMany({
+        where: this.createPublicCompanyWhere(query, true),
+        include,
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        skip: query.skip,
+        take: query.take,
+      });
+    }
+    const all = await db.company.findMany({
+      where: this.createPublicCompanyWhere(query, true),
+      include,
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    });
+    const filtered = all.filter(
+      (company) => company._count.jobs >= query.minActiveJobs!,
+    );
+    return filtered.slice(
+      query.skip ?? 0,
+      (query.skip ?? 0) + (query.take ?? filtered.length),
+    );
+  }
+
+  async countPublic(query: PublicCompaniesQuery, db: DbClient = this.prisma) {
+    if (query.minActiveJobs == null) {
+      return db.company.count({
+        where: this.createPublicCompanyWhere(query, true),
+      });
+    }
+    const rows = await db.company.findMany({
+      where: this.createPublicCompanyWhere(query, true),
+      select: {
         _count: {
           select: { jobs: { where: this.createPublicJobWhere(query.now) } },
         },
       },
-      orderBy: [{ name: 'asc' }, { id: 'asc' }],
-      skip: query.skip,
-      take: query.take,
     });
-  }
-
-  countPublic(query: PublicCompaniesQuery, db: DbClient = this.prisma) {
-    return db.company.count({
-      where: this.createPublicCompanyWhere(query, true),
-    });
+    return rows.filter((row) => row._count.jobs >= query.minActiveJobs!).length;
   }
 
   findPublicByPublicId(
@@ -105,7 +165,18 @@ export class CompaniesRepository {
           include: { industry: true },
           orderBy: { ordinal: 'asc' },
         },
+        logoFile: { select: { sha256: true } },
         _count: { select: { jobs: { where: this.createPublicJobWhere(now) } } },
+      },
+    });
+  }
+
+  findPublicLogo(publicId: string, db: DbClient = this.prisma) {
+    return db.company.findFirst({
+      where: { publicId, status: 'ACTIVE', deletedAt: null },
+      select: {
+        logoFileObjectId: true,
+        logoFile: { select: { sha256: true } },
       },
     });
   }
@@ -156,30 +227,38 @@ export class CompaniesRepository {
             ],
           }
         : {}),
-      ...(query.industryId
+      ...(query.industryId && query.industryId.length > 0
         ? {
             industries: {
               some: {
-                industry: { publicId: query.industryId, isActive: true },
+                industry: {
+                  publicId: { in: query.industryId },
+                  isActive: true,
+                },
               },
             },
           }
         : {}),
-      ...(query.location
+      ...(query.sizeMin != null
+        ? { companySizeMin: { gte: query.sizeMin } }
+        : {}),
+      ...(query.sizeMax != null
+        ? { companySizeMax: { lte: query.sizeMax } }
+        : {}),
+      ...(requireJobs || query.locationId
         ? {
-            headquartersAddress: {
-              contains: query.location,
-              mode: 'insensitive',
+            jobs: {
+              some: this.createPublicJobWhere(query.now, query.locationId),
             },
           }
-        : {}),
-      ...(requireJobs
-        ? { jobs: { some: this.createPublicJobWhere(query.now) } }
         : {}),
     };
   }
 
-  private createPublicJobWhere(now: Date): Prisma.JobWhereInput {
+  private createPublicJobWhere(
+    now: Date,
+    locationId?: string,
+  ): Prisma.JobWhereInput {
     return {
       status: 'PUBLISHED',
       deletedAt: null,
@@ -192,6 +271,7 @@ export class CompaniesRepository {
             { applicationDeadline: null },
             { applicationDeadline: { gt: now } },
           ],
+          ...(locationId ? jobLocationWhere(locationId) : {}),
         },
       },
     };

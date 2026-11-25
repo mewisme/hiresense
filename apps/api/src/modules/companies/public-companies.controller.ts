@@ -1,4 +1,13 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Headers,
+  Param,
+  Query,
+  Res,
+  StreamableFile,
+} from '@nestjs/common';
+import type { Response } from 'express';
 import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
 import { PublicJobsQueryDto } from '../jobs/dto/public-jobs-query.dto';
 import { toPublicJobResponse } from '../jobs/mappers/public-job-response.mapper';
@@ -16,6 +25,29 @@ export class PublicCompaniesController {
   @Get()
   list(@Query() query: PublicCompaniesQueryDto) {
     return this.publicCompaniesService.list(query);
+  }
+
+  @Get(':companyId/logo')
+  async logo(
+    @Param('companyId', ParsePublicIdPipe) companyId: string,
+    @Headers('if-none-match') ifNoneMatch: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<StreamableFile | void> {
+    const result = await this.publicCompaniesService.openLogo(companyId);
+    const etag = `"${result.sha256}"`;
+    response.setHeader('ETag', etag);
+    response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    if (ifNoneMatch === etag) {
+      result.stream.destroy();
+      response.status(304);
+      return;
+    }
+    response.setHeader('Content-Disposition', 'inline');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    return new StreamableFile(result.stream, {
+      type: result.contentType,
+      length: result.sizeBytes ? Number(result.sizeBytes) : undefined,
+    });
   }
 
   @Get(':companyId/jobs')

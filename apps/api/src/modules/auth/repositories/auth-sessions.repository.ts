@@ -104,19 +104,38 @@ export class AuthSessionsRepository {
     return result.count === 1;
   }
 
-  async revoke(sessionId: bigint, userId: bigint): Promise<boolean> {
-    const result = await this.prisma.authSession.updateMany({
-      where: {
-        id: sessionId,
-        userId,
-        revokedAt: null,
-      },
+  async revoke(
+    sessionId: bigint,
+    userId: bigint,
+    db?: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    const run = async (tx: Prisma.TransactionClient) => {
+      const now = new Date();
+      const result = await tx.authSession.updateMany({
+        where: { id: sessionId, userId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      if (result.count === 1) {
+        const revokedSubs = await tx.webPushSubscription.findMany({
+          where: { sessionId, userId, revokedAt: null },
+          select: { id: true },
+        });
+        if (revokedSubs.length > 0) {
+          const subIds = revokedSubs.map((s) => s.id);
+          await tx.webPushSubscription.updateMany({
+            where: { id: { in: subIds } },
+            data: { revokedAt: now },
+          });
+          await tx.notificationDelivery.updateMany({
+            where: { subscriptionId: { in: subIds }, status: 'PENDING' },
+            data: { status: 'SKIPPED' },
+          });
+        }
+      }
+      return result.count === 1;
+    };
 
-      data: {
-        revokedAt: new Date(),
-      },
-    });
-
-    return result.count === 1;
+    if (db) return run(db);
+    return this.prisma.$transaction(run);
   }
 }

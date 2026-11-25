@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
 import {
+  IsArray,
   IsInt,
   IsOptional,
   IsString,
@@ -8,6 +9,7 @@ import {
   Min,
 } from 'class-validator';
 import { IsPublicId } from '../../../common/validation/is-public-id.validator';
+import { toStringArray } from '../../jobs/dto/job-search-filters.dto';
 
 export class PublicCompaniesQueryDto {
   @IsOptional()
@@ -19,16 +21,35 @@ export class PublicCompaniesQueryDto {
   q?: string;
 
   @IsOptional()
-  @IsPublicId()
-  industryId?: string;
+  @Transform(({ value }) => toStringArray(value))
+  @IsArray()
+  @IsPublicId('each')
+  industryId?: string[];
 
   @IsOptional()
-  @Transform(({ value }) =>
-    typeof value === 'string' ? value.trim() || undefined : value,
-  )
-  @IsString()
-  @MaxLength(120)
-  location?: string;
+  @IsPublicId()
+  locationId?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined ? undefined : Number(value)))
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  sizeMin?: number;
+
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined ? undefined : Number(value)))
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  sizeMax?: number;
+
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined ? undefined : Number(value)))
+  @IsInt()
+  @Min(0)
+  @Max(1000)
+  minActiveJobs?: number;
 
   @IsOptional()
   @Transform(({ value }) => (value === undefined ? 1 : Number(value)))

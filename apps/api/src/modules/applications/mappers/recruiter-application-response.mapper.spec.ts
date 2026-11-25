@@ -23,7 +23,16 @@ function record(
     createdAt: NOW,
     updatedAt: NOW,
     currentMatchRunId: 7n,
-    job: { publicId: 'Job000000001' },
+    resumeParseRunId: 11n,
+    resumeParseRun: { id: 11n, createdAt: NOW },
+    latestProfiledParseRun: null,
+    job: {
+      publicId: 'Job000000001',
+      company: { publicId: 'Company00001', name: 'Acme Corp' },
+    },
+    viewedAt: null,
+    stageEnteredAt: NOW.toISOString(),
+    nextInterview: null,
     candidateProfile: {
       id: 4n,
       publicId: 'Candidate001',
@@ -62,7 +71,6 @@ function record(
         deletedAt: null,
         currentVersionId: 5n,
       },
-      parseRuns: [{ id: 11n, publicId: 'ParseRun00002' }],
     },
     currentStage: {
       id: 6n,
@@ -87,8 +95,8 @@ function record(
       summary: null,
       description: 'Build APIs',
       responsibilities: null,
-      requirements: null,
-      benefits: null,
+      requirements: [],
+      benefits: [],
       employmentType: null,
       workplaceType: null,
       experienceMinMonths: null,
@@ -110,7 +118,11 @@ function record(
       resumeParseRunId: 11n,
       jobVersionId: 3n,
       completedAt: NOW,
-      pipelineVersion: { code: 'matching-hybrid-v2', semanticVersion: '2.0.0' },
+      pipelineVersion: {
+        code: 'matching-hybrid-v3',
+        semanticVersion: '3.0.0',
+        isActive: true,
+      },
       components: [
         { componentCode: 'SKILL_SEMANTIC', details: { status: 'SCORED' } },
       ],
@@ -126,14 +138,14 @@ function record(
 }
 
 describe('toRecruiterApplicationListItemResponse', () => {
-  it('exposes a rankable current Hybrid V2 score for the latest parse snapshot', () => {
+  it('exposes a rankable current Hybrid score for the pinned parse snapshot', () => {
     const response = toRecruiterApplicationListItemResponse(record());
     expect(response.ranking).toEqual({
       rankable: true,
       score: 91.25,
       matchRunId: 'MatchRun0001',
-      pipelineCode: 'matching-hybrid-v2',
-      pipelineVersion: '2.0.0',
+      pipelineCode: 'matching-hybrid-v3',
+      pipelineVersion: '3.0.0',
       completedAt: NOW,
       warnings: [],
       evidenceSummary: {
@@ -146,6 +158,63 @@ describe('toRecruiterApplicationListItemResponse', () => {
         },
       },
     });
+  });
+
+  it('exposes the shared CV analysis state of the submitted resume version', () => {
+    expect(
+      toRecruiterApplicationListItemResponse(record()).resumeAnalysis,
+    ).toEqual({
+      status: 'NOT_STARTED',
+      canRetry: true,
+      profileAvailable: false,
+      newerAnalysisAvailable: false,
+      progress: null,
+    });
+    const failed = record({
+      latestParseRun: {
+        id: 11n,
+        resumeVersionId: 4n,
+        status: 'FAILED',
+        createdAt: NOW,
+        startedAt: null,
+        profiles: [],
+      },
+    });
+    expect(
+      toRecruiterApplicationListItemResponse(failed).resumeAnalysis,
+    ).toEqual({
+      status: 'FAILED',
+      canRetry: true,
+      profileAvailable: false,
+      newerAnalysisAvailable: false,
+      progress: null,
+    });
+  });
+
+  it('keeps the score on the pinned snapshot while a newer analysis is only offered', () => {
+    const value = record({
+      latestProfiledParseRun: {
+        id: 20n,
+        createdAt: new Date(NOW.getTime() + 86_400_000),
+      },
+    });
+    const response = toRecruiterApplicationListItemResponse(value);
+    expect(response.resumeAnalysis.newerAnalysisAvailable).toBe(true);
+    expect(response.ranking).toMatchObject({
+      rankable: true,
+      score: 91.25,
+      warnings: [],
+    });
+  });
+
+  it('marks an application without a pinned snapshot unrankable', () => {
+    const value = record({ resumeParseRunId: null, resumeParseRun: null });
+    expect(toRecruiterApplicationListItemResponse(value).ranking).toMatchObject(
+      {
+        rankable: false,
+        warnings: ['STALE_RESUME_PARSE'],
+      },
+    );
   });
 
   it('marks stale immutable matching inputs unrankable', () => {
@@ -183,6 +252,19 @@ describe('toRecruiterApplicationListItemResponse', () => {
       score: 91.25,
       warnings: ['COMPONENT_UNAVAILABLE'],
     });
+  });
+
+  it('hides scores and evidence from an inactive matching pipeline', () => {
+    const value = record();
+    value.currentMatchRun!.pipelineVersion.isActive = false;
+    expect(toRecruiterApplicationListItemResponse(value).ranking).toMatchObject(
+      {
+        rankable: false,
+        score: null,
+        evidenceSummary: null,
+        warnings: ['INCOMPATIBLE_PIPELINE'],
+      },
+    );
   });
 
   it('does not rank baseline or missing current results', () => {

@@ -6,15 +6,19 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes } from 'node:crypto';
+import type { Response } from 'express';
 
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { EmailService } from '../../infrastructure/email/email.service';
+import { renderVerificationEmail } from '../../infrastructure/email/email-renderer';
 import { UsersService, type UserWithRoles } from '../users/users.service';
 
 import type { AuthResponse } from './dto/auth-response.dto';
 import type { LoginDto } from './dto/login.dto';
 import type { RegisterDto } from './dto/register.dto';
+import { DomainRealtimePublisher } from '../../infrastructure/realtime/domain-realtime.publisher';
+import { VerificationWaitService } from './services/verification-wait.service';
 import { AuthSessionsRepository } from './repositories/auth-sessions.repository';
 import { AuthTokensRepository } from './repositories/auth-tokens.repository';
 import { EmailVerificationRateLimitService } from './services/email-verification-rate-limit.service';
@@ -22,7 +26,11 @@ import { PasswordService } from './services/password.service';
 import { TokenService } from './services/token.service';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { AuthenticatedUser } from './types/authenticated-user.type';
-import { parseAppRoles } from './utils/role.util';
+import type { VerificationWatchGrant } from './services/verification-wait.service';
+import {
+  clearSessionCookies,
+  setSessionCookies,
+} from './utils/session-cookie.util';
 
 const EMAIL_VERIFICATION_TOKEN_TYPE = 'EMAIL_VERIFICATION';
 
@@ -44,6 +52,8 @@ export class AuthService {
     private readonly emailService: EmailService,
     private readonly emailVerificationRateLimitService: EmailVerificationRateLimitService,
     private readonly configService: ConfigService,
+    private readonly verificationWait: VerificationWaitService,
+    private readonly realtime: DomainRealtimePublisher,
   ) {}
 
   async register(
@@ -53,6 +63,7 @@ export class AuthService {
     email: string;
     verificationRequired: true;
     emailSent: boolean;
+    verificationWatch?: VerificationWatchGrant;
   }> {
     const existingUser = await this.usersService.findByEmail(dto.email);
 
@@ -90,24 +101,30 @@ export class AuthService {
         emailSent = false;
       }
     }
-    return { email: created.user.email, verificationRequired: true, emailSent };
+    const verificationWatch = await this.verificationWait.issue(
+      created.user.publicId,
+    );
+    return {
+      email: created.user.email,
+      verificationRequired: true,
+      emailSent,
+      ...(verificationWatch ? { verificationWatch } : {}),
+    };
   }
 
-  async login(dto: LoginDto, metadata: RequestMetadata): Promise<AuthResponse> {
+  async login(
+    dto: LoginDto,
+    metadata: RequestMetadata,
+    res?: Response,
+  ): Promise<AuthResponse> {
     const user = await this.usersService.findByEmail(dto.email);
 
     if (!user) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    if (user.status === 'PENDING_VERIFICATION') {
-      throw new UnauthorizedException('Verify your email before signing in');
-    }
-
-    if (user.status !== 'ACTIVE') {
-      throw new UnauthorizedException('Account is not active');
-    }
-
+    // The password is verified first so account state is never revealed to a
+    // caller who does not hold valid credentials.
     const passwordValid = await this.passwordService.verify(
       user.passwordHash,
       dto.password,
@@ -117,15 +134,34 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    if (user.status === 'PENDING_VERIFICATION') {
+      const verificationWatch = await this.verificationWait.issue(
+        user.publicId,
+      );
+      throw new UnauthorizedException({
+        statusCode: 401,
+        error: 'Unauthorized',
+        message: 'Verify your email before signing in',
+        code: 'EMAIL_NOT_VERIFIED',
+        ...(verificationWatch ? { verificationWatch } : {}),
+      });
+    }
+
+    if (user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('Account is not active');
+    }
+
+    const response = await this.prisma.$transaction(async (tx) => {
       return this.createSessionAndResponse(user, metadata, tx);
     });
+    if (res) setSessionCookies(res, response);
+    return response;
   }
 
   async verifyEmail(token: string) {
     const now = new Date();
     const tokenHash = this.hashVerificationToken(token);
-    await this.prisma.$transaction(async (tx) => {
+    const verifiedUserId = await this.prisma.$transaction(async (tx) => {
       const authToken = await this.authTokensRepository.findUsable(
         EMAIL_VERIFICATION_TOKEN_TYPE,
         tokenHash,
@@ -138,7 +174,8 @@ export class AuthService {
           tokenHash,
           tx,
         );
-        if (existing?.consumedAt && existing.user.emailVerifiedAt) return;
+        if (existing?.consumedAt && existing.user.emailVerifiedAt)
+          return existing.userId;
         throw new BadRequestException(
           'Email verification token is invalid or expired',
         );
@@ -154,13 +191,28 @@ export class AuthService {
           tokenHash,
           tx,
         );
-        if (existing?.consumedAt && existing.user.emailVerifiedAt) return;
+        if (existing?.consumedAt && existing.user.emailVerifiedAt)
+          return existing.userId;
         throw new BadRequestException(
           'Email verification token has already been used',
         );
       }
-      await this.usersService.markEmailVerified(authToken.userId, tx);
+      const verified = await this.usersService.markEmailVerified(
+        authToken.userId,
+        tx,
+      );
+      if (verified.count !== 1) {
+        throw new BadRequestException(
+          'Email verification token is invalid or expired',
+        );
+      }
+      return authToken.userId;
     });
+    const verifiedUser = await this.prisma.user.findUnique({
+      where: { id: verifiedUserId },
+      select: { publicId: true },
+    });
+    if (verifiedUser) await this.realtime.emailVerified(verifiedUser.publicId);
     return { verified: true as const };
   }
 
@@ -186,14 +238,18 @@ export class AuthService {
     return { sent: true as const };
   }
 
-  async logout(user: AuthenticatedUser): Promise<void> {
+  async logout(user: AuthenticatedUser, res?: Response): Promise<void> {
     await this.sessionsRepository.revoke(user.sessionId, user.id);
+    await this.realtime.sessionRevoked(user.sessionPublicId);
+    if (res) clearSessionCookies(res);
   }
 
-  async refresh(dto: RefreshTokenDto): Promise<AuthResponse> {
-    const payload = await this.tokenService.verifyRefreshToken(
-      dto.refreshToken,
-    );
+  async refresh(dto: RefreshTokenDto, res?: Response): Promise<AuthResponse> {
+    const refreshToken = dto.refreshToken;
+    if (!refreshToken) {
+      throw new UnauthorizedException('Invalid or expired refresh token');
+    }
+    const payload = await this.tokenService.verifyRefreshToken(refreshToken);
 
     const session = await this.sessionsRepository.findByPublicIdWithUser(
       payload.sid,
@@ -215,12 +271,14 @@ export class AuthService {
     }
 
     const validRefreshToken = this.tokenService.refreshTokenMatches(
-      dto.refreshToken,
+      refreshToken,
       session.refreshTokenHash,
     );
 
     if (!validRefreshToken) {
-      throw new UnauthorizedException('Invalid or expired refresh token');
+      // A signed token for a still-valid session whose hash is no longer
+      // current is a lost rotation race, not an invalid credential.
+      throw this.refreshConflict();
     }
 
     const nextExpiresAt = this.tokenService.getRefreshExpiresAt(now);
@@ -246,24 +304,23 @@ export class AuthService {
     });
 
     if (!rotated) {
-      throw new UnauthorizedException('Refresh token has already been used');
+      throw this.refreshConflict();
     }
 
-    return {
+    const response = {
       ...tokens,
-
-      tokenType: 'Bearer',
-
-      user: {
-        id: session.user.publicId,
-        email: session.user.email,
-        avatarUrl: session.user.avatarUrl,
-
-        roles: parseAppRoles(
-          session.user.userRoles.map(({ role }) => role.code),
-        ),
-      },
+      tokenType: 'Bearer' as const,
+      user: this.usersService.toPublicIdentity(session.user),
     };
+    if (res) setSessionCookies(res, response);
+    return response;
+  }
+
+  private refreshConflict(): ConflictException {
+    return new ConflictException({
+      code: 'AUTH_REFRESH_CONFLICT',
+      message: 'Refresh token has already been used',
+    });
   }
 
   async me(user: AuthenticatedUser) {
@@ -309,16 +366,20 @@ export class AuthService {
     rawToken: string,
     tokenHash: string,
   ) {
-    const verifyUrl = new URL(
-      '/verify-email',
-      this.configService.getOrThrow<string>('email.publicWebUrl'),
-    );
+    const baseUrl = this.configService.getOrThrow<string>('email.publicWebUrl');
+    const verifyUrl = new URL('/verify-email', baseUrl);
     verifyUrl.searchParams.set('token', rawToken);
+    const rendered = await renderVerificationEmail({
+      locale: user.notificationLocale === 'en' ? 'en' : 'vi',
+      baseUrl,
+      verificationUrl: verifyUrl.toString(),
+      expiresInHours: this.configService.getOrThrow<number>(
+        'email.verificationTtlHours',
+      ),
+    });
     await this.emailService.send({
       to: user.email,
-      subject: 'Verify your HireSense email',
-      text: `Verify your HireSense email: ${verifyUrl.toString()}`,
-      html: `<p>Verify your HireSense email to activate your account.</p><p><a href="${verifyUrl.toString()}">Verify email</a></p>`,
+      ...rendered,
       idempotencyKey: `email-verification/${user.publicId}/${tokenHash.slice(0, 16)}`,
     });
   }

@@ -22,7 +22,7 @@ export class CompaniesController {
     @Body()
     dto: CreateCompanyDto,
   ) {
-    return this.companiesService.createCompany(user.id, dto);
+    return this.companiesService.createCompany(user, dto);
   }
 
   @Get('me')
@@ -41,7 +41,7 @@ export class CompaniesController {
     @Param('companyId', ParsePublicIdPipe)
     companyId: string,
   ) {
-    return this.companiesService.getCompanyForMember(user.id, companyId);
+    return this.companiesService.getCompanyForActor(user, companyId);
   }
 
   @Patch(':companyId')
@@ -50,6 +50,6 @@ export class CompaniesController {
     @Param('companyId', ParsePublicIdPipe) companyId: string,
     @Body() dto: UpdateCompanyDto,
   ) {
-    return this.companiesService.updateCompany(user.id, companyId, dto);
+    return this.companiesService.updateCompany(user, companyId, dto);
   }
 }

@@ -19,7 +19,7 @@ export class RecruiterApplicationActivityController {
     return this.interviewsService.listActivityForRecruiter(
       companyId,
       applicationId,
-      user.id,
+      user,
     );
   }
 }

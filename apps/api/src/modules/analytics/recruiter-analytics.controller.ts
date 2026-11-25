@@ -17,6 +17,6 @@ export class RecruiterAnalyticsController {
     @Param('companyId', ParsePublicIdPipe) companyId: string,
     @Query() query: RecruiterAnalyticsQueryDto,
   ) {
-    return this.analytics.getCompanyAnalytics(user.id, companyId, query);
+    return this.analytics.getCompanyAnalytics(user, companyId, query);
   }
 }

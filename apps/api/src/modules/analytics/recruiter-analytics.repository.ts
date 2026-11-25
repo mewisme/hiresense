@@ -233,19 +233,13 @@ export class RecruiterAnalyticsRepository {
         SELECT c.id, mr.overall_score::double precision AS score
         FROM cohort c
         JOIN application_match_runs mr ON mr.id = c.current_match_run_id
+          AND mr.resume_parse_run_id = c.resume_parse_run_id
         JOIN ai_pipeline_versions pv ON pv.id = mr.pipeline_version_id
-        JOIN LATERAL (
-          SELECT rpr.id
-          FROM resume_parse_runs rpr
-          WHERE rpr.resume_version_id = c.resume_version_id
-            AND rpr.status = 'SUCCEEDED'
-          ORDER BY rpr.created_at DESC, rpr.id DESC
-          LIMIT 1
-        ) latest_parse ON latest_parse.id = mr.resume_parse_run_id
         WHERE mr.status = 'SUCCEEDED'
           AND mr.overall_score IS NOT NULL
           AND mr.job_version_id = c.job_version_id
           AND pv.code = ${rankingPipelineCode}
+          AND pv.is_active = true
       )
       SELECT
         COUNT(v.id)::int AS "analyzedCount",
@@ -276,18 +270,12 @@ export class RecruiterAnalyticsRepository {
         SELECT c.id AS application_id, mr.id AS match_run_id
         FROM cohort c
         JOIN application_match_runs mr ON mr.id = c.current_match_run_id
+          AND mr.resume_parse_run_id = c.resume_parse_run_id
         JOIN ai_pipeline_versions pv ON pv.id = mr.pipeline_version_id
-        JOIN LATERAL (
-          SELECT rpr.id
-          FROM resume_parse_runs rpr
-          WHERE rpr.resume_version_id = c.resume_version_id
-            AND rpr.status = 'SUCCEEDED'
-          ORDER BY rpr.created_at DESC, rpr.id DESC
-          LIMIT 1
-        ) latest_parse ON latest_parse.id = mr.resume_parse_run_id
         WHERE mr.status = 'SUCCEEDED'
           AND mr.job_version_id = c.job_version_id
           AND pv.code = ${rankingPipelineCode}
+          AND pv.is_active = true
       )
       SELECT
         s.public_id AS "skillId",
@@ -297,8 +285,10 @@ export class RecruiterAnalyticsRepository {
       JOIN match_skill_results msr ON msr.match_run_id = vr.match_run_id
       JOIN job_version_skills jvs ON jvs.id = msr.job_version_skill_id
       JOIN skills s ON s.id = jvs.skill_id
+      LEFT JOIN skill_categories sc ON sc.id = s.category_id
       WHERE msr.status = 'MISSING'
         AND jvs.is_required = true
+        AND (sc.code IS NULL OR sc.code <> 'SOFT_SKILL')
       GROUP BY s.id, s.public_id, s.name
       ORDER BY "applicationCount" DESC, s.name ASC
       LIMIT 8

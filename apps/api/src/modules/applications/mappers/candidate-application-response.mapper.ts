@@ -1,4 +1,6 @@
 import { Prisma } from '../../../generated/prisma/client';
+import { joinLines } from '../../../common/utils/lines';
+import type { RecruiterApplicationListRecord } from '../repositories/applications.repository';
 
 type CandidateApplicationListItem = Prisma.ApplicationGetPayload<{
   include: {
@@ -54,7 +56,7 @@ function toCompanyResponse(
 }
 
 export function toCandidateApplicationListItemResponse(
-  application: CandidateApplicationListItem,
+  application: RecruiterApplicationListRecord,
 ) {
   return {
     id: application.publicId,
@@ -63,6 +65,16 @@ export function toCandidateApplicationListItemResponse(
     resumeVersionId: application.resumeVersion.publicId,
     source: application.source,
     appliedAt: application.appliedAt,
+    stageEnteredAt: application.stageEnteredAt,
+    nextInterview: application.nextInterview
+      ? {
+          id: application.nextInterview.publicId,
+          startsAt: application.nextInterview.startsAt,
+          endsAt: application.nextInterview.endsAt,
+          timezone: application.nextInterview.timezone,
+          candidateConfirmedAt: application.nextInterview.candidateConfirmedAt,
+        }
+      : null,
     withdrawnAt: application.withdrawnAt,
     currentStage: toStageResponse(application.currentStage),
     job: {
@@ -111,7 +123,8 @@ export function toCandidateApplicationDetailResponse(
       summary: application.jobVersion.summary,
       description: application.jobVersion.description,
       responsibilities: application.jobVersion.responsibilities,
-      benefits: application.jobVersion.benefits,
+      benefits: joinLines(application.jobVersion.benefits),
+      softSkills: application.jobVersion.softSkills,
       employmentType: application.jobVersion.employmentType,
       workplaceType: application.jobVersion.workplaceType,
       experienceMinMonths: application.jobVersion.experienceMinMonths,
@@ -137,8 +150,11 @@ export function toCandidateApplicationDetailResponse(
         name: application.resumeVersion.resume.name,
       },
     },
+    rejectionReason:
+      history.findLast((item) => item.toStage.code === 'REJECTED')?.note ??
+      null,
     history: history.map((item) => ({
-      id: item.id.toString(),
+      publicId: item.publicId,
       fromStage: item.fromStage
         ? {
             id: item.fromStage.publicId,

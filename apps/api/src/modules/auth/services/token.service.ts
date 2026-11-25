@@ -8,7 +8,12 @@ import { JwtService } from '@nestjs/jwt';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { validateJwtSecret } from '../../../config/auth.config';
 
-import type { TokenPayload, TokenType } from '../types/token-payload.type';
+import type {
+  PreviewTokenPayload,
+  TokenPayload,
+  TokenType,
+} from '../types/token-payload.type';
+const PREVIEW_TOKEN_TTL_SECONDS = 300;
 
 const DURATION_PATTERN = /^(\d+)(s|m|h|d)?$/i;
 
@@ -50,11 +55,11 @@ export class TokenService {
   ) {
     this.accessSecret = validateJwtSecret(
       this.configService.get<string>('auth.accessTokenSecret'),
-      'JWT_ACCESS_SECRET',
+      'API_AUTH_JWT_ACCESS_SECRET',
     );
     this.refreshSecret = validateJwtSecret(
       this.configService.get<string>('auth.refreshTokenSecret'),
-      'JWT_REFRESH_SECRET',
+      'API_AUTH_JWT_REFRESH_SECRET',
     );
 
     const accessTtl = this.configService.getOrThrow<string>(
@@ -65,11 +70,14 @@ export class TokenService {
       'auth.refreshTokenTtl',
     );
 
-    this.accessTtlSeconds = parseDurationToSeconds(accessTtl, 'JWT_ACCESS_TTL');
+    this.accessTtlSeconds = parseDurationToSeconds(
+      accessTtl,
+      'API_AUTH_JWT_ACCESS_TTL',
+    );
 
     this.refreshTtlSeconds = parseDurationToSeconds(
       refreshTtl,
-      'JWT_REFRESH_TTL',
+      'API_AUTH_JWT_REFRESH_TTL',
     );
 
     if (this.accessSecret === this.refreshSecret) {
@@ -186,6 +194,55 @@ export class TokenService {
 
   verifyRefreshToken(token: string): Promise<TokenPayload> {
     return this.verifyToken(token, 'refresh', this.refreshSecret);
+  }
+
+  getPreviewTtlSeconds(): number {
+    return PREVIEW_TOKEN_TTL_SECONDS;
+  }
+
+  signPreviewToken(input: {
+    userId: string;
+    candidateId: bigint;
+    resumeId: string;
+    versionId: string;
+  }): Promise<string> {
+    const payload: PreviewTokenPayload = {
+      typ: 'preview',
+      sub: input.userId,
+      candidateId: input.candidateId.toString(),
+      resumeId: input.resumeId,
+      versionId: input.versionId,
+      jti: randomUUID(),
+    };
+    return this.jwtService.signAsync(payload, {
+      secret: this.accessSecret,
+      expiresIn: PREVIEW_TOKEN_TTL_SECONDS,
+    });
+  }
+
+  async verifyPreviewToken(token: string): Promise<PreviewTokenPayload> {
+    try {
+      const payload = await this.jwtService.verifyAsync<PreviewTokenPayload>(
+        token,
+        { secret: this.accessSecret },
+      );
+      if (
+        payload.typ !== 'preview' ||
+        !payload.sub ||
+        !payload.candidateId ||
+        !payload.resumeId ||
+        !payload.versionId ||
+        !payload.jti
+      ) {
+        throw new UnauthorizedException('Invalid token payload');
+      }
+      return payload;
+    } catch (error) {
+      if (error instanceof UnauthorizedException) {
+        throw error;
+      }
+      throw new UnauthorizedException('Invalid or expired token');
+    }
   }
 
   private signToken(

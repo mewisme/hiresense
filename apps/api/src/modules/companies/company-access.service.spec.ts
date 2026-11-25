@@ -1,121 +1,120 @@
-import { describe, expect, it, jest } from '@jest/globals';
+import { describe, expect, it } from '@jest/globals';
 
 import {
   ForbiddenException,
   InternalServerErrorException,
+  NotFoundException,
 } from '@nestjs/common';
 
 import { CompanyAccessService } from './company-access.service';
 
-import type { CompanyMembershipsRepository } from './repositories/company-memberships.repository';
+import type { CompaniesRepository } from './repositories/companies.repository';
 
 describe('CompanyAccessService', () => {
-  function createService(membership: Record<string, unknown> | null) {
-    const repository = {
-      findActiveWithCompany: jest.fn().mockResolvedValue(membership as never),
-    } as unknown as CompanyMembershipsRepository;
-
-    return new CompanyAccessService(repository);
+  const recruiter = { id: 1n, roles: ['RECRUITER'] as const };
+  const admin = { id: 2n, roles: ['ADMIN'] as const };
+  const owner = {
+    id: 3n,
+    publicId: 'Membership01',
+    role: 'OWNER',
+    status: 'ACTIVE',
+  };
+  function createService(company: Record<string, unknown> | null) {
+    return new CompanyAccessService({
+      findForAccess: async () => company,
+    } as never as CompaniesRepository);
   }
 
-  it('should return active membership', async () => {
-    const membership = {
-      id: 'membership-id',
+  it('returns the real membership for an active company member', async () => {
+    const company = { id: 7n, status: 'ACTIVE', memberships: [owner] };
+    expect(
+      await createService(company).requireCompanyAccess(
+        recruiter,
+        'Company00001',
+        ['OWNER'],
+      ),
+    ).toEqual({ company, membership: owner, scope: 'COMPANY_MEMBER' });
+  });
 
-      companyId: 'company-id',
+  it.each(['ACTIVE', 'SUSPENDED', 'ARCHIVED'])(
+    'allows system Admin on %s company without membership',
+    async (status) => {
+      const company = { id: 7n, status, memberships: [] };
+      expect(
+        await createService(company).requireCompanyAccess(
+          admin,
+          'Company00001',
+          ['OWNER'],
+        ),
+      ).toEqual({ company, membership: null, scope: 'SYSTEM_ADMIN' });
+    },
+  );
 
-      userId: 'user-id',
+  it('does not let a Reviewer membership reduce global Admin access', async () => {
+    const membership = { ...owner, role: 'REVIEWER' };
+    const company = { id: 7n, status: 'ACTIVE', memberships: [membership] };
+    expect(
+      await createService(company).requireCompanyAccess(admin, 'Company00001', [
+        'OWNER',
+      ]),
+    ).toEqual({ company, membership, scope: 'SYSTEM_ADMIN' });
+  });
 
-      role: 'OWNER',
-
+  it('does not invent an active membership for suspended/left Admin members', async () => {
+    const result = await createService({
       status: 'ACTIVE',
-
-      company: {
-        id: 'company-id',
-
-        status: 'ACTIVE',
-
-        deletedAt: null,
-      },
-    };
-
-    const service = createService(membership);
-
-    await expect(
-      service.requireActiveMembership('user-id', 'company-id'),
-    ).resolves.toMatchObject({
-      role: 'OWNER',
-    });
+      memberships: [],
+    }).requireCompanyAccess(admin, 'Company00001');
+    expect(result.membership).toBeNull();
   });
 
-  it('should reject missing active membership', async () => {
-    const service = createService(null);
-
+  it('returns 404 to Admin for a missing or soft-deleted company', async () => {
     await expect(
-      service.requireActiveMembership('user-id', 'company-id'),
-    ).rejects.toThrow(ForbiddenException);
+      createService(null).requireCompanyAccess(admin, 'Company00001'),
+    ).rejects.toThrow(NotFoundException);
   });
 
-  it('should allow an authorized membership role', async () => {
+  it.each([
+    null,
+    { status: 'ACTIVE', memberships: [] },
+    { status: 'SUSPENDED', memberships: [owner] },
+    { status: 'ARCHIVED', memberships: [owner] },
+  ])(
+    'rejects regular recruiter access without active company and membership',
+    async (company) => {
+      await expect(
+        createService(company).requireCompanyAccess(recruiter, 'Company00001'),
+      ).rejects.toThrow('Active company membership required');
+    },
+  );
+
+  it('preserves company Reviewer read-only access', async () => {
     const service = createService({
-      id: 'membership-id',
-
-      role: 'RECRUITER',
-
       status: 'ACTIVE',
-
-      company: {
-        id: 'company-id',
-      },
+      memberships: [{ ...owner, role: 'REVIEWER' }],
     });
-
+    expect(
+      (
+        await service.requireCompanyAccess(recruiter, 'Company00001', [
+          'REVIEWER',
+        ])
+      ).scope,
+    ).toBe('COMPANY_MEMBER');
     await expect(
-      service.requireActiveMembership('user-id', 'company-id', [
+      service.requireCompanyAccess(recruiter, 'Company00001', [
         'OWNER',
         'ADMIN',
         'RECRUITER',
       ]),
-    ).resolves.toMatchObject({
-      role: 'RECRUITER',
-    });
-  });
-
-  it('should reject an unauthorized membership role', async () => {
-    const service = createService({
-      id: 'membership-id',
-
-      role: 'REVIEWER',
-
-      status: 'ACTIVE',
-
-      company: {
-        id: 'company-id',
-      },
-    });
-
-    await expect(
-      service.requireActiveMembership('user-id', 'company-id', [
-        'OWNER',
-        'ADMIN',
-      ]),
     ).rejects.toThrow(ForbiddenException);
   });
 
-  it('should reject an unknown database role', async () => {
-    const service = createService({
-      id: 'membership-id',
-
-      role: 'SUPER_OWNER',
-
-      status: 'ACTIVE',
-
-      company: {
-        id: 'company-id',
-      },
-    });
-
+  it('rejects an unknown stored company role', async () => {
     await expect(
-      service.requireActiveMembership('user-id', 'company-id'),
+      createService({
+        status: 'ACTIVE',
+        memberships: [{ ...owner, role: 'UNKNOWN' }],
+      }).requireCompanyAccess(recruiter, 'Company00001'),
     ).rejects.toThrow(InternalServerErrorException);
   });
 });

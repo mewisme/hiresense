@@ -7,6 +7,7 @@ import {
 
 import type { Prisma } from '../../generated/prisma/client';
 import { Prisma as PrismaNamespace } from '../../generated/prisma/client';
+import { getAccessibleWorkspaces } from '../auth/utils/role.util';
 
 import { UsersRepository } from './repositories/users.repository';
 
@@ -98,16 +99,32 @@ export class UsersService {
     return this.usersRepository.markEmailVerified(id, tx);
   }
 
-  updateAvatar(id: bigint, avatarFileObjectId: bigint, avatarUrl: string) {
-    return this.usersRepository.updateAvatar(id, avatarFileObjectId, avatarUrl);
+  lockAvatarOwnerById(id: bigint, tx: Prisma.TransactionClient) {
+    return this.usersRepository.lockAvatarOwnerById(id, tx);
+  }
+
+  updateAvatar(
+    id: bigint,
+    avatarFileObjectId: bigint,
+    avatarUrl: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    return this.usersRepository.updateAvatar(
+      id,
+      avatarFileObjectId,
+      avatarUrl,
+      tx,
+    );
   }
 
   toPublicIdentity(user: UserWithRoles) {
+    const roles = user.userRoles.map(({ role }) => role.code);
     return {
       id: user.publicId,
       email: user.email,
       avatarUrl: user.avatarUrl,
-      roles: user.userRoles.map(({ role }) => role.code),
+      roles,
+      workspaces: getAccessibleWorkspaces(roles),
     };
   }
 }

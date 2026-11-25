@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { createRedisConnectionOptions } from '../../../infrastructure/queue/queue.connection';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 
@@ -40,11 +41,7 @@ export class EmailVerificationRateLimitService implements OnModuleDestroy {
       config.getOrThrow<string>('app.environment') === 'production';
     this.redis = this.enabled
       ? new Redis({
-          host: config.getOrThrow<string>('queue.host'),
-          port: config.getOrThrow<number>('queue.port'),
-          username: config.get<string>('queue.username'),
-          password: config.get<string>('queue.password'),
-          db: config.getOrThrow<number>('queue.database'),
+          ...createRedisConnectionOptions(config),
           lazyConnect: true,
           maxRetriesPerRequest: 1,
         })

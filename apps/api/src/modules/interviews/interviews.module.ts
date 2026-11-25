@@ -1,17 +1,28 @@
 import { Module } from '@nestjs/common';
+import { RealtimeCoreModule } from '../../infrastructure/realtime/realtime-core.module';
 import { AuthModule } from '../auth/auth.module';
-import { CompaniesModule } from '../companies/companies.module';
+import { CompanyAccessModule } from '../companies/company-access.module';
+import { NotificationsCoreModule } from '../notifications/notifications.module';
 import { CandidateApplicationActivityController } from './candidate-application-activity.controller';
+import { CandidateInterviewCalendarController } from './candidate-interview-calendar.controller';
 import { CandidateInterviewsController } from './candidate-interviews.controller';
 import { InterviewsRepository } from './interviews.repository';
 import { InterviewsService } from './interviews.service';
+import { RecruiterInterviewCalendarController } from './recruiter-interview-calendar.controller';
 import { RecruiterInterviewsController } from './recruiter-interviews.controller';
 import { RecruiterApplicationActivityController } from './recruiter-application-activity.controller';
 
 @Module({
-  imports: [AuthModule, CompaniesModule],
+  imports: [
+    AuthModule,
+    CompanyAccessModule,
+    NotificationsCoreModule,
+    RealtimeCoreModule,
+  ],
   controllers: [
     RecruiterInterviewsController,
+    RecruiterInterviewCalendarController,
+    CandidateInterviewCalendarController,
     CandidateInterviewsController,
     RecruiterApplicationActivityController,
     CandidateApplicationActivityController,

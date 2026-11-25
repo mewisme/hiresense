@@ -16,12 +16,12 @@ export function resolveAuthConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ) {
   const accessTokenSecret = validateJwtSecret(
-    environment.JWT_ACCESS_SECRET,
-    'JWT_ACCESS_SECRET',
+    environment.API_AUTH_JWT_ACCESS_SECRET,
+    'API_AUTH_JWT_ACCESS_SECRET',
   );
   const refreshTokenSecret = validateJwtSecret(
-    environment.JWT_REFRESH_SECRET,
-    'JWT_REFRESH_SECRET',
+    environment.API_AUTH_JWT_REFRESH_SECRET,
+    'API_AUTH_JWT_REFRESH_SECRET',
   );
   if (accessTokenSecret === refreshTokenSecret)
     throw new Error('JWT access and refresh secrets must be different');
@@ -30,9 +30,9 @@ export function resolveAuthConfig(
     auth: {
       accessTokenSecret,
       refreshTokenSecret,
-      accessTokenTtl: environment.JWT_ACCESS_TTL ?? '15m',
+      accessTokenTtl: environment.API_AUTH_JWT_ACCESS_TTL ?? '15m',
       refreshTokenTtl:
-        environment.JWT_REFRESH_TTL ??
+        environment.API_AUTH_JWT_REFRESH_TTL ??
         (environment.NODE_ENV === 'production' ? '30d' : '365d'),
     },
   };

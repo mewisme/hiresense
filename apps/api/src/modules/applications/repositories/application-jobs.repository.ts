@@ -6,6 +6,7 @@ type DbClient = PrismaService | Prisma.TransactionClient;
 
 export interface PublishedApplicationJob {
   id: bigint;
+  companyId: bigint;
   currentPublishedVersionId: bigint;
 }
 
@@ -44,7 +45,7 @@ export class ApplicationJobsRepository {
   ): Promise<PublishedApplicationJob | null> {
     const rows = await db.$queryRaw<PublishedApplicationJob[]>(
       Prisma.sql`
-        SELECT j.id, j.current_published_version_id AS "currentPublishedVersionId"
+        SELECT j.id, j.company_id AS "companyId", j.current_published_version_id AS "currentPublishedVersionId"
         FROM jobs j
         JOIN companies c ON c.id = j.company_id
         JOIN job_versions jv ON jv.id = j.current_published_version_id

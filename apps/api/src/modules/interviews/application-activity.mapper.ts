@@ -19,7 +19,7 @@ export function toRecruiterApplicationActivity(
 ) {
   return sortActivity([
     ...stages.map((event) => ({
-      id: `stage:${event.id.toString()}`,
+      id: `stage:${event.publicId}`,
       kind: 'STAGE' as const,
       eventType: 'STAGE_CHANGED' as const,
       occurredAt: event.createdAt,
@@ -44,7 +44,9 @@ export function toRecruiterApplicationActivity(
       note: event.note,
     })),
     ...interviews.map((event) => ({
-      id: `interview:${event.id.toString()}`,
+      id: event.publicId
+        ? `interview:${event.publicId}`
+        : `interview:${event.interview.publicId}-${event.createdAt.toISOString()}`,
       kind: 'INTERVIEW' as const,
       eventType: `INTERVIEW_${event.eventType}`,
       occurredAt: event.createdAt,
@@ -68,7 +70,7 @@ export function toCandidateApplicationActivity(
 ) {
   return sortActivity([
     ...stages.map((event) => ({
-      id: `stage:${event.id.toString()}`,
+      id: `stage:${event.publicId}`,
       kind: 'STAGE' as const,
       eventType: 'STAGE_CHANGED' as const,
       occurredAt: event.createdAt,
@@ -87,9 +89,13 @@ export function toCandidateApplicationActivity(
         },
       },
       interview: null,
+      // Recruiter notes stay private except the reason given for a rejection.
+      note: event.toStage.code === 'REJECTED' ? event.note : null,
     })),
     ...interviews.map((event) => ({
-      id: `interview:${event.id.toString()}`,
+      id: event.publicId
+        ? `interview:${event.publicId}`
+        : `interview:${event.interview.publicId}-${event.createdAt.toISOString()}`,
       kind: 'INTERVIEW' as const,
       eventType: `INTERVIEW_${event.eventType}`,
       occurredAt: event.createdAt,

@@ -18,6 +18,23 @@ export type InterviewWithEvents = Prisma.InterviewGetPayload<{
   include: typeof interviewInclude;
 }>;
 
+export const interviewCalendarInclude = {
+  application: {
+    select: {
+      publicId: true,
+      jobVersion: { select: { title: true } },
+      candidateProfile: { select: { fullName: true } },
+    },
+  },
+  interviewer: { select: { publicId: true } },
+} satisfies Prisma.InterviewInclude;
+
+export type InterviewCalendarRecord = Prisma.InterviewGetPayload<{
+  include: typeof interviewCalendarInclude;
+}>;
+
+export const INTERVIEW_CALENDAR_LIMIT = 500;
+
 @Injectable()
 export class InterviewsRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -57,6 +74,42 @@ export class InterviewsRepository {
     });
   }
 
+  listForCompanyRange(
+    companyId: bigint,
+    from: Date,
+    to: Date,
+    db: DbClient = this.prisma,
+  ) {
+    return db.interview.findMany({
+      where: {
+        startsAt: { lt: to },
+        endsAt: { gt: from },
+        application: { job: { companyId } },
+      },
+      include: interviewCalendarInclude,
+      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+      take: INTERVIEW_CALENDAR_LIMIT,
+    });
+  }
+
+  listForCandidateRange(
+    userId: bigint,
+    from: Date,
+    to: Date,
+    db: DbClient = this.prisma,
+  ) {
+    return db.interview.findMany({
+      where: {
+        startsAt: { lt: to },
+        endsAt: { gt: from },
+        application: { candidateProfile: { userId } },
+      },
+      include: interviewCalendarInclude,
+      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+      take: INTERVIEW_CALENDAR_LIMIT,
+    });
+  }
+
   listRecruiterStageActivity(
     applicationId: bigint,
     db: DbClient = this.prisma,
@@ -69,6 +122,7 @@ export class InterviewsRepository {
         changedBy: { select: { publicId: true, email: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 100,
     });
   }
 
@@ -79,12 +133,14 @@ export class InterviewsRepository {
     return db.applicationStageHistory.findMany({
       where: { applicationId },
       select: {
-        id: true,
+        publicId: true,
         createdAt: true,
+        note: true,
         fromStage: { select: { publicId: true, code: true, name: true } },
         toStage: { select: { publicId: true, code: true, name: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 100,
     });
   }
 
@@ -96,6 +152,8 @@ export class InterviewsRepository {
       where: { interview: { applicationId } },
       select: {
         id: true,
+        publicId: true,
+        scheduleRevision: true,
         eventType: true,
         startsAt: true,
         endsAt: true,
@@ -106,6 +164,7 @@ export class InterviewsRepository {
         actor: { select: { publicId: true, email: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 100,
     });
   }
 
@@ -117,6 +176,8 @@ export class InterviewsRepository {
       where: { interview: { applicationId } },
       select: {
         id: true,
+        publicId: true,
+        scheduleRevision: true,
         eventType: true,
         startsAt: true,
         endsAt: true,
@@ -125,6 +186,7 @@ export class InterviewsRepository {
         interview: { select: { publicId: true, status: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 100,
     });
   }
 
@@ -170,6 +232,68 @@ export class InterviewsRepository {
     return rows.length > 0;
   }
 
+  async lockApplicationById(
+    applicationId: bigint,
+    db: Prisma.TransactionClient,
+  ) {
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
+      Prisma.sql`SELECT id FROM applications WHERE id = ${applicationId} FOR UPDATE`,
+    );
+    return rows.length > 0;
+  }
+
+  async lockInterviewById(interviewId: bigint, db: Prisma.TransactionClient) {
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>(
+      Prisma.sql`SELECT id FROM interviews WHERE id = ${interviewId} FOR UPDATE`,
+    );
+    return rows.length > 0;
+  }
+
+  findCandidateInterviewForConfirmation(
+    applicationPublicId: string,
+    interviewPublicId: string,
+    userId: bigint,
+    db: DbClient = this.prisma,
+  ) {
+    return db.interview.findFirst({
+      where: {
+        publicId: interviewPublicId,
+        application: {
+          publicId: applicationPublicId,
+          candidateProfile: { userId },
+        },
+      },
+      include: {
+        ...interviewInclude,
+        application: {
+          select: {
+            id: true,
+            publicId: true,
+            withdrawnAt: true,
+            currentStage: { select: { isTerminal: true } },
+          },
+        },
+      },
+    });
+  }
+
+  confirmCandidate(
+    interviewId: bigint,
+    scheduleRevision: number,
+    confirmedAt: Date,
+    db: DbClient = this.prisma,
+  ) {
+    return db.interview.update({
+      where: { id: interviewId },
+      data: {
+        candidateConfirmedRevision: scheduleRevision,
+        candidateConfirmedAt: confirmedAt,
+        updatedAt: confirmedAt,
+      },
+      include: interviewInclude,
+    });
+  }
+
   create(
     applicationId: bigint,
     userId: bigint,
@@ -199,14 +323,28 @@ export class InterviewsRepository {
   ) {
     return db.interview.update({
       where: { id: interviewId },
-      data: { startsAt, endsAt, timezone, updatedAt: new Date() },
+      data: {
+        startsAt,
+        endsAt,
+        timezone,
+        scheduleRevision: { increment: 1 },
+        candidateConfirmedRevision: null,
+        candidateConfirmedAt: null,
+        updatedAt: new Date(),
+      },
     });
   }
 
   cancel(interviewId: bigint, cancelledAt: Date, db: DbClient = this.prisma) {
     return db.interview.update({
       where: { id: interviewId },
-      data: { status: 'CANCELLED', cancelledAt, updatedAt: cancelledAt },
+      data: {
+        status: 'CANCELLED',
+        cancelledAt,
+        candidateConfirmedRevision: null,
+        candidateConfirmedAt: null,
+        updatedAt: cancelledAt,
+      },
     });
   }
 
@@ -214,7 +352,8 @@ export class InterviewsRepository {
     input: {
       interviewId: bigint;
       actorUserId: bigint;
-      eventType: 'SCHEDULED' | 'RESCHEDULED' | 'CANCELLED';
+      eventType: 'SCHEDULED' | 'RESCHEDULED' | 'CANCELLED' | 'CONFIRMED';
+      scheduleRevision?: number | null;
       startsAt?: Date;
       endsAt?: Date;
       timezone?: string;

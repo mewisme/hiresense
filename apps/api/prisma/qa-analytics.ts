@@ -1,12 +1,14 @@
-import 'dotenv/config';
+import { resolveDatabaseUrl } from '../src/config/database.config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client';
+import { MATCHING_HYBRID_PIPELINE_CODE } from '../src/modules/matching/constants/matching.constants';
 
 const ERROR_CODE = 'QA_ANALYTICS_FAILURE';
 
 async function main() {
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) throw new Error('DATABASE_URL is required');
+  const connectionString = resolveDatabaseUrl();
+  if (!connectionString)
+    throw new Error('DATABASE_URL or BACKEND_DATABASE_* is required');
   const prisma = new PrismaClient({
     adapter: new PrismaPg({ connectionString }),
   });
@@ -40,10 +42,10 @@ async function main() {
     });
     const [matchingPipeline, jobPipeline] = await Promise.all([
       prisma.aiPipelineVersion.findUniqueOrThrow({
-        where: { code: 'matching-hybrid-v2' },
+        where: { code: MATCHING_HYBRID_PIPELINE_CODE },
       }),
       prisma.aiPipelineVersion.findUniqueOrThrow({
-        where: { code: 'job-intelligence-v1.0' },
+        where: { code: 'job-intelligence-v1.1' },
       }),
     ]);
     const currentMatchRun = application.currentMatchRunId
@@ -58,6 +60,10 @@ async function main() {
     });
 
     await prisma.$transaction(async (tx) => {
+      await tx.application.update({
+        where: { id: application.id },
+        data: { appliedAt: new Date() },
+      });
       if (currentMatchRun) {
         await tx.matchSkillResult.updateMany({
           where: {

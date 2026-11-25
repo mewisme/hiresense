@@ -18,6 +18,8 @@ export class SavedJobsRepository {
     return db.savedJob.findMany({
       where: { candidateProfileId },
       orderBy: [{ savedAt: 'desc' }, { id: 'desc' }],
+      // Bound the fan-out: each row triggers a detail query in the service.
+      take: 200,
       select: { savedAt: true, job: { select: { publicId: true } } },
     });
   }

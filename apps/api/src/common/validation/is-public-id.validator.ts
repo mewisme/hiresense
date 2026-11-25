@@ -11,14 +11,16 @@ export function isPublicId(value: unknown): value is string {
 }
 
 export function IsPublicId(
-  validationOptions?: ValidationOptions,
+  validationOptions?: ValidationOptions | 'each',
 ): PropertyDecorator {
+  const options: ValidationOptions | undefined =
+    validationOptions === 'each' ? { each: true } : validationOptions;
   return (target, propertyKey) => {
     registerDecorator({
       name: 'isPublicId',
       target: target.constructor,
       propertyName: propertyKey.toString(),
-      options: validationOptions,
+      options,
       validator: {
         validate(value: unknown): boolean {
           return isPublicId(value);

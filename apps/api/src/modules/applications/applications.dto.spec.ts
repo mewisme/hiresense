@@ -90,6 +90,21 @@ describe('Application DTOs', () => {
     expect((await validate(dto)).length).toBe(2);
   });
 
+  it('accepts minScore and rejects out-of-range minScore', async () => {
+    const ok = plainToInstance(RecruiterApplicationsQueryDto, {
+      minScore: '70',
+    });
+    expect(await validate(ok)).toHaveLength(0);
+    expect(ok.minScore).toBe(70);
+    const empty = plainToInstance(RecruiterApplicationsQueryDto, {});
+    expect(await validate(empty)).toHaveLength(0);
+    expect(empty.minScore).toBeUndefined();
+    const bad = plainToInstance(RecruiterApplicationsQueryDto, {
+      minScore: '101',
+    });
+    expect((await validate(bad)).length).toBeGreaterThan(0);
+  });
+
   it('trims stage change note', async () => {
     const dto = plainToInstance(ChangeApplicationStageDto, {
       stageId: PUBLIC_ID,

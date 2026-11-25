@@ -7,21 +7,51 @@ import {
 } from '@nestjs/common';
 import { describe, expect, it, jest } from '@jest/globals';
 import { Readable } from 'node:stream';
+import type { DomainRealtimePublisher } from '../../infrastructure/realtime/domain-realtime.publisher';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
+import {
+  CompanyAccessService,
+  type CompanyActor,
+} from '../companies/company-access.service';
+import { CompaniesRepository } from '../companies/repositories/companies.repository';
+import { ApplicationMatchingService } from '../matching/application-matching.service';
+import { MatchingService } from '../matching/matching.service';
+import { MatchingController } from '../matching/matching.controller';
+import type { ApplicationMatchRunsRepository } from '../matching/repositories/application-match-runs.repository';
 import { FileStorageService } from '../files/file-storage.service';
+import { AuditService } from '../audit/audit.service';
+import type { ResumeParseProfilesRepository } from '../resume-profiles/repositories/resume-parse-profiles.repository';
+import type { ResumeProfileReaderService } from '../resume-profiles/resume-profile-reader.service';
 import { ApplicationsService } from './applications.service';
 import { ApplicationCandidatesRepository } from './repositories/application-candidates.repository';
-import { ApplicationCompanyMembershipsRepository } from './repositories/application-company-memberships.repository';
 import { ApplicationJobsRepository } from './repositories/application-jobs.repository';
 import { ApplicationStageHistoryRepository } from './repositories/application-stage-history.repository';
 import { ApplicationsRepository } from './repositories/applications.repository';
 import { RecruitmentStagesRepository } from './repositories/recruitment-stages.repository';
 import type { SystemRecruitmentStageCode } from './types/recruitment-stage.type';
+import { RecruiterApplicationsQueryDto } from './dto/recruiter-applications-query.dto';
+import { CandidateApplicationsQueryDto } from './dto/application-list-query.dto';
+
+const recruiterQuery = (
+  overrides: Partial<RecruiterApplicationsQueryDto> = {},
+) => Object.assign(new RecruiterApplicationsQueryDto(), overrides);
+const candidateQuery = (
+  overrides: Partial<CandidateApplicationsQueryDto> = {},
+) => Object.assign(new CandidateApplicationsQueryDto(), overrides);
 
 const NOW = new Date('2026-08-18T00:00:00.000Z');
 const CANDIDATE_USER_ID = 1n;
 const RECRUITER_USER_ID = 2n;
 const REVIEWER_USER_ID = 3n;
+const RECRUITER_ACTOR: CompanyActor = {
+  id: RECRUITER_USER_ID,
+  roles: ['RECRUITER'],
+};
+const REVIEWER_ACTOR: CompanyActor = {
+  id: REVIEWER_USER_ID,
+  roles: ['RECRUITER'],
+};
+const ADMIN_ACTOR: CompanyActor = { id: 4n, roles: ['ADMIN'] };
 const COMPANY_INTERNAL_ID = 10n;
 const JOB_INTERNAL_ID = 20n;
 const JOB_VERSION_INTERNAL_ID = 21n;
@@ -29,6 +59,7 @@ const CANDIDATE_PROFILE_INTERNAL_ID = 30n;
 const RESUME_VERSION_INTERNAL_ID = 40n;
 const APPLICATION_INTERNAL_ID = 50n;
 const FILE_OBJECT_INTERNAL_ID = 60n;
+const PARSE_RUN_INTERNAL_ID = 90n;
 
 interface MockStage {
   id: bigint;
@@ -63,12 +94,6 @@ interface MockApplication {
 
 interface MockApplicationWithStage extends MockApplication {
   currentStage: MockStage;
-}
-
-interface MockMembership {
-  role: string;
-  status: string;
-  company: { id: bigint };
 }
 
 function stage(
@@ -137,6 +162,64 @@ function applicationWithStage(
   };
 }
 
+function storedProfile() {
+  const span = { text: 'x', start: 0, end: 1, page: 1 };
+  return {
+    schemaVersion: 'profile-1',
+    detectedLanguage: 'en',
+    personal: {
+      fullName: { value: 'Nguyen Van A', evidence: span },
+      headline: null,
+      emails: [],
+      phones: [],
+      address: null,
+      links: [],
+    },
+    sensitive: {
+      dateOfBirth: { value: '01/01/1990', evidence: span },
+      gender: null,
+      maritalStatus: null,
+      nationality: null,
+    },
+    summary: null,
+    experiences: [],
+    educations: [],
+    projects: [],
+    certifications: [],
+    languages: [],
+    skills: { listed: [], recognized: [] },
+    additional: [
+      { code: 'awards', heading: null, items: [] },
+      {
+        code: 'references',
+        heading: null,
+        items: [{ text: 'Ref', rawDateRange: null, evidence: span }],
+      },
+    ],
+    sections: [],
+    derived: {
+      referenceDate: '2026-08-01',
+      totalExperienceMonthsSummed: 0,
+      totalExperienceMonthsUnique: 0,
+      hasOverlappingExperiences: false,
+      careerGaps: [],
+      highestDegreeLevel: null,
+      earliestExperienceStart: null,
+      latestExperienceEnd: null,
+    },
+    quality: {
+      extractionPath: 'llm',
+      warnings: [],
+      dropped: {
+        experiences: 0,
+        educations: 0,
+        projects: 0,
+        certifications: 0,
+      },
+    },
+  };
+}
+
 function createMocks() {
   const tx = { id: 'tx' };
   const transaction =
@@ -151,11 +234,10 @@ function createMocks() {
   const lockOwnedResumeVersion = jest.fn(
     async () => RESUME_VERSION_INTERNAL_ID as bigint | null,
   );
-  const findMembership = jest.fn<() => Promise<MockMembership | null>>();
-  findMembership.mockImplementation(async () => ({
-    role: 'RECRUITER',
+  const findForAccess = jest.fn(async () => ({
+    id: COMPANY_INTERNAL_ID,
     status: 'ACTIVE',
-    company: { id: COMPANY_INTERNAL_ID },
+    memberships: [{ role: 'RECRUITER', status: 'ACTIVE' }],
   }));
 
   const lockPublishedByPublicId = jest.fn();
@@ -181,7 +263,25 @@ function createMocks() {
 
   const findByJobAndCandidate = jest.fn();
   const createApplication = jest.fn();
-  const findByCandidateProfileId = jest.fn();
+  const attachLatestAssessmentRun = jest.fn(async () => undefined);
+  const findSelectedJob = jest.fn(async () => ({
+    company: { publicId: 'company-1' },
+  }));
+  const findSelectedApplication = jest.fn(async () => ({
+    id: APPLICATION_INTERNAL_ID,
+    job: { company: { publicId: 'company-1' } },
+  }));
+  const summarizeApplications = jest.fn(async () => ({
+    all: 41,
+    unseen: 20,
+    applied: 25,
+    inProgress: 15,
+    stale: 10,
+  }));
+  const markViewed = jest.fn(async () => ({
+    firstViewedAt: NOW,
+    lastViewedAt: NOW,
+  }));
   const findCandidateOwnedByPublicIdWithDetail = jest.fn();
   const lockCandidateOwnedByPublicId = jest.fn();
   const findCandidateOwnedByPublicIdWithStage = jest.fn();
@@ -196,7 +296,6 @@ function createMocks() {
 
   findByJobAndCandidate.mockImplementation(async () => null);
   createApplication.mockImplementation(async () => application());
-  findByCandidateProfileId.mockImplementation(async () => [application()]);
   findCandidateOwnedByPublicIdWithDetail.mockImplementation(async () =>
     application(),
   );
@@ -233,6 +332,47 @@ function createMocks() {
     },
   }));
 
+  const APPLIED_AT = new Date('2026-08-10T00:00:00.000Z');
+  const findRecruiterProfileTarget = jest.fn<
+    () => Promise<{
+      id: bigint;
+      publicId: string;
+      appliedAt: Date;
+      resumeParseRunId: bigint | null;
+      resumeVersionId: bigint;
+      resumeVersion: { publicId: string };
+    } | null>
+  >(async () => ({
+    id: APPLICATION_INTERNAL_ID,
+    publicId: 'application-1',
+    appliedAt: APPLIED_AT,
+    resumeParseRunId: PARSE_RUN_INTERNAL_ID,
+    resumeVersionId: RESUME_VERSION_INTERNAL_ID,
+    resumeVersion: { publicId: 'resume-version-1' },
+  }));
+  const findLatestSucceededParseRunId = jest.fn(
+    async () => PARSE_RUN_INTERNAL_ID as bigint | null,
+  );
+  const recordAudit = jest.fn(async () => ({}));
+  const findProfilePointerByParseRunId = jest.fn(
+    async () =>
+      ({
+        id: 80n,
+        profileFileObjectId: 81n,
+        sha256: 'a'.repeat(64),
+      }) as { id: bigint; profileFileObjectId: bigint; sha256: string } | null,
+  );
+  const findLatestProfilePointerByVersion = jest.fn<
+    (resumeVersionId: bigint) => Promise<{
+      id: bigint;
+      profileFileObjectId: bigint;
+      sha256: string;
+    } | null>
+  >(async () => null);
+  const readResumeProfile = jest.fn<(...args: unknown[]) => Promise<unknown>>(
+    async () => ({ profile: storedProfile(), corrected: false }),
+  );
+
   const findActiveSystemByCode = jest.fn();
   const findActiveSystemByPublicId = jest.fn();
   const findActiveSystem = jest.fn();
@@ -263,17 +403,26 @@ function createMocks() {
     sha256: 'sha256',
   }));
 
-  const prisma = { $transaction: transaction } as unknown as PrismaService;
+  const prisma = {
+    $transaction: transaction,
+    job: { findFirst: findSelectedJob },
+    application: { findFirst: findSelectedApplication },
+  } as unknown as PrismaService;
   const fileStorageService = {
     open: openFile,
   } as unknown as FileStorageService;
   const applicationCandidatesRepository = {
     findProfileByUserId,
     lockOwnedResumeVersion,
+    findLatestSucceededParseRunId,
   } as unknown as ApplicationCandidatesRepository;
-  const applicationCompanyMembershipsRepository = {
-    findByCompanyPublicIdAndUser: findMembership,
-  } as unknown as ApplicationCompanyMembershipsRepository;
+  const companyAccessService = new CompanyAccessService({
+    findForAccess,
+  } as unknown as CompaniesRepository);
+  const requireCompanyAccess = jest.spyOn(
+    companyAccessService,
+    'requireCompanyAccess',
+  );
   const applicationJobsRepository = {
     lockPublishedByPublicId,
     findCompanyJobByPublicId,
@@ -281,7 +430,9 @@ function createMocks() {
   const applicationsRepository = {
     findByJobAndCandidate,
     create: createApplication,
-    findByCandidateProfileId,
+    attachLatestAssessmentRun,
+    summarizeApplications,
+    markViewed,
     findCandidateOwnedByPublicIdWithDetail,
     lockCandidateOwnedByPublicId,
     findCandidateOwnedByPublicIdWithStage,
@@ -293,6 +444,7 @@ function createMocks() {
     findRecruiterOwnedByPublicIdWithStage,
     updateCurrentStage,
     findRecruiterResumeTarget,
+    findRecruiterProfileTarget,
   } as unknown as ApplicationsRepository;
   const recruitmentStagesRepository = {
     findActiveSystemByCode,
@@ -306,15 +458,32 @@ function createMocks() {
     findByApplicationId: findRecruiterHistory,
   } as unknown as ApplicationStageHistoryRepository;
 
+  const enqueue = jest.fn(async () => null);
+  const realtime = {
+    applicationChanged: jest.fn(async () => undefined),
+    publish: jest.fn(async () => undefined),
+  };
+  const applicationMatchingService = {
+    enqueue,
+  } as unknown as ApplicationMatchingService;
+
   const service = new ApplicationsService(
     prisma,
     fileStorageService,
-    applicationCompanyMembershipsRepository,
+    companyAccessService,
     applicationsRepository,
     recruitmentStagesRepository,
     applicationStageHistoryRepository,
     applicationCandidatesRepository,
     applicationJobsRepository,
+    { record: recordAudit } as unknown as AuditService,
+    {
+      findByParseRunId: findProfilePointerByParseRunId,
+      findLatestByResumeVersionId: findLatestProfilePointerByVersion,
+    } as unknown as ResumeParseProfilesRepository,
+    { read: readResumeProfile } as unknown as ResumeProfileReaderService,
+    realtime as unknown as DomainRealtimePublisher,
+    applicationMatchingService,
   );
 
   return {
@@ -324,12 +493,17 @@ function createMocks() {
       transaction,
       findProfileByUserId,
       lockOwnedResumeVersion,
-      findMembership,
+      requireCompanyAccess,
+      findForAccess,
       lockPublishedByPublicId,
       findCompanyJobByPublicId,
       findByJobAndCandidate,
+      attachLatestAssessmentRun,
       createApplication,
-      findByCandidateProfileId,
+      summarizeApplications,
+      markViewed,
+      findSelectedJob,
+      findSelectedApplication,
       findCandidateOwnedByPublicIdWithDetail,
       lockCandidateOwnedByPublicId,
       findCandidateOwnedByPublicIdWithStage,
@@ -341,6 +515,12 @@ function createMocks() {
       findRecruiterOwnedByPublicIdWithStage,
       updateCurrentStage,
       findRecruiterResumeTarget,
+      findRecruiterProfileTarget,
+      findLatestSucceededParseRunId,
+      recordAudit,
+      findProfilePointerByParseRunId,
+      findLatestProfilePointerByVersion,
+      readResumeProfile,
       findActiveSystemByCode,
       findActiveSystemByPublicId,
       findActiveSystem,
@@ -349,6 +529,8 @@ function createMocks() {
       findCandidateHistory,
       findRecruiterHistory,
       openFile,
+      enqueue,
+      realtime,
     },
   };
 }
@@ -373,6 +555,7 @@ describe('ApplicationsService - candidate apply', () => {
         jobVersionId: JOB_VERSION_INTERNAL_ID,
         candidateProfileId: CANDIDATE_PROFILE_INTERNAL_ID,
         resumeVersionId: RESUME_VERSION_INTERNAL_ID,
+        resumeParseRunId: PARSE_RUN_INTERNAL_ID,
         currentStageId: stage('APPLIED').id,
         source: 'DIRECT',
         coverLetter: 'Hello',
@@ -390,6 +573,37 @@ describe('ApplicationsService - candidate apply', () => {
       tx,
     );
     expect(result.application.jobVersionId).toBe(JOB_VERSION_INTERNAL_ID);
+    expect(mocks.realtime.applicationChanged.mock.calls).toEqual([
+      ['application-1', 'applications'],
+      ['application-1', 'activity'],
+    ]);
+    expect(mocks.enqueue).toHaveBeenCalledWith(
+      {
+        id: APPLICATION_INTERNAL_ID,
+        jobVersionId: JOB_VERSION_INTERNAL_ID,
+        resumeVersionId: RESUME_VERSION_INTERNAL_ID,
+      },
+      'hybrid',
+    );
+  });
+
+  it('attaches the newest pair assessment of the exact pin inside the apply transaction', async () => {
+    const { tx, service, mocks } = createMocks();
+    await service.apply('job-1', CANDIDATE_USER_ID, {
+      resumeVersionId: 'resume-version-1',
+    });
+    expect(mocks.attachLatestAssessmentRun).toHaveBeenCalledTimes(1);
+    const [application, db] = mocks.attachLatestAssessmentRun.mock
+      .calls[0] as unknown as [Record<string, unknown>, unknown];
+    expect(db).toBe(tx);
+    expect(application).toMatchObject({
+      id: APPLICATION_INTERNAL_ID,
+      jobVersionId: JOB_VERSION_INTERNAL_ID,
+    });
+    // Never waits for an assessment: it is a single pointer update.
+    expect(mocks.createApplication.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.attachLatestAssessmentRun.mock.invocationCallOrder[0] as number,
+    );
   });
 
   it('rejects apply when CandidateProfile does not exist', async () => {
@@ -440,6 +654,37 @@ describe('ApplicationsService - candidate apply', () => {
     expect(mocks.createApplication).not.toHaveBeenCalled();
   });
 
+  it('hints only after the apply transaction commits and never on rollback', async () => {
+    const held = createMocks();
+    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+    held.mocks.transaction.mockImplementation(async (callback) => {
+      const value = await callback(held.tx);
+      await gate;
+      return value;
+    });
+    const applying = held.service.apply('job-1', CANDIDATE_USER_ID, {
+      resumeVersionId: 'resume-version-1',
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(held.mocks.createApplication).toHaveBeenCalled();
+    expect(held.mocks.realtime.applicationChanged).not.toHaveBeenCalled();
+    release();
+    await applying;
+    expect(held.mocks.realtime.applicationChanged).toHaveBeenCalledTimes(2);
+
+    const rolledBack = createMocks();
+    rolledBack.mocks.transaction.mockImplementation(async (callback) => {
+      await callback(rolledBack.tx);
+      throw new Error('commit failed');
+    });
+    await expect(
+      rolledBack.service.apply('job-1', CANDIDATE_USER_ID, {
+        resumeVersionId: 'resume-version-1',
+      }),
+    ).rejects.toThrow('commit failed');
+    expect(rolledBack.mocks.realtime.applicationChanged).not.toHaveBeenCalled();
+  });
+
   it('maps concurrent P2002 duplicate protection to ConflictException', async () => {
     const { service, mocks } = createMocks();
     mocks.createApplication.mockImplementation(async () => {
@@ -468,12 +713,24 @@ describe('ApplicationsService - candidate apply', () => {
 describe('ApplicationsService - candidate applications', () => {
   it('lists only applications of current CandidateProfile', async () => {
     const { service, mocks } = createMocks();
-    const result = await service.listMine(CANDIDATE_USER_ID);
-
-    expect(mocks.findByCandidateProfileId).toHaveBeenCalledWith(
-      CANDIDATE_PROFILE_INTERNAL_ID,
+    const result = await service.listMine(CANDIDATE_USER_ID, candidateQuery());
+    expect(mocks.findRecruiterApplications).toHaveBeenCalledWith(
+      expect.objectContaining({
+        candidateProfileId: CANDIDATE_PROFILE_INTERNAL_ID,
+        actor: { id: CANDIDATE_USER_ID, roles: [] },
+        take: 20,
+        skip: 0,
+        sortBy: 'APPLIED_AT',
+      }),
     );
-    expect(result).toHaveLength(1);
+    expect(result.summary).toEqual({
+      all: 41,
+      unseen: null,
+      applied: 25,
+      inProgress: 15,
+      stale: 10,
+    });
+    expect(result.pagination.total).toBe(0);
   });
 
   it('returns 404 when candidate accesses application outside ownership scope', async () => {
@@ -530,7 +787,20 @@ describe('ApplicationsService - withdraw', () => {
       tx,
     );
     expect(result.currentStage.code).toBe('WITHDRAWN');
+    expect(mocks.realtime.applicationChanged.mock.calls).toEqual([
+      ['application-1', 'applications'],
+      ['application-1', 'activity'],
+    ]);
     expect(result.application.withdrawnAt).toBeInstanceOf(Date);
+  });
+
+  it('does not hint when the withdrawal is rejected', async () => {
+    const { service, mocks } = createMocks();
+    mocks.lockCandidateOwnedByPublicId.mockImplementation(async () => false);
+    await expect(
+      service.withdraw('application-1', CANDIDATE_USER_ID),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(mocks.realtime.applicationChanged).not.toHaveBeenCalled();
   });
 
   it('returns 404 when candidate does not own application', async () => {
@@ -583,48 +853,46 @@ describe('ApplicationsService - withdraw', () => {
 });
 
 describe('ApplicationsService - recruiter read', () => {
-  it('rejects recruiter without ACTIVE company membership', async () => {
+  it('rejects selected company without ACTIVE membership', async () => {
     const { service, mocks } = createMocks();
-    mocks.findMembership.mockImplementation(async () => null);
-
-    await expect(
-      service.listForRecruiter('company-1', 'job-1', RECRUITER_USER_ID, {
-        page: 1,
-        limit: 20,
-      }),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-    expect(mocks.findCompanyJobByPublicId).not.toHaveBeenCalled();
-  });
-
-  it('returns 404 when requested Job does not belong to company', async () => {
-    const { service, mocks } = createMocks();
-    mocks.findCompanyJobByPublicId.mockImplementation(async () => null);
-
+    mocks.findForAccess.mockResolvedValueOnce({
+      id: COMPANY_INTERNAL_ID,
+      status: 'ACTIVE',
+      memberships: [],
+    });
     await expect(
       service.listForRecruiter(
-        'company-1',
-        'job-company-2',
-        RECRUITER_USER_ID,
-        {
-          page: 1,
-          limit: 20,
-        },
+        RECRUITER_ACTOR,
+        recruiterQuery({ companyIds: ['company-1'] }),
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(mocks.findRecruiterApplications).not.toHaveBeenCalled();
+  });
+
+  it('does not silently broaden missing or inaccessible job selections', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findCompanyJobByPublicId.mockImplementation(async () => null);
+    await expect(
+      service.listForRecruiter(
+        RECRUITER_ACTOR,
+        recruiterQuery({ jobIds: ['job-1'] }),
       ),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(mocks.findRecruiterApplications).not.toHaveBeenCalled();
   });
 
-  it('rejects invalid stage filter', async () => {
+  it('rejects authorized jobs outside the selected companies', async () => {
     const { service, mocks } = createMocks();
-    mocks.findActiveSystemByPublicId.mockImplementation(async () => null);
-
+    mocks.findSelectedJob.mockResolvedValueOnce({
+      company: { publicId: 'company-2' },
+    });
     await expect(
-      service.listForRecruiter('company-1', 'job-1', RECRUITER_USER_ID, {
-        stageId: '0198f4e1-7c2a-7bcd-8123-123456789abc',
-        page: 1,
-        limit: 20,
-      }),
+      service.listForRecruiter(
+        RECRUITER_ACTOR,
+        recruiterQuery({ companyIds: ['company-1'], jobIds: ['job-2'] }),
+      ),
     ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mocks.findRecruiterApplications).not.toHaveBeenCalled();
   });
 
   it('lists only active system stages for recruiter workflow', async () => {
@@ -632,7 +900,7 @@ describe('ApplicationsService - recruiter read', () => {
 
     const result = await service.listStagesForRecruiter(
       'company-1',
-      RECRUITER_USER_ID,
+      RECRUITER_ACTOR,
     );
 
     expect(mocks.findActiveSystem).toHaveBeenCalledWith();
@@ -642,110 +910,144 @@ describe('ApplicationsService - recruiter read', () => {
     ]);
   });
 
-  it('returns paginated recruiter application list', async () => {
+  it('returns page totals independently from summary and passes one request clock', async () => {
     const { service, mocks } = createMocks();
     mocks.findRecruiterApplications.mockImplementation(async () => [
       application(),
     ]);
-    mocks.countRecruiterApplications.mockImplementation(async () => 41);
-
+    mocks.countRecruiterApplications.mockImplementation(async () => 21);
     const result = await service.listForRecruiter(
-      'company-1',
-      'job-1',
-      RECRUITER_USER_ID,
-      {
-        stageId: '0198f4e1-7c2a-7bcd-8123-123456789abc',
+      RECRUITER_ACTOR,
+      recruiterQuery({
         page: 2,
-        limit: 20,
-      },
+        stageCodes: ['SCREENING'],
+        viewStatus: 'UNSEEN',
+      }),
     );
-
-    expect(mocks.findRecruiterApplications).toHaveBeenCalledWith(
-      JOB_INTERNAL_ID,
-      COMPANY_INTERNAL_ID,
-      {
-        stageId: stage('SCREENING').id,
-        jobVersionId: undefined,
-        sortBy: 'APPLIED_AT',
-        sortDirection: 'desc',
-        rankingPipelineCode: 'matching-hybrid-v2',
-        skip: 20,
-        take: 20,
-      },
-    );
+    const repositoryQuery = mocks.findRecruiterApplications.mock.calls[0]![0];
+    expect(repositoryQuery).toMatchObject({
+      actor: RECRUITER_ACTOR,
+      stageCodes: ['SCREENING'],
+      viewStatus: 'UNSEEN',
+      skip: 20,
+      take: 20,
+      now: expect.any(Date),
+    });
+    expect(mocks.summarizeApplications).toHaveBeenCalledWith(repositoryQuery);
+    expect(result.summary.all).toBe(41);
     expect(result.pagination).toEqual({
       page: 2,
       limit: 20,
-      total: 41,
-      totalPages: 3,
+      total: 21,
+      totalPages: 2,
     });
+    expect(result.jobVersions).toEqual([]);
+    expect(result.ranking.enabled).toBe(false);
   });
 
-  it('requires an explicit JobVersion when ranking by match score', async () => {
-    const { service, mocks } = createMocks();
+  it.each([
+    { sortBy: 'MATCH_SCORE' as const },
+    { minScore: 0 },
+    { jobIds: ['job-1'], minScore: 10 },
+    { jobIds: ['job-1', 'job-2'], jobVersionId: 'job-version-1', minScore: 10 },
+  ])(
+    'requires exactly one job and an explicit version for score controls: %j',
+    async (query) => {
+      const { service, mocks } = createMocks();
+      await expect(
+        service.listForRecruiter(RECRUITER_ACTOR, recruiterQuery(query)),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(mocks.findRecruiterApplications).not.toHaveBeenCalled();
+    },
+  );
 
+  it('rejects a foreign version instead of auto-selecting the published version', async () => {
+    const { service, mocks } = createMocks();
     await expect(
-      service.listForRecruiter('company-1', 'job-1', RECRUITER_USER_ID, {
-        sortBy: 'MATCH_SCORE',
-        sortDirection: 'desc',
-        page: 1,
-        limit: 20,
-      }),
+      service.listForRecruiter(
+        RECRUITER_ACTOR,
+        recruiterQuery({
+          jobIds: ['job-1'],
+          jobVersionId: 'foreign',
+          sortBy: 'MATCH_SCORE',
+        }),
+      ),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(mocks.findRecruiterApplications).not.toHaveBeenCalled();
   });
 
-  it('rejects a JobVersion that does not belong to the requested Job', async () => {
-    const { service, mocks } = createMocks();
-
-    await expect(
-      service.listForRecruiter('company-1', 'job-1', RECRUITER_USER_ID, {
-        jobVersionId: 'job-version-other',
-        sortBy: 'MATCH_SCORE',
-        sortDirection: 'desc',
-        page: 1,
-        limit: 20,
-      }),
-    ).rejects.toBeInstanceOf(BadRequestException);
-    expect(mocks.findRecruiterApplications).not.toHaveBeenCalled();
-  });
-
-  it('passes version-compatible ranking semantics to the repository', async () => {
-    const { service, mocks } = createMocks();
-
+  it('returns version choices in single-job scope without enabling ranking', async () => {
+    const { service } = createMocks();
     const result = await service.listForRecruiter(
-      'company-1',
-      'job-1',
-      RECRUITER_USER_ID,
-      {
+      RECRUITER_ACTOR,
+      recruiterQuery({ jobIds: ['job-1'] }),
+    );
+    expect(result.jobVersions).toHaveLength(1);
+    expect(result.ranking.enabled).toBe(false);
+  });
+
+  it('passes version-compatible current Hybrid ranking eligibility to the repository', async () => {
+    const { service, mocks } = createMocks();
+    const result = await service.listForRecruiter(
+      RECRUITER_ACTOR,
+      recruiterQuery({
+        jobIds: ['job-1'],
         jobVersionId: 'job-version-1',
         sortBy: 'MATCH_SCORE',
-        sortDirection: 'desc',
-        page: 1,
-        limit: 20,
-      },
+        minScore: 0,
+      }),
     );
-
     expect(mocks.findRecruiterApplications).toHaveBeenCalledWith(
-      JOB_INTERNAL_ID,
-      COMPANY_INTERNAL_ID,
-      {
-        stageId: undefined,
+      expect.objectContaining({
+        actor: RECRUITER_ACTOR,
+        jobIds: ['job-1'],
         jobVersionId: JOB_VERSION_INTERNAL_ID,
         sortBy: 'MATCH_SCORE',
-        sortDirection: 'desc',
-        rankingPipelineCode: 'matching-hybrid-v2',
-        skip: 0,
-        take: 20,
-      },
+        minScore: 0,
+        rankingPipelineCode: 'matching-hybrid-v3',
+      }),
     );
-    expect(result.ranking).toEqual({
-      enabled: true,
-      jobVersionId: 'job-version-1',
-      pipelineCode: 'matching-hybrid-v2',
-      sortDirection: 'desc',
+    expect(result.ranking.enabled).toBe(true);
+    expect(result.ranking.jobVersionId).toBe('job-version-1');
+  });
+
+  it('records only this recruiter view without touching stage or history', async () => {
+    const { service, mocks } = createMocks();
+    await expect(
+      service.markViewed('company-1', 'application-1', {
+        ...REVIEWER_ACTOR,
+        publicId: 'user-3',
+      }),
+    ).resolves.toEqual({ firstViewedAt: NOW, lastViewedAt: NOW });
+    // Seen state is personal: only the viewing actor is hinted, never the application audience.
+    expect(mocks.realtime.publish).toHaveBeenCalledWith({
+      resource: 'applications',
+      entityId: 'application-1',
+      audience: { kind: 'user', userId: 'user-3' },
     });
-    expect(result.jobVersions).toHaveLength(1);
+    expect(mocks.realtime.applicationChanged).not.toHaveBeenCalled();
+    expect(mocks.markViewed).toHaveBeenCalledWith(
+      APPLICATION_INTERNAL_ID,
+      REVIEWER_USER_ID,
+      expect.any(Date),
+    );
+    expect(mocks.updateCurrentStage).not.toHaveBeenCalled();
+    expect(mocks.createHistory).not.toHaveBeenCalled();
+  });
+
+  it('does not mark another company application viewed', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findRecruiterOwnedByPublicIdWithStage.mockImplementation(
+      async () => null,
+    );
+    await expect(
+      service.markViewed('company-1', 'other', {
+        ...RECRUITER_ACTOR,
+        publicId: 'user-2',
+      }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(mocks.realtime.publish).not.toHaveBeenCalled();
+    expect(mocks.markViewed).not.toHaveBeenCalled();
   });
 
   it('returns recruiter detail with internal history', async () => {
@@ -757,7 +1059,7 @@ describe('ApplicationsService - recruiter read', () => {
     const result = await service.getForRecruiter(
       'company-1',
       'application-1',
-      RECRUITER_USER_ID,
+      RECRUITER_ACTOR,
     );
 
     expect(mocks.findRecruiterOwnedByPublicIdWithDetail).toHaveBeenCalledWith(
@@ -780,7 +1082,7 @@ describe('ApplicationsService - recruiter read', () => {
       service.getForRecruiter(
         'company-1',
         'application-company-2',
-        RECRUITER_USER_ID,
+        RECRUITER_ACTOR,
       ),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
@@ -796,7 +1098,7 @@ describe('ApplicationsService - recruiter stage workflow', () => {
     const result = await service.changeStage(
       'company-1',
       'application-1',
-      RECRUITER_USER_ID,
+      RECRUITER_ACTOR,
       {
         stageId: 'stage-screening',
         note: 'Passed initial review',
@@ -824,20 +1126,42 @@ describe('ApplicationsService - recruiter stage workflow', () => {
       tx,
     );
     expect(result.currentStage.code).toBe('SCREENING');
+    expect(mocks.realtime.applicationChanged.mock.calls).toEqual([
+      ['application-1', 'applications'],
+      ['application-1', 'activity'],
+    ]);
+  });
+
+  it('does not hint when the stage change is rejected', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findActiveSystemByPublicId.mockImplementation(async () => null);
+    await expect(
+      service.changeStage('company-1', 'application-1', RECRUITER_ACTOR, {
+        stageId: 'stage-missing',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mocks.realtime.applicationChanged).not.toHaveBeenCalled();
   });
 
   it('blocks REVIEWER from changing stage', async () => {
     const { service, mocks } = createMocks();
-    mocks.findMembership.mockImplementation(async () => ({
-      role: 'REVIEWER',
+    mocks.findForAccess.mockResolvedValueOnce({
+      id: COMPANY_INTERNAL_ID,
       status: 'ACTIVE',
-    }));
+      memberships: [{ role: 'REVIEWER', status: 'ACTIVE' }],
+    });
 
     await expect(
-      service.changeStage('company-1', 'application-1', REVIEWER_USER_ID, {
+      service.changeStage('company-1', 'application-1', REVIEWER_ACTOR, {
         stageId: 'stage-screening',
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(mocks.requireCompanyAccess).toHaveBeenCalledWith(
+      REVIEWER_ACTOR,
+      'company-1',
+      ['OWNER', 'ADMIN', 'RECRUITER'],
+      expect.anything(),
+    );
     expect(mocks.lockRecruiterOwnedByPublicId).not.toHaveBeenCalled();
   });
 
@@ -849,7 +1173,7 @@ describe('ApplicationsService - recruiter stage workflow', () => {
       service.changeStage(
         'company-1',
         'application-company-2',
-        RECRUITER_USER_ID,
+        RECRUITER_ACTOR,
         {
           stageId: 'stage-screening',
         },
@@ -864,7 +1188,7 @@ describe('ApplicationsService - recruiter stage workflow', () => {
     );
 
     await expect(
-      service.changeStage('company-1', 'application-1', RECRUITER_USER_ID, {
+      service.changeStage('company-1', 'application-1', RECRUITER_ACTOR, {
         stageId: 'stage-applied',
       }),
     ).rejects.toBeInstanceOf(ConflictException);
@@ -878,7 +1202,7 @@ describe('ApplicationsService - recruiter stage workflow', () => {
     );
 
     await expect(
-      service.changeStage('company-1', 'application-1', RECRUITER_USER_ID, {
+      service.changeStage('company-1', 'application-1', RECRUITER_ACTOR, {
         stageId: 'stage-withdrawn',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
@@ -892,7 +1216,7 @@ describe('ApplicationsService - recruiter stage workflow', () => {
     );
 
     await expect(
-      service.changeStage('company-1', 'application-1', RECRUITER_USER_ID, {
+      service.changeStage('company-1', 'application-1', RECRUITER_ACTOR, {
         stageId: 'stage-interview',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
@@ -906,7 +1230,7 @@ describe('ApplicationsService - recruiter stage workflow', () => {
     );
 
     await expect(
-      service.changeStage('company-1', 'application-1', RECRUITER_USER_ID, {
+      service.changeStage('company-1', 'application-1', RECRUITER_ACTOR, {
         stageId: 'stage-screening',
       }),
     ).rejects.toBeInstanceOf(ConflictException);
@@ -918,10 +1242,39 @@ describe('ApplicationsService - recruiter stage workflow', () => {
     mocks.findActiveSystemByPublicId.mockImplementation(async () => null);
 
     await expect(
-      service.changeStage('company-1', 'application-1', RECRUITER_USER_ID, {
+      service.changeStage('company-1', 'application-1', RECRUITER_ACTOR, {
         stageId: 'stage-invalid',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('requires a candidate-facing reason to reject and stores it as history note', async () => {
+    const { tx, service, mocks } = createMocks();
+    mocks.findActiveSystemByPublicId.mockImplementation(async () =>
+      stage('REJECTED'),
+    );
+
+    for (const note of [undefined, '   ', 'too short']) {
+      await expect(
+        service.changeStage('company-1', 'application-1', RECRUITER_ACTOR, {
+          stageId: 'stage-rejected',
+          note,
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(mocks.updateCurrentStage).not.toHaveBeenCalled();
+    expect(mocks.createHistory).not.toHaveBeenCalled();
+
+    await service.changeStage('company-1', 'application-1', RECRUITER_ACTOR, {
+      stageId: 'stage-rejected',
+      note: 'Experience does not match the role requirements.',
+    });
+    expect(mocks.createHistory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        note: 'Experience does not match the role requirements.',
+      }),
+      tx,
+    );
   });
 });
 
@@ -932,7 +1285,7 @@ describe('ApplicationsService - application-scoped resume access', () => {
     const result = await service.openRecruiterResume(
       'company-1',
       'application-1',
-      REVIEWER_USER_ID,
+      REVIEWER_ACTOR,
     );
 
     expect(mocks.findRecruiterResumeTarget).toHaveBeenCalledWith(
@@ -946,19 +1299,20 @@ describe('ApplicationsService - application-scoped resume access', () => {
 
   it('allows ACTIVE REVIEWER to read application resume', async () => {
     const { service, mocks } = createMocks();
-    mocks.findMembership.mockImplementation(async () => ({
-      role: 'REVIEWER',
+    mocks.findForAccess.mockResolvedValueOnce({
+      id: COMPANY_INTERNAL_ID,
       status: 'ACTIVE',
-      company: { id: COMPANY_INTERNAL_ID },
-    }));
+      memberships: [{ role: 'REVIEWER', status: 'ACTIVE' }],
+    });
 
     await expect(
-      service.openRecruiterResume(
-        'company-1',
-        'application-1',
-        REVIEWER_USER_ID,
-      ),
+      service.openRecruiterResume('company-1', 'application-1', REVIEWER_ACTOR),
     ).resolves.toBeDefined();
+    expect(mocks.requireCompanyAccess).toHaveBeenCalledWith(
+      REVIEWER_ACTOR,
+      'company-1',
+      ['OWNER', 'ADMIN', 'RECRUITER', 'REVIEWER'],
+    );
     expect(mocks.openFile).toHaveBeenCalledWith(FILE_OBJECT_INTERNAL_ID);
   });
 
@@ -970,7 +1324,7 @@ describe('ApplicationsService - application-scoped resume access', () => {
       service.openRecruiterResume(
         'company-1',
         'application-company-2',
-        RECRUITER_USER_ID,
+        RECRUITER_ACTOR,
       ),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(mocks.openFile).not.toHaveBeenCalled();
@@ -986,25 +1340,414 @@ describe('ApplicationsService - application-scoped resume access', () => {
       service.openRecruiterResume(
         'company-1',
         'application-1',
-        RECRUITER_USER_ID,
+        RECRUITER_ACTOR,
       ),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('rejects non-active company membership before resolving resume', async () => {
     const { service, mocks } = createMocks();
-    mocks.findMembership.mockImplementation(async () => ({
-      role: 'RECRUITER',
-      status: 'SUSPENDED',
-    }));
+    mocks.findForAccess.mockResolvedValueOnce({
+      id: COMPANY_INTERNAL_ID,
+      status: 'ACTIVE',
+      memberships: [],
+    });
 
     await expect(
       service.openRecruiterResume(
         'company-1',
         'application-1',
-        RECRUITER_USER_ID,
+        RECRUITER_ACTOR,
       ),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(mocks.findRecruiterResumeTarget).not.toHaveBeenCalled();
+  });
+});
+
+describe('ApplicationsService - recruiter resume profile', () => {
+  it('lets an ACTIVE REVIEWER read a recruiter-safe projection and audits it', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findForAccess.mockResolvedValueOnce({
+      id: COMPANY_INTERNAL_ID,
+      status: 'ACTIVE',
+      memberships: [{ role: 'REVIEWER', status: 'ACTIVE' }],
+    });
+
+    const result = await service.getRecruiterResumeProfile(
+      'company-1',
+      'application-1',
+      REVIEWER_ACTOR,
+    );
+
+    expect(mocks.requireCompanyAccess).toHaveBeenCalledWith(
+      REVIEWER_ACTOR,
+      'company-1',
+      ['OWNER', 'ADMIN', 'RECRUITER', 'REVIEWER'],
+    );
+    expect(result.status).toBe('READY');
+    if (result.status !== 'READY') return;
+    expect(result.profile).not.toHaveProperty('sensitive');
+    expect(result.profile).not.toHaveProperty('quality');
+    expect(result.profile.additional.map((item) => item.code)).toEqual([
+      'awards',
+    ]);
+    expect(result.notices).toEqual([]);
+    expect(mocks.recordAudit).toHaveBeenCalledWith({
+      actorUserId: REVIEWER_USER_ID,
+      action: 'CV_VIEWED',
+      entityType: 'APPLICATION',
+      entityId: 'application-1',
+      metadata: { kind: 'PROFILE' },
+    });
+  });
+
+  it('ignores corrections made after the candidate applied', async () => {
+    const { service, mocks } = createMocks();
+    await service.getRecruiterResumeProfile(
+      'company-1',
+      'application-1',
+      RECRUITER_ACTOR,
+    );
+    expect(mocks.readResumeProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 80n }),
+      { correctionCreatedAtLte: new Date('2026-08-10T00:00:00.000Z') },
+    );
+  });
+
+  it('adds a partial-extraction notice for rule-only extraction', async () => {
+    const { service, mocks } = createMocks();
+    const profile = storedProfile();
+    profile.quality.extractionPath = 'rule';
+    mocks.readResumeProfile.mockResolvedValue({ profile, corrected: false });
+    await expect(
+      service.getRecruiterResumeProfile(
+        'company-1',
+        'application-1',
+        RECRUITER_ACTOR,
+      ),
+    ).resolves.toMatchObject({
+      status: 'READY',
+      notices: ['PARTIAL_EXTRACTION'],
+    });
+  });
+
+  it('rejects an application of another company', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findRecruiterProfileTarget.mockResolvedValue(null);
+    await expect(
+      service.getRecruiterResumeProfile(
+        'company-1',
+        'application-company-2',
+        RECRUITER_ACTOR,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(mocks.recordAudit).not.toHaveBeenCalled();
+    expect(mocks.readResumeProfile).not.toHaveBeenCalled();
+  });
+
+  it('is UNAVAILABLE when the application has no pinned parse run', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findRecruiterProfileTarget.mockResolvedValue({
+      id: APPLICATION_INTERNAL_ID,
+      publicId: 'application-1',
+      appliedAt: new Date('2026-08-10T00:00:00.000Z'),
+      resumeParseRunId: null,
+      resumeVersionId: RESUME_VERSION_INTERNAL_ID,
+      resumeVersion: { publicId: 'resume-version-1' },
+    });
+    await expect(
+      service.getRecruiterResumeProfile(
+        'company-1',
+        'application-1',
+        RECRUITER_ACTOR,
+      ),
+    ).resolves.toEqual({ status: 'UNAVAILABLE' });
+    expect(mocks.readResumeProfile).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the latest profile of the same resume version when the pinned run has none', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findProfilePointerByParseRunId.mockResolvedValueOnce(null);
+    mocks.findLatestProfilePointerByVersion.mockResolvedValueOnce({
+      id: 90n,
+      profileFileObjectId: 91n,
+      sha256: 'b'.repeat(64),
+    });
+    const view = await service.getRecruiterResumeProfile(
+      'company-1',
+      'application-1',
+      RECRUITER_ACTOR,
+    );
+    expect(view.status).toBe('READY');
+    expect(mocks.findLatestProfilePointerByVersion).toHaveBeenCalledWith(
+      RESUME_VERSION_INTERNAL_ID,
+    );
+  });
+
+  it('is UNAVAILABLE when the pinned run has no stored profile or it fails to load', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findProfilePointerByParseRunId.mockResolvedValueOnce(null);
+    await expect(
+      service.getRecruiterResumeProfile(
+        'company-1',
+        'application-1',
+        RECRUITER_ACTOR,
+      ),
+    ).resolves.toEqual({ status: 'UNAVAILABLE' });
+    mocks.readResumeProfile.mockRejectedValueOnce(new Error('integrity'));
+    await expect(
+      service.getRecruiterResumeProfile(
+        'company-1',
+        'application-1',
+        RECRUITER_ACTOR,
+      ),
+    ).resolves.toEqual({ status: 'UNAVAILABLE' });
+  });
+
+  it('audits PDF views', async () => {
+    const { service, mocks } = createMocks();
+    await service.openRecruiterResume(
+      'company-1',
+      'application-1',
+      RECRUITER_ACTOR,
+    );
+    expect(mocks.recordAudit).toHaveBeenCalledWith({
+      actorUserId: RECRUITER_USER_ID,
+      action: 'CV_VIEWED',
+      entityType: 'APPLICATION',
+      entityId: 'application-1',
+      metadata: { kind: 'PDF' },
+    });
+  });
+});
+
+describe('ApplicationsService - system admin company access', () => {
+  it.each(['ACTIVE', 'SUSPENDED', 'ARCHIVED'])(
+    'uses global access without a membership for a %s company',
+    async (status) => {
+      const { service, mocks, tx } = createMocks();
+      mocks.findForAccess.mockResolvedValue({
+        id: COMPANY_INTERNAL_ID,
+        status,
+        memberships: [],
+      });
+      await service.listForRecruiter(ADMIN_ACTOR, {
+        companyIds: ['company-1'],
+        page: 1,
+        limit: 20,
+        viewStatus: 'ALL',
+        sortBy: 'APPLIED_AT',
+        sortDirection: 'desc',
+      });
+      await service.listStagesForRecruiter('company-1', ADMIN_ACTOR);
+      await service.getForRecruiter('company-1', 'application-1', ADMIN_ACTOR);
+      await service.openRecruiterResume(
+        'company-1',
+        'application-1',
+        ADMIN_ACTOR,
+      );
+      await service.changeStage('company-1', 'application-1', ADMIN_ACTOR, {
+        stageId: 'stage-screening',
+      });
+      expect(mocks.requireCompanyAccess).toHaveBeenCalledTimes(5);
+      expect(mocks.requireCompanyAccess).toHaveBeenCalledWith(
+        ADMIN_ACTOR,
+        'company-1',
+        ['OWNER', 'ADMIN', 'RECRUITER'],
+        tx,
+      );
+      expect(mocks.findRecruiterOwnedByPublicIdWithDetail).toHaveBeenCalledWith(
+        'application-1',
+        COMPANY_INTERNAL_ID,
+      );
+      expect(mocks.findRecruiterResumeTarget).toHaveBeenCalledWith(
+        'application-1',
+        COMPANY_INTERNAL_ID,
+      );
+      expect(mocks.openFile).toHaveBeenCalledWith(FILE_OBJECT_INTERNAL_ID);
+      expect(mocks.createHistory).toHaveBeenCalledWith(
+        expect.objectContaining({ changedByUserId: ADMIN_ACTOR.id }),
+        tx,
+      );
+      expect(mocks.findProfileByUserId).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not let an existing REVIEWER membership restrict system admin management', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findForAccess.mockResolvedValue({
+      id: COMPANY_INTERNAL_ID,
+      status: 'ACTIVE',
+      memberships: [{ role: 'REVIEWER', status: 'ACTIVE' }],
+    });
+    await expect(
+      service.changeStage('company-1', 'application-1', ADMIN_ACTOR, {
+        stageId: 'stage-screening',
+      }),
+    ).resolves.toMatchObject({ currentStage: { code: 'SCREENING' } });
+  });
+
+  it.each(['list', 'detail', 'resume', 'stage'] as const)(
+    'retains the company child predicate for admin %s access',
+    async (operation) => {
+      const { service, mocks, tx } = createMocks();
+      mocks.findForAccess.mockResolvedValue({
+        id: COMPANY_INTERNAL_ID,
+        status: 'ACTIVE',
+        memberships: [],
+      });
+      mocks.findCompanyJobByPublicId.mockImplementation(async () => null);
+      mocks.findRecruiterOwnedByPublicIdWithDetail.mockResolvedValue(null);
+      mocks.findRecruiterResumeTarget.mockResolvedValue(null);
+      mocks.lockRecruiterOwnedByPublicId.mockResolvedValue(false);
+      const operations = {
+        list: () =>
+          service.listForRecruiter(ADMIN_ACTOR, {
+            companyIds: ['company-1'],
+            jobIds: ['other-job'],
+            page: 1,
+            limit: 20,
+            viewStatus: 'ALL',
+            sortBy: 'APPLIED_AT',
+            sortDirection: 'desc',
+          }),
+        detail: () =>
+          service.getForRecruiter(
+            'company-1',
+            'other-application',
+            ADMIN_ACTOR,
+          ),
+        resume: () =>
+          service.openRecruiterResume(
+            'company-1',
+            'other-application',
+            ADMIN_ACTOR,
+          ),
+        stage: () =>
+          service.changeStage('company-1', 'other-application', ADMIN_ACTOR, {
+            stageId: 'stage-screening',
+          }),
+      };
+      await expect(operations[operation]()).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      if (operation === 'list') {
+        expect(mocks.findCompanyJobByPublicId).toHaveBeenCalledWith(
+          'other-job',
+          COMPANY_INTERNAL_ID,
+        );
+      } else if (operation === 'detail') {
+        expect(
+          mocks.findRecruiterOwnedByPublicIdWithDetail,
+        ).toHaveBeenCalledWith('other-application', COMPANY_INTERNAL_ID);
+      } else if (operation === 'resume') {
+        expect(mocks.findRecruiterResumeTarget).toHaveBeenCalledWith(
+          'other-application',
+          COMPANY_INTERNAL_ID,
+        );
+      } else {
+        expect(mocks.lockRecruiterOwnedByPublicId).toHaveBeenCalledWith(
+          'other-application',
+          COMPANY_INTERNAL_ID,
+          tx,
+        );
+      }
+      expect(mocks.openFile).not.toHaveBeenCalled();
+      expect(mocks.findRecruiterHistory).not.toHaveBeenCalled();
+      expect(mocks.updateCurrentStage).not.toHaveBeenCalled();
+      expect(mocks.createHistory).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not bypass terminal application lifecycle for an admin', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findRecruiterOwnedByPublicIdWithStage.mockResolvedValue(
+      applicationWithStage('REJECTED'),
+    );
+    await expect(
+      service.changeStage('company-1', 'application-1', ADMIN_ACTOR, {
+        stageId: 'stage-screening',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(mocks.updateCurrentStage).not.toHaveBeenCalled();
+    expect(mocks.createHistory).not.toHaveBeenCalled();
+  });
+
+  it('does not let admin rank with a version belonging to another job', async () => {
+    const { service, mocks } = createMocks();
+    await expect(
+      service.listForRecruiter(ADMIN_ACTOR, {
+        companyIds: ['company-1'],
+        jobIds: ['job-1'],
+        jobVersionId: 'other-job-version',
+        sortBy: 'MATCH_SCORE',
+        page: 1,
+        limit: 20,
+        viewStatus: 'ALL',
+        sortDirection: 'desc',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mocks.findRecruiterApplications).not.toHaveBeenCalled();
+  });
+
+  it('keeps candidate ownership scoped to the admin own profile', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findCandidateOwnedByPublicIdWithDetail.mockResolvedValue(null);
+    await expect(
+      service.getMine('other-application', ADMIN_ACTOR.id),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(mocks.findProfileByUserId).toHaveBeenCalledWith(ADMIN_ACTOR.id);
+    expect(mocks.findCandidateOwnedByPublicIdWithDetail).toHaveBeenCalledWith(
+      'other-application',
+      CANDIDATE_PROFILE_INTERNAL_ID,
+    );
+    expect(mocks.requireCompanyAccess).not.toHaveBeenCalled();
+  });
+});
+
+describe('ApplicationsService - matching application-view policy', () => {
+  it('allows a real ACTIVE REVIEWER access check before starting recruiter matching', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findForAccess.mockResolvedValue({
+      id: COMPANY_INTERNAL_ID,
+      status: 'ACTIVE',
+      memberships: [{ role: 'REVIEWER', status: 'ACTIVE' }],
+    });
+    const enqueue = jest.fn(async () => ({
+      publicId: 'MatchRun0001',
+      status: 'PENDING',
+      createdAt: NOW,
+    }));
+    const matching = new MatchingService(
+      service,
+      {} as ApplicationMatchRunsRepository,
+    );
+    const controller = new MatchingController(matching, {
+      enqueue,
+    } as unknown as ApplicationMatchingService);
+    const user = {
+      ...REVIEWER_ACTOR,
+      publicId: 'Reviewer0001',
+      sessionId: 1n,
+      sessionPublicId: 'Session00001',
+      email: 'reviewer@qa.invalid',
+    };
+
+    await expect(
+      controller.runHybrid(user, 'company-1', 'application-1'),
+    ).resolves.toMatchObject({ runId: 'MatchRun0001', status: 'PENDING' });
+    expect(mocks.requireCompanyAccess).toHaveBeenCalledWith(user, 'company-1', [
+      'OWNER',
+      'ADMIN',
+      'RECRUITER',
+      'REVIEWER',
+    ]);
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ id: APPLICATION_INTERNAL_ID }),
+      'hybrid',
+    );
+    expect(mocks.requireCompanyAccess.mock.invocationCallOrder[0]).toBeLessThan(
+      enqueue.mock.invocationCallOrder[0],
+    );
   });
 });

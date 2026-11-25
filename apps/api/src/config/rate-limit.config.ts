@@ -1,8 +1,14 @@
 export const rateLimitConfig = () => ({
   rateLimit: {
     expensive: {
-      limit: Number(process.env.EXPENSIVE_OPERATION_RATE_LIMIT_MAX ?? 10),
-      ttlMs: Number(process.env.EXPENSIVE_OPERATION_RATE_LIMIT_TTL_MS ?? 60000),
+      limit: Number(
+        process.env.API_RATE_LIMIT_EXPENSIVE_MAX ??
+          (process.env.NODE_ENV === 'production' ||
+          process.env.JEST_WORKER_ID !== undefined
+            ? 10
+            : 500),
+      ),
+      ttlMs: Number(process.env.API_RATE_LIMIT_EXPENSIVE_TTL_MS ?? 60000),
     },
     emailVerification: {
       cooldownMs: 5 * 60 * 1000,

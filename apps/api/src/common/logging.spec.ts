@@ -41,6 +41,10 @@ describe('structured logging helpers', () => {
         'tokenHash',
         'rawText',
         'rawOutput',
+        'endpoint',
+        'p256dh',
+        'auth',
+        'vapidPrivateKey',
       ]),
     );
   });

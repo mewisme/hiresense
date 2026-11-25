@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { MATCHING_HYBRID_PIPELINE_CODE } from '../matching/constants/matching.constants';
 import { CompanyAccessService } from '../companies/company-access.service';
+import type { CompanyActor } from '../companies/company-access.service';
 import { resolveRecruiterAnalyticsWindow } from './analytics-window.util';
 import type { RecruiterAnalyticsQueryDto } from './dto/recruiter-analytics-query.dto';
 import { RecruiterAnalyticsRepository } from './recruiter-analytics.repository';
@@ -13,12 +14,12 @@ export class RecruiterAnalyticsService {
   ) {}
 
   async getCompanyAnalytics(
-    userId: bigint,
+    actor: CompanyActor,
     companyId: string,
     query: RecruiterAnalyticsQueryDto,
   ) {
-    const membership = await this.companyAccess.requireActiveMembership(
-      userId,
+    const { company } = await this.companyAccess.requireCompanyAccess(
+      actor,
       companyId,
     );
     const now = new Date();
@@ -28,7 +29,7 @@ export class RecruiterAnalyticsService {
       query.timezone,
     );
     const data = await this.repository.getCompanyAnalytics(
-      membership.company.id,
+      company.id,
       window,
       now,
       MATCHING_HYBRID_PIPELINE_CODE,
@@ -37,8 +38,8 @@ export class RecruiterAnalyticsService {
     return {
       generatedAt: now,
       company: {
-        id: membership.company.publicId,
-        name: membership.company.name,
+        id: company.publicId,
+        name: company.name,
       },
       window: {
         days: window.days,

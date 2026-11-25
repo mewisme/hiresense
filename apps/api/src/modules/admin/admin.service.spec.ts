@@ -1,14 +1,26 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
+import type { DomainRealtimePublisher } from '../../infrastructure/realtime/domain-realtime.publisher';
+import { AiRunRecoveryRepository } from '../ai-run-recovery/ai-run-recovery.repository';
+import type { AiRunRealtimeNotifier } from '../ai-run-recovery/ai-run-realtime.notifier';
 import { AuditService } from '../audit/audit.service';
 import { CompanyIndustriesRepository } from '../companies/repositories/company-industries.repository';
-import { CompanyMembershipsRepository } from '../companies/repositories/company-memberships.repository';
+import {
+  CompanyMembershipsRepository,
+  type ActiveCompanyOwner,
+} from '../companies/repositories/company-memberships.repository';
 import { CompaniesRepository } from '../companies/repositories/companies.repository';
 import { IndustriesRepository } from '../companies/repositories/industries.repository';
 import { AdminRepository } from './admin.repository';
 import { AdminService } from './admin.service';
+import type { AdminCompanyOwnerDto } from './admin.dto';
+import { AdminApplicationsQueryDto } from './admin.dto';
 
 const NOW = new Date('2026-09-12T00:00:00.000Z');
 const ADMIN_INTERNAL_ID = 1n;
@@ -26,6 +38,11 @@ function createService() {
   const listJobs = jest.fn<AdminRepository['listJobs']>();
   const listApplications = jest.fn<AdminRepository['listApplications']>();
   const listAiRuns = jest.fn<AdminRepository['listAiRuns']>();
+  const findByRuns = jest.fn<AiRunRecoveryRepository['findByRuns']>(
+    async () => new Map(),
+  );
+  const requeueFailedByPublicId =
+    jest.fn<AiRunRecoveryRepository['requeueFailedByPublicId']>();
   const listAuditEvents = jest.fn<AuditService['list']>();
   const recordAuditEvent = jest.fn<AuditService['record']>();
   const lockRoleRequestByPublicId =
@@ -47,14 +64,33 @@ function createService() {
   const createMembership = jest.fn<CompanyMembershipsRepository['create']>();
   const replaceIndustries = jest.fn<CompanyIndustriesRepository['replace']>();
   const upsertIndustries = jest.fn<IndustriesRepository['upsertByNames']>();
+  const listEligibleRecruiters =
+    jest.fn<AdminRepository['listEligibleRecruiters']>();
+  const findEligibleRecruiterById =
+    jest.fn<AdminRepository['findEligibleRecruiterById']>();
+  const findActiveOwners =
+    jest.fn<CompanyMembershipsRepository['findActiveOwners']>();
+  const findByCompanyAndUser =
+    jest.fn<CompanyMembershipsRepository['findByCompanyAndUser']>();
+  const updateOutgoingOwners =
+    jest.fn<CompanyMembershipsRepository['updateOutgoingOwners']>();
+  const upsertActiveOwner =
+    jest.fn<CompanyMembershipsRepository['upsertActiveOwner']>();
   const findRole = jest.fn();
   const upsertUserRole = jest.fn();
   const updateRoleRequest = jest.fn();
   const transaction = {
+    $queryRaw: jest.fn(async () => [{ id: 1n }]),
     role: { findUnique: findRole },
     userRole: { upsert: upsertUserRole },
     roleRequest: { update: updateRoleRequest },
   } as unknown as Prisma.TransactionClient;
+  const realtime = {
+    userChanged: jest.fn(async () => undefined),
+    adminChanged: jest.fn(async () => undefined),
+    companyAccessChanged: jest.fn(async () => undefined),
+  };
+  const runRealtime = { runChanged: jest.fn(async () => undefined) };
   const $transaction = jest.fn(
     async (callback: (tx: Prisma.TransactionClient) => unknown) =>
       callback(transaction),
@@ -70,6 +106,7 @@ function createService() {
     listAiRuns,
     lockRoleRequestByPublicId,
     findRoleRequestForReview,
+    findRoleRequestForReviewByPublicId: findRoleRequestForReview,
     lockUserByPublicId,
     findUserOperationalById,
     updateUserStatus,
@@ -77,6 +114,8 @@ function createService() {
     lockCompanyByPublicId,
     findCompanyOperationalById,
     updateCompanyStatus,
+    listEligibleRecruiters,
+    findEligibleRecruiterById,
   } as unknown as AdminRepository;
   return {
     service: new AdminService(
@@ -87,9 +126,21 @@ function createService() {
       } as unknown as AuditService,
       { $transaction } as unknown as PrismaService,
       { create: createCompany } as unknown as CompaniesRepository,
-      { create: createMembership } as unknown as CompanyMembershipsRepository,
+      {
+        create: createMembership,
+        findActiveOwners,
+        findByCompanyAndUser,
+        updateOutgoingOwners,
+        upsertActiveOwner,
+      } as unknown as CompanyMembershipsRepository,
       { replace: replaceIndustries } as unknown as CompanyIndustriesRepository,
       { upsertByNames: upsertIndustries } as unknown as IndustriesRepository,
+      {
+        findByRuns,
+        requeueFailedByPublicId,
+      } as unknown as AiRunRecoveryRepository,
+      runRealtime as unknown as AiRunRealtimeNotifier,
+      realtime as unknown as DomainRealtimePublisher,
     ),
     mocks: {
       getOverview,
@@ -100,6 +151,8 @@ function createService() {
       listJobs,
       listApplications,
       listAiRuns,
+      findByRuns,
+      requeueFailedByPublicId,
       listAuditEvents,
       recordAuditEvent,
       lockRoleRequestByPublicId,
@@ -108,6 +161,8 @@ function createService() {
       findUserOperationalById,
       updateUserStatus,
       revokeActiveUserSessions,
+      realtime,
+      runRealtime,
       lockCompanyByPublicId,
       findCompanyOperationalById,
       updateCompanyStatus,
@@ -118,6 +173,12 @@ function createService() {
       findRole,
       upsertUserRole,
       updateRoleRequest,
+      listEligibleRecruiters,
+      findEligibleRecruiterById,
+      findActiveOwners,
+      findByCompanyAndUser,
+      updateOutgoingOwners,
+      upsertActiveOwner,
       $transaction,
       transaction,
     },
@@ -125,6 +186,236 @@ function createService() {
 }
 
 describe('AdminService', () => {
+  it('attaches recovery bookkeeping to AI runs and strips internal ids', async () => {
+    const { service, mocks } = createService();
+    mocks.listAiRuns.mockResolvedValue({
+      items: [
+        { type: 'RESUME_PARSE', id: 'pub000000001', sortId: 7n },
+        { type: 'JOB_INTELLIGENCE', id: 'pub000000002', sortId: 8n },
+      ],
+      total: 2,
+    } as never);
+    mocks.findByRuns.mockResolvedValue(
+      new Map([
+        [
+          'RESUME_PARSE:7',
+          {
+            attempts: 2,
+            lastErrorCode: 'AI_TIMEOUT',
+            nextAttemptAt: null,
+            gaveUpAt: NOW,
+            gaveUpReason: 'MAX_ATTEMPTS',
+          },
+        ],
+      ]) as never,
+    );
+    const result = await service.listAiRuns({ page: 1, limit: 20 } as never);
+    expect(result.items[0]).toEqual({
+      type: 'RESUME_PARSE',
+      id: 'pub000000001',
+      recovery: {
+        attempts: 2,
+        lastErrorCode: 'AI_TIMEOUT',
+        nextAttemptAt: null,
+        gaveUpAt: NOW,
+        gaveUpReason: 'MAX_ATTEMPTS',
+      },
+    });
+    expect(result.items[1]).toEqual({
+      type: 'JOB_INTELLIGENCE',
+      id: 'pub000000002',
+      recovery: null,
+    });
+  });
+
+  it('retries a failed AI run and audits in the same transaction', async () => {
+    const { service, mocks } = createService();
+    mocks.requeueFailedByPublicId.mockResolvedValue({
+      id: 7n,
+      previousErrorCode: 'AI_TIMEOUT',
+    });
+    const result = await service.retryAiRun(
+      ADMIN_INTERNAL_ID,
+      'RESUME_PARSE',
+      'pub000000001',
+      { reason: 'AI back up' },
+    );
+    expect(result).toEqual({
+      id: 'pub000000001',
+      type: 'RESUME_PARSE',
+      status: 'PENDING',
+    });
+    const txArg = mocks.requeueFailedByPublicId.mock.calls[0]![2];
+    expect(mocks.recordAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorUserId: ADMIN_INTERNAL_ID,
+        action: 'ADMIN_AI_RUN_RETRIED',
+        entityType: 'AI_RUN',
+        entityId: 'pub000000001',
+        metadata: {
+          runType: 'RESUME_PARSE',
+          previousErrorCode: 'AI_TIMEOUT',
+          reason: 'AI back up',
+        },
+      }),
+      txArg,
+    );
+  });
+
+  it('hints the retried run and the admin stream only after the retry commits', async () => {
+    const { service, mocks } = createService();
+    mocks.requeueFailedByPublicId.mockResolvedValue({
+      id: 7n,
+      previousErrorCode: 'AI_TIMEOUT',
+    });
+    mocks.recordAuditEvent.mockImplementation(async () => {
+      expect(mocks.runRealtime.runChanged).not.toHaveBeenCalled();
+      return {} as never;
+    });
+    await service.retryAiRun(1n, 'JOB_INTELLIGENCE', 'pub000000001', {
+      reason: 'AI back up',
+    });
+    expect(mocks.runRealtime.runChanged).toHaveBeenCalledWith(
+      'JOB_INTELLIGENCE',
+      'pub000000001',
+    );
+    expect(mocks.realtime.adminChanged).toHaveBeenCalledWith('ai-runs');
+  });
+
+  it('publishes nothing when the retry is rejected or its transaction rolls back', async () => {
+    const { service, mocks } = createService();
+    mocks.requeueFailedByPublicId.mockResolvedValueOnce('NOT_FAILED');
+    await expect(
+      service.retryAiRun(1n, 'RESUME_PARSE', 'pub000000001', { reason: 'abc' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    mocks.$transaction.mockRejectedValueOnce(new Error('rollback'));
+    await expect(
+      service.retryAiRun(1n, 'RESUME_PARSE', 'pub000000001', { reason: 'abc' }),
+    ).rejects.toThrow('rollback');
+    expect(mocks.runRealtime.runChanged).not.toHaveBeenCalled();
+    expect(mocks.realtime.adminChanged).not.toHaveBeenCalled();
+  });
+
+  it('rejects retry of missing or non-failed AI runs without auditing', async () => {
+    const { service, mocks } = createService();
+    mocks.requeueFailedByPublicId.mockResolvedValueOnce('NOT_FOUND');
+    await expect(
+      service.retryAiRun(1n, 'RESUME_PARSE', 'pub000000001', { reason: 'abc' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    mocks.requeueFailedByPublicId.mockResolvedValueOnce('NOT_FAILED');
+    await expect(
+      service.retryAiRun(1n, 'RESUME_PARSE', 'pub000000001', { reason: 'abc' }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(mocks.recordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  it('returns canonical application facets, history age and public diagnostic references', async () => {
+    const { service, mocks } = createService();
+    const query = Object.assign(new AdminApplicationsQueryDto(), {
+      page: 2,
+      limit: 20,
+    });
+    const summary = { all: 45, applied: 15, inProgress: 20, stale: 12 };
+    const groups = {
+      companies: [{ id: 'Company00001', name: 'Company', count: 45 }],
+      jobs: [
+        {
+          id: 'Job000000001',
+          title: 'Engineer',
+          companyId: 'Company00001',
+          count: 45,
+        },
+      ],
+      stages: [{ code: 'APPLIED', count: 15 }],
+    };
+    mocks.listApplications.mockResolvedValue({
+      items: [
+        {
+          id: 1n,
+          publicId: 'Apply0000001',
+          source: 'DIRECT',
+          appliedAt: NOW,
+          stageEnteredAt: NOW,
+          idleDays: 7,
+          withdrawnAt: null,
+          createdAt: NOW,
+          candidateProfile: {
+            id: 2n,
+            publicId: 'Profile00001',
+            fullName: 'Candidate',
+            user: { email: 'candidate@example.test' },
+          },
+          currentStage: {
+            publicId: 'Stage0000001',
+            code: 'APPLIED',
+            name: 'Applied',
+            isTerminal: false,
+          },
+          job: {
+            id: 3n,
+            publicId: 'Job000000001',
+            slug: 'engineer',
+            company: { publicId: 'Company00001', name: 'Company' },
+          },
+          jobVersion: {
+            publicId: 'Version00001',
+            versionNo: 1,
+            title: 'Engineer',
+          },
+          currentMatchRun: null,
+        },
+      ],
+      total: 45,
+      summary,
+      groups,
+    });
+    const result = await service.listApplications(query);
+    expect(mocks.listApplications).toHaveBeenCalledWith(
+      query,
+      expect.any(Date),
+    );
+    expect(result).toMatchObject({
+      pagination: { page: 2, limit: 20, total: 45, totalPages: 3 },
+      summary,
+      groups,
+      items: [
+        {
+          id: 'Apply0000001',
+          stageEnteredAt: NOW,
+          idleDays: 7,
+          currentStage: { id: 'Stage0000001' },
+          jobVersion: { id: 'Version00001' },
+        },
+      ],
+    });
+    expect(result.items[0].currentStage).not.toHaveProperty('publicId');
+    expect(result.items[0].jobVersion).not.toHaveProperty('publicId');
+    expect(result.items[0]).not.toHaveProperty('updatedAt');
+  });
+
+  it.each([
+    {
+      appliedFrom: '2026-11-14T00:00:00Z',
+      appliedBefore: '2026-11-14T00:00:00Z',
+    },
+    {
+      appliedFrom: '2026-11-15T00:00:00Z',
+      appliedBefore: '2026-11-14T00:00:00Z',
+    },
+    { appliedFrom: '2026-11-14' },
+  ])(
+    'rejects invalid application instant range before querying %j',
+    async (filters) => {
+      const { service, mocks } = createService();
+      await expect(
+        service.listApplications(
+          Object.assign(new AdminApplicationsQueryDto(), filters),
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(mocks.listApplications).not.toHaveBeenCalled();
+    },
+  );
+
   it('returns operational overview counts', async () => {
     const { service, mocks } = createService();
     mocks.getOverview.mockResolvedValue({
@@ -136,6 +427,7 @@ describe('AdminService', () => {
       failedResumeParses: 1,
       failedJobRuns: 2,
       failedMatchRuns: 3,
+      failedRecommendationRuns: 4,
     });
     await expect(service.getOverview()).resolves.toEqual(
       expect.objectContaining({
@@ -145,7 +437,8 @@ describe('AdminService', () => {
           resumeParse: 1,
           jobIntelligence: 2,
           applicationMatch: 3,
-          total: 6,
+          recommendation: 4,
+          total: 10,
         },
       }),
     );
@@ -335,6 +628,13 @@ describe('AdminService', () => {
         company: expect.objectContaining({ id: 'company-1' }),
       }),
     );
+    expect(mocks.realtime.userChanged.mock.calls).toEqual([
+      ['user-1', 'account'],
+      ['user-1', 'access'],
+    ]);
+    expect(mocks.realtime.adminChanged).toHaveBeenCalledWith(
+      'recruiter-requests',
+    );
   });
 
   it('rejects recruiter access without creating company or role side effects', async () => {
@@ -380,6 +680,12 @@ describe('AdminService', () => {
     expect(mocks.recordAuditEvent).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'ADMIN_RECRUITER_REQUEST_REJECTED' }),
       mocks.transaction,
+    );
+    expect(mocks.realtime.userChanged.mock.calls).toEqual([
+      ['user-1', 'account'],
+    ]);
+    expect(mocks.realtime.adminChanged).toHaveBeenCalledWith(
+      'recruiter-requests',
     );
   });
 
@@ -460,9 +766,10 @@ describe('AdminService', () => {
       status: 'ACTIVE',
       createdAt: NOW,
       updatedAt: NOW,
+      deletedAt: null,
       memberships: [
         {
-          id: 4n,
+          publicId: 'Membership01',
           role: 'OWNER',
           status: 'ACTIVE',
           joinedAt: NOW,
@@ -478,6 +785,9 @@ describe('AdminService', () => {
       ],
     });
     const result = await service.getCompany('company-1');
+    expect(result.deletedAt).toBeNull();
+    expect(result.memberships[0]?.id).toBe('Membership01');
+    expect(result.memberships[0]).not.toHaveProperty('publicId');
     expect(result.memberships[0]?.user).toEqual(
       expect.objectContaining({ email: 'owner@example.com' }),
     );
@@ -507,7 +817,15 @@ describe('AdminService', () => {
     });
 
     const result = await service.listAuditEvents({ page: 1, limit: 20 });
-    expect(mocks.listAuditEvents).toHaveBeenCalledWith(1, 20);
+    expect(mocks.listAuditEvents).toHaveBeenCalledWith(
+      1,
+      20,
+      expect.objectContaining({
+        action: undefined,
+        actorId: undefined,
+        entityType: undefined,
+      }),
+    );
     expect(result.pagination.total).toBe(1);
     expect(result.items[0]).toEqual(
       expect.objectContaining({ action: 'ADMIN_USER_DISABLED' }),
@@ -561,6 +879,10 @@ describe('AdminService', () => {
     );
     expect(result).toEqual(
       expect.objectContaining({ status: 'DISABLED', sessionsRevoked: 2 }),
+    );
+    expect(mocks.realtime.userChanged).toHaveBeenCalledWith('user-1', 'access');
+    expect(mocks.realtime.adminChanged).toHaveBeenCalledWith(
+      'notification-operations',
     );
   });
 
@@ -632,6 +954,9 @@ describe('AdminService', () => {
     expect(result).toEqual(
       expect.objectContaining({ id: 'company-1', status: 'SUSPENDED' }),
     );
+    expect(mocks.realtime.companyAccessChanged).toHaveBeenCalledWith(
+      'company-1',
+    );
   });
 
   it('rejects reactivating an archived company', async () => {
@@ -654,5 +979,458 @@ describe('AdminService', () => {
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(mocks.updateCompanyStatus).not.toHaveBeenCalled();
+  });
+});
+
+function ownerMembership(id: bigint, userId: bigint, publicUserId: string) {
+  return {
+    id,
+    publicId: `Member${id.toString().padStart(6, '0')}`,
+    userId,
+    companyId: COMPANY_INTERNAL_ID,
+    role: 'OWNER',
+    status: 'ACTIVE',
+    joinedAt: NOW,
+    createdAt: NOW,
+    updatedAt: NOW,
+    user: { publicId: publicUserId, email: `${publicUserId}@example.com` },
+  };
+}
+
+function ownershipService(owners: ActiveCompanyOwner[] = []) {
+  const fixture = createService();
+  const { mocks } = fixture;
+  mocks.lockCompanyByPublicId.mockResolvedValue(COMPANY_INTERNAL_ID);
+  mocks.findCompanyOperationalById.mockResolvedValue({
+    id: COMPANY_INTERNAL_ID,
+    publicId: 'Company00001',
+    name: 'QA company',
+    slug: 'qa-company',
+    status: 'ACTIVE',
+    deletedAt: null,
+  });
+  mocks.lockUserByPublicId.mockResolvedValue(USER_INTERNAL_ID);
+  mocks.findEligibleRecruiterById.mockResolvedValue({
+    id: USER_INTERNAL_ID,
+    publicId: 'TargetUser01',
+    email: 'target@example.com',
+  });
+  mocks.findActiveOwners.mockResolvedValue(owners);
+  mocks.findByCompanyAndUser.mockResolvedValue(null);
+  mocks.upsertActiveOwner.mockResolvedValue(
+    ownerMembership(31n, USER_INTERNAL_ID, 'TargetUser01'),
+  );
+  return fixture;
+}
+
+const assignment: AdminCompanyOwnerDto = {
+  newOwnerUserId: 'TargetUser01',
+  expectedOwnerUserIds: [],
+  confirmation: 'ASSIGN_OWNER',
+  reason: 'Assign QA owner',
+};
+
+describe('Admin company ownership', () => {
+  const outgoing = ownerMembership(20n, 21n, 'OwnerUser001');
+  const transfer: AdminCompanyOwnerDto = {
+    ...assignment,
+    expectedOwnerUserIds: [outgoing.user.publicId],
+    confirmation: 'TRANSFER_OWNER',
+    previousOwnerAction: 'KEEP_AS_RECRUITER',
+  };
+
+  it('assigns ownerless companies without synthesizing a profile or role', async () => {
+    const { service, mocks } = ownershipService();
+    expect(
+      await service.assignCompanyOwner(
+        ADMIN_INTERNAL_ID,
+        'Company00001',
+        assignment,
+      ),
+    ).toEqual({
+      id: 'Company00001',
+      ownerUserId: 'TargetUser01',
+      previousOwnerUserIds: [],
+      previousOwnerAction: null,
+    });
+    expect(mocks.updateOutgoingOwners).not.toHaveBeenCalled();
+    expect(mocks.upsertUserRole).not.toHaveBeenCalled();
+    expect(mocks.recordAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorUserId: ADMIN_INTERNAL_ID,
+        action: 'ADMIN_COMPANY_OWNER_ASSIGNED',
+        entityType: 'COMPANY',
+        entityId: 'Company00001',
+        metadata: expect.objectContaining({
+          outgoingOwners: [],
+          target: {
+            userId: 'TargetUser01',
+            membershipId: 'Member000031',
+            previousMembership: null,
+          },
+          reason: assignment.reason,
+        }),
+      }),
+      mocks.transaction,
+    );
+  });
+
+  it('hints incoming and outgoing owners plus the company after the transfer commits', async () => {
+    const { service, mocks } = ownershipService([outgoing]);
+    mocks.recordAuditEvent.mockResolvedValue({ id: 1n } as never);
+    await service.assignCompanyOwner(
+      ADMIN_INTERNAL_ID,
+      'Company00001',
+      transfer,
+    );
+    expect(mocks.realtime.userChanged.mock.calls).toEqual([
+      ['TargetUser01', 'access'],
+      [outgoing.user.publicId, 'access'],
+    ]);
+    expect(mocks.realtime.companyAccessChanged).toHaveBeenCalledWith(
+      'Company00001',
+    );
+  });
+
+  it('does not hint when the ownership transaction fails', async () => {
+    const { service, mocks } = ownershipService([outgoing]);
+    mocks.recordAuditEvent.mockRejectedValueOnce(new Error('audit failed'));
+    await expect(
+      service.assignCompanyOwner(ADMIN_INTERNAL_ID, 'Company00001', transfer),
+    ).rejects.toThrow('audit failed');
+    expect(mocks.realtime.userChanged).not.toHaveBeenCalled();
+    expect(mocks.realtime.companyAccessChanged).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['KEEP_AS_RECRUITER', 'ACTIVE'],
+    ['REMOVE_COMPANY_ACCESS', 'LEFT'],
+  ] as const)(
+    'applies explicit %s to all outgoing owners',
+    async (previousOwnerAction, status) => {
+      const second = ownerMembership(22n, 23n, 'OwnerUser002');
+      const { service, mocks } = ownershipService([outgoing, second]);
+      const result = await service.assignCompanyOwner(
+        ADMIN_INTERNAL_ID,
+        'Company00001',
+        {
+          ...transfer,
+          previousOwnerAction,
+          expectedOwnerUserIds: [second.user.publicId, outgoing.user.publicId],
+        },
+      );
+      expect(result.previousOwnerUserIds).toEqual([
+        outgoing.user.publicId,
+        second.user.publicId,
+      ]);
+      expect(mocks.updateOutgoingOwners).toHaveBeenCalledWith(
+        [outgoing.id, second.id],
+        status,
+        mocks.transaction,
+      );
+      expect(mocks.recordAuditEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'ADMIN_COMPANY_OWNER_TRANSFERRED',
+          metadata: expect.objectContaining({
+            outgoingOwners: [outgoing, second].map((owner) => ({
+              userId: owner.user.publicId,
+              membershipId: owner.publicId,
+              role: 'OWNER',
+              status: 'ACTIVE',
+            })),
+            previousOwnerAction,
+          }),
+        }),
+        mocks.transaction,
+      );
+    },
+  );
+
+  it('consolidates multiple active owners when the target already owns the company', async () => {
+    const target = ownerMembership(31n, USER_INTERNAL_ID, 'TargetUser01');
+    const { service, mocks } = ownershipService([outgoing, target]);
+    mocks.findByCompanyAndUser.mockResolvedValue(target);
+    expect(
+      await service.assignCompanyOwner(ADMIN_INTERNAL_ID, 'Company00001', {
+        ...transfer,
+        expectedOwnerUserIds: ['TargetUser01', outgoing.user.publicId],
+      }),
+    ).toEqual(
+      expect.objectContaining({
+        previousOwnerUserIds: [outgoing.user.publicId],
+      }),
+    );
+    expect(mocks.updateOutgoingOwners).toHaveBeenCalledWith(
+      [outgoing.id],
+      'ACTIVE',
+      mocks.transaction,
+    );
+  });
+
+  it.each(['ACTIVE', 'INVITED', 'SUSPENDED', 'LEFT'])(
+    'reactivates target membership in %s without replacing joinedAt',
+    async (status) => {
+      const { service, mocks } = ownershipService();
+      const previous = {
+        ...ownerMembership(30n, USER_INTERNAL_ID, 'TargetUser01'),
+        role: 'REVIEWER',
+        status,
+      };
+      mocks.findByCompanyAndUser.mockResolvedValue(previous);
+      await service.assignCompanyOwner(
+        ADMIN_INTERNAL_ID,
+        'Company00001',
+        assignment,
+      );
+      expect(mocks.upsertActiveOwner).toHaveBeenCalledWith(
+        {
+          companyId: COMPANY_INTERNAL_ID,
+          userId: USER_INTERNAL_ID,
+          joinedAt: NOW,
+        },
+        mocks.transaction,
+      );
+      expect(mocks.recordAuditEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({
+            target: expect.objectContaining({
+              previousMembership: {
+                id: previous.publicId,
+                role: 'REVIEWER',
+                status,
+                joinedAt: NOW.toISOString(),
+              },
+            }),
+          }),
+        }),
+        mocks.transaction,
+      );
+    },
+  );
+
+  it('fills missing joinedAt on an existing target row', async () => {
+    const { service, mocks } = ownershipService();
+    mocks.findByCompanyAndUser.mockResolvedValue({
+      ...ownerMembership(30n, USER_INTERNAL_ID, 'TargetUser01'),
+      joinedAt: null,
+    });
+    await service.assignCompanyOwner(
+      ADMIN_INTERNAL_ID,
+      'Company00001',
+      assignment,
+    );
+    expect(mocks.upsertActiveOwner).toHaveBeenCalledWith(
+      expect.objectContaining({ joinedAt: expect.any(Date) }),
+      mocks.transaction,
+    );
+  });
+
+  it.each(['ACTIVE', 'SUSPENDED', 'ARCHIVED'])(
+    'manages ownership without changing %s company lifecycle',
+    async (status) => {
+      const { service, mocks } = ownershipService();
+      mocks.findCompanyOperationalById.mockResolvedValue({
+        id: COMPANY_INTERNAL_ID,
+        publicId: 'Company00001',
+        name: 'QA',
+        slug: 'qa',
+        status,
+        deletedAt: null,
+      });
+      await service.assignCompanyOwner(
+        ADMIN_INTERNAL_ID,
+        'Company00001',
+        assignment,
+      );
+      expect(mocks.updateCompanyStatus).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects a sole current owner without audit or mutations', async () => {
+    const { service, mocks } = ownershipService([
+      ownerMembership(31n, USER_INTERNAL_ID, 'TargetUser01'),
+    ]);
+    await expect(
+      service.assignCompanyOwner(ADMIN_INTERNAL_ID, 'Company00001', {
+        ...transfer,
+        expectedOwnerUserIds: ['TargetUser01'],
+      }),
+    ).rejects.toThrow('User is already the company owner');
+    expect(mocks.upsertActiveOwner).not.toHaveBeenCalled();
+    expect(mocks.recordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  it('rejects a stale owner set before any membership mutation', async () => {
+    const { service, mocks } = ownershipService([outgoing]);
+    await expect(
+      service.assignCompanyOwner(ADMIN_INTERNAL_ID, 'Company00001', assignment),
+    ).rejects.toThrow('Company ownership changed. Reload and try again.');
+    expect(mocks.updateOutgoingOwners).not.toHaveBeenCalled();
+    expect(mocks.upsertActiveOwner).not.toHaveBeenCalled();
+    expect(mocks.recordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, null, 'UNKNOWN'])(
+    'rejects transfer with missing or invalid action %s',
+    async (action) => {
+      const { service, mocks } = ownershipService([outgoing]);
+      await expect(
+        service.assignCompanyOwner(ADMIN_INTERNAL_ID, 'Company00001', {
+          ...transfer,
+          previousOwnerAction: action,
+        } as AdminCompanyOwnerDto),
+      ).rejects.toThrow('Previous owner action is required for transfer');
+      expect(mocks.upsertActiveOwner).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['KEEP_AS_RECRUITER', null])(
+    'rejects irrelevant action for ownerless assignment %s',
+    async (action) => {
+      const { service } = ownershipService();
+      await expect(
+        service.assignCompanyOwner(ADMIN_INTERNAL_ID, 'Company00001', {
+          ...assignment,
+          previousOwnerAction: action,
+        } as AdminCompanyOwnerDto),
+      ).rejects.toThrow(
+        'Previous owner action is not allowed for initial assignment',
+      );
+    },
+  );
+
+  it('requires confirmation matching assignment versus transfer', async () => {
+    await expect(
+      ownershipService().service.assignCompanyOwner(
+        ADMIN_INTERNAL_ID,
+        'Company00001',
+        { ...assignment, confirmation: 'TRANSFER_OWNER' },
+      ),
+    ).rejects.toThrow('Confirmation must be ASSIGN_OWNER');
+    await expect(
+      ownershipService([outgoing]).service.assignCompanyOwner(
+        ADMIN_INTERNAL_ID,
+        'Company00001',
+        { ...transfer, confirmation: 'ASSIGN_OWNER' },
+      ),
+    ).rejects.toThrow('Confirmation must be TRANSFER_OWNER');
+  });
+
+  it('distinguishes missing users from ineligible users', async () => {
+    const { service, mocks } = ownershipService();
+    mocks.lockUserByPublicId.mockResolvedValue(null);
+    await expect(
+      service.assignCompanyOwner(ADMIN_INTERNAL_ID, 'Company00001', assignment),
+    ).rejects.toThrow('User not found');
+    mocks.lockUserByPublicId.mockResolvedValue(USER_INTERNAL_ID);
+    mocks.findEligibleRecruiterById.mockResolvedValue(null);
+    await expect(
+      service.assignCompanyOwner(ADMIN_INTERNAL_ID, 'Company00001', assignment),
+    ).rejects.toThrow('New owner must be an active recruiter');
+    expect(mocks.findActiveOwners).not.toHaveBeenCalled();
+  });
+
+  it('rejects missing and soft-deleted companies before locking a user', async () => {
+    const { service, mocks } = ownershipService();
+    mocks.lockCompanyByPublicId.mockResolvedValue(null);
+    await expect(
+      service.assignCompanyOwner(ADMIN_INTERNAL_ID, 'Company00001', assignment),
+    ).rejects.toThrow('Company not found');
+    mocks.lockCompanyByPublicId.mockResolvedValue(COMPANY_INTERNAL_ID);
+    mocks.findCompanyOperationalById.mockResolvedValue({
+      id: COMPANY_INTERNAL_ID,
+      publicId: 'Company00001',
+      name: 'QA',
+      slug: 'qa',
+      status: 'ACTIVE',
+      deletedAt: NOW,
+    });
+    await expect(
+      service.assignCompanyOwner(ADMIN_INTERNAL_ID, 'Company00001', assignment),
+    ).rejects.toThrow('Company not found');
+    expect(mocks.lockUserByPublicId).not.toHaveBeenCalled();
+  });
+
+  it('does not swallow audit transaction failure', async () => {
+    const { service, mocks } = ownershipService([outgoing]);
+    mocks.recordAuditEvent.mockRejectedValue(
+      new Error('audit foreign key failed'),
+    );
+    await expect(
+      service.assignCompanyOwner(ADMIN_INTERNAL_ID, 'Company00001', transfer),
+    ).rejects.toThrow('audit foreign key failed');
+    expect(mocks.upsertActiveOwner).toHaveBeenCalledWith(
+      expect.anything(),
+      mocks.transaction,
+    );
+  });
+
+  it('projects picker users without password, sessions or internal IDs', async () => {
+    const { service, mocks } = ownershipService();
+    mocks.listEligibleRecruiters.mockResolvedValue({
+      items: [
+        {
+          publicId: 'TargetUser01',
+          email: 'target@example.com',
+          recruiterProfile: null,
+        },
+        {
+          publicId: 'TargetUser02',
+          email: 'other@example.com',
+          recruiterProfile: { fullName: 'QA Recruiter' },
+        },
+      ],
+      total: 21,
+    });
+    expect(
+      await service.listEligibleRecruiters({ page: 2, limit: 20 }),
+    ).toEqual({
+      items: [
+        { id: 'TargetUser01', email: 'target@example.com', fullName: null },
+        {
+          id: 'TargetUser02',
+          email: 'other@example.com',
+          fullName: 'QA Recruiter',
+        },
+      ],
+      pagination: { page: 2, limit: 20, total: 21, totalPages: 2 },
+    });
+  });
+});
+
+describe('Admin company history visibility', () => {
+  it('returns deleted company state in catalogue and detail without hiding historical rows', async () => {
+    const { service, mocks } = createService();
+    const company = {
+      id: COMPANY_INTERNAL_ID,
+      publicId: 'Company00001',
+      name: 'Deleted QA',
+      slug: 'deleted-qa',
+      status: 'ARCHIVED',
+      createdAt: NOW,
+      updatedAt: NOW,
+      deletedAt: NOW,
+    };
+    mocks.listCompanies.mockResolvedValue({
+      items: [
+        { ...company, _count: { memberships: 0, jobs: 0 }, memberships: [] },
+      ],
+      total: 1,
+    });
+    mocks.findCompanyWithMembers.mockResolvedValue({
+      ...company,
+      memberships: [],
+    });
+    expect(await service.listCompanies({ page: 1, limit: 20 })).toEqual(
+      expect.objectContaining({
+        items: [
+          expect.objectContaining({ id: company.publicId, deletedAt: NOW }),
+        ],
+        pagination: expect.objectContaining({ total: 1 }),
+      }),
+    );
+    expect(await service.getCompany(company.publicId)).toEqual(
+      expect.objectContaining({ deletedAt: NOW, memberships: [] }),
+    );
   });
 });

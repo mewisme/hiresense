@@ -1,21 +1,24 @@
-const DEVELOPMENT_ORIGIN = 'http://localhost:3000';
+const DEVELOPMENT_ORIGINS = ['http://localhost:3000', 'http://127.0.0.1:3000'];
 
 export function resolveCorsAllowedOrigins(
   value: string | undefined,
   environment: string,
 ): string[] {
-  if (!value?.trim())
-    return environment === 'production' ? [] : [DEVELOPMENT_ORIGIN];
-
-  return [
-    ...new Set(value.split(',').map((entry) => normalizeOrigin(entry.trim()))),
-  ];
+  const parsed = value?.trim()
+    ? [
+        ...new Set(
+          value.split(',').map((entry) => normalizeOrigin(entry.trim())),
+        ),
+      ]
+    : [];
+  if (environment === 'production') return parsed;
+  return [...new Set([...DEVELOPMENT_ORIGINS, ...parsed])];
 }
 
 export const corsConfig = () => ({
   cors: {
     allowedOrigins: resolveCorsAllowedOrigins(
-      process.env.CORS_ALLOWED_ORIGINS,
+      process.env.API_CORS_ALLOWED_ORIGINS,
       process.env.NODE_ENV ?? 'development',
     ),
   },
@@ -24,7 +27,7 @@ export const corsConfig = () => ({
 function normalizeOrigin(value: string): string {
   if (!value || value === '*')
     throw new Error(
-      'CORS_ALLOWED_ORIGINS must contain explicit HTTP(S) origins',
+      'API_CORS_ALLOWED_ORIGINS must contain explicit HTTP(S) origins',
     );
 
   let url: URL;

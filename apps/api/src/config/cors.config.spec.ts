@@ -5,6 +5,7 @@ describe('resolveCorsAllowedOrigins', () => {
   it('allows only the local web origin by default outside production', () => {
     expect(resolveCorsAllowedOrigins(undefined, 'development')).toEqual([
       'http://localhost:3000',
+      'http://127.0.0.1:3000',
     ]);
   });
 

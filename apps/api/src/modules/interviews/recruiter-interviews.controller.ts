@@ -23,7 +23,7 @@ export class RecruiterInterviewsController {
     const interviews = await this.interviewsService.listForRecruiter(
       companyId,
       applicationId,
-      user.id,
+      user,
     );
     return interviews.map(toRecruiterInterviewResponse);
   }
@@ -38,7 +38,7 @@ export class RecruiterInterviewsController {
     const interview = await this.interviewsService.create(
       companyId,
       applicationId,
-      user.id,
+      user,
       dto,
     );
     return toRecruiterInterviewResponse(interview);
@@ -56,7 +56,7 @@ export class RecruiterInterviewsController {
       companyId,
       applicationId,
       interviewId,
-      user.id,
+      user,
       dto,
     );
     return toRecruiterInterviewResponse(interview);
@@ -74,7 +74,7 @@ export class RecruiterInterviewsController {
       companyId,
       applicationId,
       interviewId,
-      user.id,
+      user,
       dto,
     );
     return toRecruiterInterviewResponse(interview);

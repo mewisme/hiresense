@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import { resolveDatabaseUrl } from '../src/config/database.config';
 import * as argon2 from 'argon2';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client';
@@ -28,8 +28,9 @@ async function upsertQaUser(
 }
 
 async function main() {
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) throw new Error('DATABASE_URL is required');
+  const connectionString = resolveDatabaseUrl();
+  if (!connectionString)
+    throw new Error('DATABASE_URL or BACKEND_DATABASE_* is required');
   const prisma = new PrismaClient({
     adapter: new PrismaPg({ connectionString }),
   });

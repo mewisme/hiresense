@@ -25,20 +25,34 @@ export class AuditService {
     );
   }
 
-  async list(page: number, limit: number) {
+  async list(
+    page: number,
+    limit: number,
+    filters?: {
+      action?: string;
+      actorId?: string;
+      entityType?: string;
+      from?: Date;
+      to?: Date;
+    },
+  ) {
     const [items, total] = await Promise.all([
-      this.auditRepository.list({ skip: (page - 1) * limit, take: limit }),
-      this.auditRepository.count(),
+      this.auditRepository.list({
+        skip: (page - 1) * limit,
+        take: limit,
+        ...filters,
+      }),
+      this.auditRepository.count(filters),
     ]);
-    return {
-      items: items.map((item) => ({
-        ...item,
-        id: item.id.toString(),
+    const sanitized = items.map((item) => {
+      const { id: _id, ...rest } = item;
+      return {
+        ...rest,
         actor: item.actor
           ? { id: item.actor.publicId, email: item.actor.email }
           : null,
-      })),
-      total,
-    };
+      };
+    });
+    return { items: sanitized, total };
   }
 }

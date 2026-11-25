@@ -1,6 +1,8 @@
 import { Prisma } from '../../../generated/prisma/client';
+import { joinLines } from '../../../common/utils/lines';
 import { MATCHING_HYBRID_PIPELINE_CODE } from '../../matching/constants/matching.constants';
 import type { RecruiterApplicationListRecord } from '../repositories/applications.repository';
+import { deriveResumeAnalysisState } from '../../resume-parsing/utils/resume-analysis-state.util';
 
 type RecruiterApplicationDetail = Prisma.ApplicationGetPayload<{
   include: {
@@ -48,6 +50,21 @@ export function toRecruiterApplicationListItemResponse(
     resumeVersionId: application.resumeVersion.publicId,
     source: application.source,
     appliedAt: application.appliedAt,
+    company: {
+      id: application.job.company.publicId,
+      name: application.job.company.name,
+    },
+    viewedAt: application.viewedAt,
+    stageEnteredAt: application.stageEnteredAt,
+    nextInterview: application.nextInterview
+      ? {
+          id: application.nextInterview.publicId,
+          startsAt: application.nextInterview.startsAt,
+          endsAt: application.nextInterview.endsAt,
+          timezone: application.nextInterview.timezone,
+          candidateConfirmedAt: application.nextInterview.candidateConfirmedAt,
+        }
+      : null,
     withdrawnAt: application.withdrawnAt,
     currentStage: toStageResponse(application.currentStage),
     candidate: {
@@ -73,13 +90,19 @@ export function toRecruiterApplicationListItemResponse(
         name: application.resumeVersion.resume.name,
       },
     },
+    resumeAnalysis: deriveResumeAnalysisState(application.latestParseRun, {
+      pinnedRun: application.resumeParseRun,
+      latestProfiledRun: application.latestProfiledParseRun,
+    }),
     ranking,
   };
 }
 
 function toRankingResponse(application: RecruiterApplicationListRecord) {
   const run = application.currentMatchRun;
-  const latestParseRunId = application.resumeVersion.parseRuns[0]?.id ?? null;
+  // The score is current when it was computed on the snapshot the recruiter's
+  // profile is pinned to; later analyses never silently replace that snapshot.
+  const snapshotParseRunId = application.resumeParseRunId;
   const warnings: Array<
     | 'NO_MATCH_RESULT'
     | 'INCOMPATIBLE_PIPELINE'
@@ -91,13 +114,16 @@ function toRankingResponse(application: RecruiterApplicationListRecord) {
   > = [];
   if (!run) warnings.push('NO_MATCH_RESULT');
   else {
-    if (run.pipelineVersion.code !== MATCHING_HYBRID_PIPELINE_CODE)
+    if (
+      run.pipelineVersion.code !== MATCHING_HYBRID_PIPELINE_CODE ||
+      !run.pipelineVersion.isActive
+    )
       warnings.push('INCOMPATIBLE_PIPELINE');
     if (run.status !== 'SUCCEEDED' || run.overallScore == null)
       warnings.push('MATCH_INCOMPLETE');
     if (run.jobVersionId !== application.jobVersionId)
       warnings.push('STALE_JOB_VERSION');
-    if (!latestParseRunId || run.resumeParseRunId !== latestParseRunId)
+    if (!snapshotParseRunId || run.resumeParseRunId !== snapshotParseRunId)
       warnings.push('STALE_RESUME_PARSE');
     for (const component of run.components) {
       if (
@@ -203,7 +229,8 @@ export function toRecruiterApplicationDetailResponse(
       summary: application.jobVersion.summary,
       description: application.jobVersion.description,
       responsibilities: application.jobVersion.responsibilities,
-      benefits: application.jobVersion.benefits,
+      benefits: joinLines(application.jobVersion.benefits),
+      softSkills: application.jobVersion.softSkills,
       employmentType: application.jobVersion.employmentType,
       workplaceType: application.jobVersion.workplaceType,
       experienceMinMonths: application.jobVersion.experienceMinMonths,
@@ -230,7 +257,7 @@ export function toRecruiterApplicationDetailResponse(
       },
     },
     history: history.map((item) => ({
-      id: item.id.toString(),
+      publicId: item.publicId,
       fromStage: item.fromStage
         ? {
             id: item.fromStage.publicId,

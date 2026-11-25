@@ -34,4 +34,32 @@ export class ApplicationCandidatesRepository {
 
     return rows[0]?.id ?? null;
   }
+
+  /**
+   * Initial snapshot of a new application: the newest SUCCEEDED parse run of
+   * the version, preferring one with a stored profile (same order as the
+   * matching snapshot resolution).
+   */
+  async findLatestSucceededParseRunId(
+    resumeVersionId: bigint,
+    db: DbClient = this.prisma,
+  ): Promise<bigint | null> {
+    const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
+    const run =
+      (await db.resumeParseRun.findFirst({
+        where: {
+          resumeVersionId,
+          status: 'SUCCEEDED',
+          profiles: { some: {} },
+        },
+        select: { id: true },
+        orderBy,
+      })) ??
+      (await db.resumeParseRun.findFirst({
+        where: { resumeVersionId, status: 'SUCCEEDED' },
+        select: { id: true },
+        orderBy,
+      }));
+    return run?.id ?? null;
+  }
 }

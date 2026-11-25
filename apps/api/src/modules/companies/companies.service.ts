@@ -6,20 +6,23 @@ import {
 } from '@nestjs/common';
 import { Prisma as PrismaNamespace } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
-import { CompanyAccessService } from './company-access.service';
+import {
+  CompanyAccessService,
+  type CompanyActor,
+} from './company-access.service';
+import { hasRoleAccess } from '../auth/utils/role.util';
 import type { CreateCompanyDto } from './dto/create-company.dto';
 import type { UpdateCompanyDto } from './dto/update-company.dto';
 import { CompanyIndustriesRepository } from './repositories/company-industries.repository';
 import { CompanyMembershipsRepository } from './repositories/company-memberships.repository';
-import { CompaniesRepository } from './repositories/companies.repository';
+import {
+  CompaniesRepository,
+  type CompanyWithIndustries,
+} from './repositories/companies.repository';
 import { IndustriesRepository } from './repositories/industries.repository';
 import { normalizeCompanySlug } from './utils/company-slug.util';
 
 const COMPANY_PROFILE_EDIT_ROLES = ['OWNER', 'ADMIN', 'RECRUITER'] as const;
-
-type CompanyWithIndustries = NonNullable<
-  Awaited<ReturnType<CompaniesRepository['findByIdWithIndustries']>>
->;
 
 @Injectable()
 export class CompaniesService {
@@ -32,7 +35,7 @@ export class CompaniesService {
     private readonly companyAccessService: CompanyAccessService,
   ) {}
 
-  async createCompany(userId: bigint, dto: CreateCompanyDto) {
+  async createCompany(actor: CompanyActor, dto: CreateCompanyDto) {
     const slug = dto.slug ?? normalizeCompanySlug(dto.name);
     if (!slug)
       throw new BadRequestException('Company name cannot produce a valid slug');
@@ -48,21 +51,23 @@ export class CompaniesService {
             headquartersAddress: dto.headquartersAddress,
             companySizeMin: dto.companySizeMin,
             companySizeMax: dto.companySizeMax,
-            createdByUserId: userId,
+            createdByUserId: actor.id,
           },
           tx,
         );
 
-        await this.membershipsRepository.create(
-          {
-            companyId: company.id,
-            userId,
-            role: 'OWNER',
-            status: 'ACTIVE',
-            joinedAt: new Date(),
-          },
-          tx,
-        );
+        if (!hasRoleAccess(actor.roles, 'ADMIN')) {
+          await this.membershipsRepository.create(
+            {
+              companyId: company.id,
+              userId: actor.id,
+              role: 'OWNER',
+              status: 'ACTIVE',
+              joinedAt: new Date(),
+            },
+            tx,
+          );
+        }
 
         if (dto.industries?.length) {
           const industries = await this.industriesRepository.upsertByNames(
@@ -97,7 +102,7 @@ export class CompaniesService {
   }
 
   async updateCompany(
-    userId: bigint,
+    actor: CompanyActor,
     companyId: string,
     dto: UpdateCompanyDto,
   ) {
@@ -107,13 +112,12 @@ export class CompaniesService {
       );
 
     return this.prisma.$transaction(async (tx) => {
-      const membership =
-        await this.companyAccessService.requireActiveMembership(
-          userId,
-          companyId,
-          COMPANY_PROFILE_EDIT_ROLES,
-          tx,
-        );
+      const membership = await this.companyAccessService.requireCompanyAccess(
+        actor,
+        companyId,
+        COMPANY_PROFILE_EDIT_ROLES,
+        tx,
+      );
       const nextMin =
         dto.companySizeMin !== undefined
           ? dto.companySizeMin
@@ -168,7 +172,7 @@ export class CompaniesService {
     const memberships =
       await this.membershipsRepository.findActiveByUserId(userId);
     return memberships.map((membership) => ({
-      id: membership.id.toString(),
+      id: membership.publicId,
       role: membership.role,
       status: membership.status,
       joinedAt: membership.joinedAt,
@@ -176,19 +180,25 @@ export class CompaniesService {
     }));
   }
 
-  async getCompanyForMember(userId: bigint, companyId: string) {
-    const membership = await this.companyAccessService.requireActiveMembership(
-      userId,
-      companyId,
-    );
+  async getCompanyForActor(actor: CompanyActor, companyId: string) {
+    const { company, membership, scope } =
+      await this.companyAccessService.requireCompanyAccess(actor, companyId);
+    const canManage =
+      scope === 'SYSTEM_ADMIN' ||
+      (membership !== null &&
+        COMPANY_PROFILE_EDIT_ROLES.some((role) => role === membership.role));
     return {
-      company: this.toCompanyResponse(membership.company),
-      membership: {
-        id: membership.id.toString(),
-        role: membership.role,
-        status: membership.status,
-        joinedAt: membership.joinedAt,
-      },
+      company: this.toCompanyResponse(company),
+      membership: membership
+        ? {
+            id: membership.publicId,
+            role: membership.role,
+            status: 'ACTIVE' as const,
+            joinedAt: membership.joinedAt,
+          }
+        : null,
+      accessScope: scope,
+      permissions: { canManageCompany: canManage, canManageJobs: canManage },
     };
   }
 

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
-import type { Prisma } from '../../../generated/prisma/client';
+import { Prisma } from '../../../generated/prisma/client';
 
 type DbClient = PrismaService | Prisma.TransactionClient;
 
@@ -64,11 +64,26 @@ export class UsersRepository {
     });
   }
 
-  markEmailVerified(id: bigint, db: DbClient = this.prisma) {
-    return db.user.update({
-      where: { id },
+  markEmailVerified(
+    id: bigint,
+    db: Prisma.TransactionClient,
+  ): Promise<{ count: number }> {
+    return db.user.updateMany({
+      where: { id, status: 'PENDING_VERIFICATION' },
       data: { status: 'ACTIVE', emailVerifiedAt: new Date() },
     });
+  }
+
+  async lockAvatarOwnerById(
+    id: bigint,
+    tx: Prisma.TransactionClient,
+  ): Promise<{ id: bigint; avatarFileObjectId: bigint | null } | null> {
+    const rows = await tx.$queryRaw<
+      Array<{ id: bigint; avatarFileObjectId: bigint | null }>
+    >(
+      Prisma.sql`SELECT id, avatar_file_object_id AS "avatarFileObjectId" FROM users WHERE id = ${id} FOR UPDATE`,
+    );
+    return rows[0] ?? null;
   }
 
   updateAvatar(

@@ -59,7 +59,7 @@ describe('TokenService', () => {
       },
     });
     expect(() => new TokenService(new JwtService(), configService)).toThrow(
-      'JWT_ACCESS_SECRET must be at least 32 bytes',
+      'API_AUTH_JWT_ACCESS_SECRET must be at least 32 bytes',
     );
   });
 

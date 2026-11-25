@@ -1,6 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { NotFoundException } from '@nestjs/common';
 import { CompaniesRepository } from './repositories/companies.repository';
+import { FileStorageService } from '../files/file-storage.service';
 import { PublicCompaniesService } from './public-companies.service';
 
 const now = new Date('2026-09-13T08:00:00.000Z');
@@ -36,6 +37,9 @@ const publicCompany = {
       },
     },
   ],
+  logoFileObjectId: null,
+  logoFile: null,
+  logoSourceUrl: null,
   _count: { jobs: 12 },
 };
 
@@ -44,17 +48,28 @@ function createMocks() {
   const countPublic = jest.fn<CompaniesRepository['countPublic']>();
   const findPublicByPublicId =
     jest.fn<CompaniesRepository['findPublicByPublicId']>();
-  findPublicPage.mockResolvedValue([publicCompany]);
+  const findPublicLogo = jest.fn<CompaniesRepository['findPublicLogo']>();
+  const open = jest.fn<FileStorageService['open']>();
+  findPublicPage.mockResolvedValue([publicCompany] as never);
   countPublic.mockResolvedValue(1);
-  findPublicByPublicId.mockResolvedValue(publicCompany);
+  findPublicByPublicId.mockResolvedValue(publicCompany as never);
   const repository = {
     findPublicPage,
     countPublic,
     findPublicByPublicId,
+    findPublicLogo,
   } as unknown as CompaniesRepository;
   return {
-    service: new PublicCompaniesService(repository),
-    mocks: { findPublicPage, countPublic, findPublicByPublicId },
+    service: new PublicCompaniesService(repository, {
+      open,
+    } as unknown as FileStorageService),
+    mocks: {
+      findPublicPage,
+      countPublic,
+      findPublicByPublicId,
+      findPublicLogo,
+      open,
+    },
   };
 }
 
@@ -63,16 +78,16 @@ describe('PublicCompaniesService', () => {
     const { service, mocks } = createMocks();
     const result = await service.list({
       q: 'acme',
-      industryId: '01K50M2IND12',
-      location: 'Hanoi',
+      industryId: ['01K50M2IND12'],
+      locationId: 'AbCdEfGhIjKl',
       page: 2,
       limit: 10,
     });
     expect(mocks.findPublicPage).toHaveBeenCalledWith(
       expect.objectContaining({
         q: 'acme',
-        industryId: '01K50M2IND12',
-        location: 'Hanoi',
+        industryId: ['01K50M2IND12'],
+        locationId: 'AbCdEfGhIjKl',
         skip: 10,
         take: 10,
         now: expect.any(Date),
@@ -81,8 +96,8 @@ describe('PublicCompaniesService', () => {
     expect(mocks.countPublic).toHaveBeenCalledWith(
       expect.objectContaining({
         q: 'acme',
-        industryId: '01K50M2IND12',
-        location: 'Hanoi',
+        industryId: ['01K50M2IND12'],
+        locationId: 'AbCdEfGhIjKl',
         now: expect.any(Date),
       }),
     );
@@ -99,12 +114,30 @@ describe('PublicCompaniesService', () => {
           companySizeMax: 500,
           industries: [{ id: '01K50M2IND12', name: 'Software' }],
           activeJobCount: 12,
+          logoUrl: null,
         },
       ],
       pagination: { page: 2, limit: 10, total: 1, totalPages: 1 },
     });
     expect(result.items[0]).not.toHaveProperty('createdByUserId');
     expect(result.items[0]).not.toHaveProperty('memberships');
+  });
+
+  it('forwards size and min-active-jobs filters to the repository', async () => {
+    const { service, mocks } = createMocks();
+    await service.list({
+      sizeMin: 50,
+      sizeMax: 500,
+      minActiveJobs: 5,
+      page: 1,
+      limit: 20,
+    });
+    expect(mocks.findPublicPage).toHaveBeenCalledWith(
+      expect.objectContaining({ sizeMin: 50, sizeMax: 500, minActiveJobs: 5 }),
+    );
+    expect(mocks.countPublic).toHaveBeenCalledWith(
+      expect.objectContaining({ sizeMin: 50, sizeMax: 500, minActiveJobs: 5 }),
+    );
   });
 
   it('returns a public company detail without ownership data', async () => {
@@ -121,5 +154,52 @@ describe('PublicCompaniesService', () => {
     await expect(service.detail('01K50M2ABC12')).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  it('includes a versioned logoUrl only when the company has a logo', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findPublicByPublicId.mockResolvedValue({
+      ...publicCompany,
+      logoFileObjectId: 7n,
+      logoFile: { sha256: 'abcdef0123456789' },
+    } as never);
+    await expect(service.detail('01K50M2ABC12')).resolves.toMatchObject({
+      logoUrl: '/api/public/companies/01K50M2ABC12/logo?v=abcdef01',
+    });
+    mocks.findPublicByPublicId.mockResolvedValue(publicCompany as never);
+    await expect(service.detail('01K50M2ABC12')).resolves.toMatchObject({
+      logoUrl: null,
+    });
+  });
+
+  it('opens the logo stream together with its hash', async () => {
+    const { service, mocks } = createMocks();
+    const opened = { stream: {}, contentType: 'image/png', sizeBytes: 4n };
+    mocks.findPublicLogo.mockResolvedValue({
+      logoFileObjectId: 7n,
+      logoFile: { sha256: 'abcdef0123456789' },
+    });
+    mocks.open.mockResolvedValue(opened as never);
+    await expect(service.openLogo('01K50M2ABC12')).resolves.toEqual({
+      ...opened,
+      sha256: 'abcdef0123456789',
+    });
+    expect(mocks.open).toHaveBeenCalledWith(7n);
+  });
+
+  it('returns NotFound when the company has no logo', async () => {
+    const { service, mocks } = createMocks();
+    mocks.findPublicLogo.mockResolvedValue({
+      logoFileObjectId: null,
+      logoFile: null,
+    });
+    await expect(service.openLogo('01K50M2ABC12')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    mocks.findPublicLogo.mockResolvedValue(null);
+    await expect(service.openLogo('01K50M2ABC12')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(mocks.open).not.toHaveBeenCalled();
   });
 });

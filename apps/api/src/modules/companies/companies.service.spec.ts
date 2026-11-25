@@ -8,9 +8,13 @@ import type { CompanyMembershipsRepository } from './repositories/company-member
 import type { CompaniesRepository } from './repositories/companies.repository';
 import type { IndustriesRepository } from './repositories/industries.repository';
 
+const actor = { id: 1n, roles: ['RECRUITER'] as const };
+const admin = { id: 2n, roles: ['ADMIN'] as const };
+
 function company(overrides: Record<string, unknown> = {}) {
   return {
     id: 'company-id',
+    publicId: 'Company00001',
     name: 'HireSense Labs',
     slug: 'hiresense-labs',
     description: null,
@@ -27,7 +31,9 @@ function company(overrides: Record<string, unknown> = {}) {
 }
 
 describe('CompaniesService', () => {
-  function createService(options: { role?: string } = {}) {
+  function createService(
+    options: { role?: string; scope?: 'SYSTEM_ADMIN' | 'COMPANY_MEMBER' } = {},
+  ) {
     const tx = {};
     const prisma = {
       $transaction: jest.fn(
@@ -44,9 +50,12 @@ describe('CompaniesService', () => {
       findByIdWithIndustries,
     } as unknown as CompaniesRepository;
     const membershipCreate = jest.fn(async () => ({ id: 'membership-id' }));
+    const findActiveByUserId = jest.fn<
+      CompanyMembershipsRepository['findActiveByUserId']
+    >(async () => []);
     const membershipsRepository = {
       create: membershipCreate,
-      findActiveByUserId: jest.fn(async () => []),
+      findActiveByUserId,
     } as unknown as CompanyMembershipsRepository;
     const replace = jest.fn(async () => ({ count: 0 }));
     const companyIndustriesRepository = {
@@ -58,12 +67,21 @@ describe('CompaniesService', () => {
     const industriesRepository = {
       upsertByNames,
     } as unknown as IndustriesRepository;
-    const requireActiveMembership = jest.fn(async () => ({
-      role: options.role ?? 'RECRUITER',
+    const requireCompanyAccess = jest.fn(async () => ({
+      scope: options.scope ?? 'COMPANY_MEMBER',
+      membership:
+        options.scope === 'SYSTEM_ADMIN'
+          ? null
+          : {
+              publicId: 'Membership01',
+              role: options.role ?? 'RECRUITER',
+              status: 'ACTIVE',
+              joinedAt: null,
+            },
       company: company({ companySizeMin: 10, companySizeMax: 100 }),
     }));
     const companyAccessService = {
-      requireActiveMembership,
+      requireCompanyAccess,
     } as unknown as CompanyAccessService;
 
     return {
@@ -79,10 +97,11 @@ describe('CompaniesService', () => {
         create,
         update,
         findByIdWithIndustries,
+        findActiveByUserId,
         membershipCreate,
         replace,
         upsertByNames,
-        requireActiveMembership,
+        requireCompanyAccess,
       },
       tx,
     };
@@ -112,7 +131,7 @@ describe('CompaniesService', () => {
       }) as never,
     );
 
-    const result = await service.createCompany('user-id', {
+    const result = await service.createCompany(actor, {
       name: 'HireSense Labs',
       headquartersAddress: 'Ho Chi Minh City, Vietnam',
       industries: ['Financial Services', 'Technology'],
@@ -128,14 +147,14 @@ describe('CompaniesService', () => {
         name: 'HireSense Labs',
         slug: 'hiresense-labs',
         headquartersAddress: 'Ho Chi Minh City, Vietnam',
-        createdByUserId: 'user-id',
+        createdByUserId: actor.id,
       }),
       tx,
     );
     expect(mocks.membershipCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         companyId: 'company-id',
-        userId: 'user-id',
+        userId: actor.id,
         role: 'OWNER',
         status: 'ACTIVE',
       }),
@@ -154,7 +173,7 @@ describe('CompaniesService', () => {
 
   it('uses an explicitly supplied slug', async () => {
     const { service, mocks } = createService();
-    await service.createCompany('user-id', {
+    await service.createCompany(actor, {
       name: 'HireSense Vietnam',
       slug: 'hiresense-vn',
     });
@@ -183,14 +202,14 @@ describe('CompaniesService', () => {
       }) as never,
     );
 
-    const result = await service.updateCompany('user-id', 'company-id', {
+    const result = await service.updateCompany(actor, 'company-id', {
       name: 'Updated Co',
       companySizeMin: 20,
       industries: ['Healthcare'],
     });
 
-    expect(mocks.requireActiveMembership).toHaveBeenCalledWith(
-      'user-id',
+    expect(mocks.requireCompanyAccess).toHaveBeenCalledWith(
+      actor,
       'company-id',
       ['OWNER', 'ADMIN', 'RECRUITER'],
       tx,
@@ -215,7 +234,7 @@ describe('CompaniesService', () => {
     const { service, mocks } = createService();
 
     await expect(
-      service.updateCompany('user-id', 'company-id', { companySizeMin: 120 }),
+      service.updateCompany(actor, 'company-id', { companySizeMin: 120 }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(mocks.update).not.toHaveBeenCalled();
   });
@@ -223,23 +242,81 @@ describe('CompaniesService', () => {
   it('rejects empty update payloads', async () => {
     const { service, mocks } = createService();
     await expect(
-      service.updateCompany('user-id', 'company-id', {}),
+      service.updateCompany(actor, 'company-id', {}),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(mocks.requireActiveMembership).not.toHaveBeenCalled();
+    expect(mocks.requireCompanyAccess).not.toHaveBeenCalled();
   });
 
   it('propagates membership denial and never mutates the company', async () => {
     const { service, mocks } = createService({ role: 'REVIEWER' });
-    mocks.requireActiveMembership.mockRejectedValue(
+    mocks.requireCompanyAccess.mockRejectedValue(
       new ForbiddenException('Insufficient company permission'),
     );
 
     await expect(
-      service.updateCompany('user-id', 'company-id', {
+      service.updateCompany(actor, 'company-id', {
         name: 'Blocked update',
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(mocks.update).not.toHaveBeenCalled();
     expect(mocks.replace).not.toHaveBeenCalled();
+  });
+
+  it('creates an ownerless company for system Admin and retains actor attribution', async () => {
+    const { service, mocks, tx } = createService();
+    await service.createCompany(admin, { name: 'Admin Created' });
+    expect(mocks.membershipCreate).not.toHaveBeenCalled();
+    expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({ createdByUserId: admin.id }),
+      tx,
+    );
+  });
+
+  it('exposes global permissions without fabricating a membership', async () => {
+    const { service } = createService({ scope: 'SYSTEM_ADMIN' });
+    expect(await service.getCompanyForActor(admin, 'company-id')).toEqual(
+      expect.objectContaining({
+        membership: null,
+        accessScope: 'SYSTEM_ADMIN',
+        permissions: { canManageCompany: true, canManageJobs: true },
+      }),
+    );
+  });
+
+  it('exposes only the public membership id and keeps Reviewer read-only', async () => {
+    const { service } = createService({ role: 'REVIEWER' });
+    const result = await service.getCompanyForActor(actor, 'company-id');
+    expect(result.membership).toEqual({
+      id: 'Membership01',
+      role: 'REVIEWER',
+      status: 'ACTIVE',
+      joinedAt: null,
+    });
+    expect(result.permissions).toEqual({
+      canManageCompany: false,
+      canManageJobs: false,
+    });
+  });
+
+  it('keeps membership listings real and uses a single public id field', async () => {
+    const { service, mocks } = createService();
+    mocks.findActiveByUserId.mockResolvedValue([
+      {
+        publicId: 'Membership01',
+        role: 'RECRUITER',
+        status: 'ACTIVE',
+        joinedAt: null,
+        company: company(),
+      },
+    ] as never);
+    const result = await service.getMyCompanies(admin.id);
+    expect(result).toEqual([
+      expect.objectContaining({
+        id: 'Membership01',
+        role: 'RECRUITER',
+        status: 'ACTIVE',
+      }),
+    ]);
+    expect(result[0]).not.toHaveProperty('publicId');
   });
 });

@@ -5,11 +5,20 @@ const ACCESS_SECRET = 'access-secret-0123456789abcdef-0123456789';
 const REFRESH_SECRET = 'refresh-secret-0123456789abcdef-0123456789';
 
 describe('authConfig', () => {
+  it('requires the API access and refresh secrets', () => {
+    expect(() => resolveAuthConfig({})).toThrow(
+      'API_AUTH_JWT_ACCESS_SECRET is required',
+    );
+    expect(() =>
+      resolveAuthConfig({ API_AUTH_JWT_ACCESS_SECRET: ACCESS_SECRET }),
+    ).toThrow('API_AUTH_JWT_REFRESH_SECRET is required');
+  });
+
   it('accepts distinct secrets with at least 32 bytes', () => {
     expect(
       resolveAuthConfig({
-        JWT_ACCESS_SECRET: ACCESS_SECRET,
-        JWT_REFRESH_SECRET: REFRESH_SECRET,
+        API_AUTH_JWT_ACCESS_SECRET: ACCESS_SECRET,
+        API_AUTH_JWT_REFRESH_SECRET: REFRESH_SECRET,
       }),
     ).toEqual({
       auth: {
@@ -25,8 +34,8 @@ describe('authConfig', () => {
     expect(
       resolveAuthConfig({
         NODE_ENV: 'production',
-        JWT_ACCESS_SECRET: ACCESS_SECRET,
-        JWT_REFRESH_SECRET: REFRESH_SECRET,
+        API_AUTH_JWT_ACCESS_SECRET: ACCESS_SECRET,
+        API_AUTH_JWT_REFRESH_SECRET: REFRESH_SECRET,
       }).auth.refreshTokenTtl,
     ).toBe('30d');
   });
@@ -34,15 +43,17 @@ describe('authConfig', () => {
   it.each([undefined, '', 'short', 'change-me'])(
     'rejects invalid JWT secrets',
     (value) => {
-      expect(() => validateJwtSecret(value, 'JWT_ACCESS_SECRET')).toThrow();
+      expect(() =>
+        validateJwtSecret(value, 'API_AUTH_JWT_ACCESS_SECRET'),
+      ).toThrow();
     },
   );
 
   it('rejects identical access and refresh secrets', () => {
     expect(() =>
       resolveAuthConfig({
-        JWT_ACCESS_SECRET: ACCESS_SECRET,
-        JWT_REFRESH_SECRET: ACCESS_SECRET,
+        API_AUTH_JWT_ACCESS_SECRET: ACCESS_SECRET,
+        API_AUTH_JWT_REFRESH_SECRET: ACCESS_SECRET,
       }),
     ).toThrow('JWT access and refresh secrets must be different');
   });

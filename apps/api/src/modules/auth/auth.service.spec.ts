@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, jest } from '@jest/globals';
 import { AuthService } from './auth.service';
+import { UsersService } from '../users/users.service';
+import { UsersRepository } from '../users/repositories/users.repository';
+import type { Prisma } from '../../generated/prisma/client';
+import type { PrismaService } from '../../infrastructure/database/prisma.service';
 
 describe('AuthService registration', () => {
   it('creates a pending candidate and stores only the verification token hash', async () => {
@@ -19,6 +23,7 @@ describe('AuthService registration', () => {
       userRoles: [{ role: { code: 'CANDIDATE' } }],
     };
     const prisma = {
+      user: { findUnique: async () => ({ publicId: 'user-public' }) },
       $transaction: jest.fn(async (callback: (client: object) => unknown) =>
         callback(tx),
       ),
@@ -53,6 +58,11 @@ describe('AuthService registration', () => {
       emailService as never,
       limiter as never,
       configService as never,
+      { issue: async () => undefined } as never,
+      {
+        emailVerified: async () => undefined,
+        sessionRevoked: async () => undefined,
+      } as never,
     );
 
     const result = await service.register({
@@ -76,10 +86,19 @@ describe('AuthService registration', () => {
       emailSent: true,
     });
     expect(emailService.send).toHaveBeenCalledTimes(1);
-    const email = emailService.send.mock.calls[0]![0] as { text: string };
-    const rawToken = new URL(
-      email.text.replace('Verify your HireSense email: ', ''),
-    ).searchParams.get('token');
+    const email = emailService.send.mock.calls[0]![0] as {
+      subject: string;
+      text: string;
+      html: string;
+    };
+    const verificationUrl =
+      /https:\/\/hiresense\.life\/verify-email\?token=\S+/.exec(
+        email.text,
+      )?.[0];
+    expect(verificationUrl).toBeTruthy();
+    expect(email.html).toContain(`href="${verificationUrl}"`);
+    expect(email.subject).toBe('Xác minh email HireSense');
+    const rawToken = new URL(verificationUrl!).searchParams.get('token');
     expect(rawToken).toBeTruthy();
     expect(authTokensRepository.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -118,11 +137,14 @@ describe('AuthService email verification', () => {
       user,
     };
     const prisma = {
+      user: { findUnique: async () => ({ publicId: 'user-public' }) },
       $transaction: jest.fn(async (callback: (client: object) => unknown) =>
         callback(tx),
       ),
     };
-    const usersService = { markEmailVerified: jest.fn(async () => undefined) };
+    const usersService = {
+      markEmailVerified: jest.fn(async () => ({ count: 1 })),
+    };
     const authTokensRepository = {
       findUsable: jest.fn(async () => authToken),
       consume: jest.fn(async () => ({ count: 0 })),
@@ -141,6 +163,11 @@ describe('AuthService email verification', () => {
       {} as never,
       {} as never,
       {} as never,
+      { issue: async () => undefined } as never,
+      {
+        emailVerified: async () => undefined,
+        sessionRevoked: async () => undefined,
+      } as never,
     );
 
     await expect(service.verifyEmail(token)).resolves.toEqual({
@@ -152,6 +179,166 @@ describe('AuthService email verification', () => {
       tx,
     );
     expect(usersService.markEmailVerified).not.toHaveBeenCalled();
+  });
+
+  it.each(['DISABLED', 'DELETED'])(
+    'rejects a usable token without activating a %s user or committing consumption',
+    async (status) => {
+      const user = {
+        id: 1n,
+        status,
+        emailVerifiedAt: null,
+        passwordHash: 'valid-verifier',
+      };
+      let consumed = false;
+      const updateMany = jest.fn(
+        async (input: { where: { id: bigint; status: string } }) => ({
+          count:
+            input.where.id === user.id && input.where.status === user.status
+              ? 1
+              : 0,
+        }),
+      );
+      const tx = {
+        user: { updateMany },
+      } as unknown as Prisma.TransactionClient;
+      const prisma = {
+        user: { findUnique: async () => ({ publicId: 'user-public' }) },
+        $transaction: jest.fn(
+          async (callback: (client: Prisma.TransactionClient) => unknown) => {
+            const previousConsumed = consumed;
+            try {
+              return await callback(tx);
+            } catch (error) {
+              consumed = previousConsumed;
+              throw error;
+            }
+          },
+        ),
+      };
+      const usersService = new UsersService(
+        new UsersRepository({} as PrismaService),
+      );
+      jest.spyOn(usersService, 'findByEmail').mockResolvedValue(user as never);
+      const authTokensRepository = {
+        findUsable: jest.fn(async () => ({ id: 2n, userId: user.id })),
+        consume: jest.fn(async () => {
+          consumed = true;
+          return { count: 1 };
+        }),
+      };
+      const service = new AuthService(
+        prisma as never,
+        usersService,
+        {} as never,
+        authTokensRepository as never,
+        { verify: async () => true } as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        { issue: async () => undefined } as never,
+        {
+          emailVerified: async () => undefined,
+          sessionRevoked: async () => undefined,
+        } as never,
+      );
+
+      await expect(service.verifyEmail('usable-token')).rejects.toThrow(
+        'Email verification token is invalid or expired',
+      );
+      expect(updateMany).toHaveBeenCalledWith({
+        where: { id: user.id, status: 'PENDING_VERIFICATION' },
+        data: { status: 'ACTIVE', emailVerifiedAt: expect.any(Date) },
+      });
+      expect(consumed).toBe(false);
+      expect(user.status).toBe(status);
+      await expect(
+        service.login({ email: 'user@example.com', password: 'password' }, {}),
+      ).rejects.toThrow('Account is not active');
+    },
+  );
+
+  it('activates a pending user only after consuming its token in the same transaction', async () => {
+    const tx = {};
+    const usersService = {
+      markEmailVerified: jest.fn(async () => ({ count: 1 })),
+    };
+    const authTokensRepository = {
+      findUsable: jest.fn(async () => ({ id: 2n, userId: 1n })),
+      consume: jest.fn(async () => ({ count: 1 })),
+    };
+    const service = new AuthService(
+      {
+        user: { findUnique: async () => ({ publicId: 'user-public' }) },
+        $transaction: async (callback: (client: object) => unknown) =>
+          callback(tx),
+      } as never,
+      usersService as never,
+      {} as never,
+      authTokensRepository as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { issue: async () => undefined } as never,
+      {
+        emailVerified: async () => undefined,
+        sessionRevoked: async () => undefined,
+      } as never,
+    );
+    await expect(service.verifyEmail('usable-token')).resolves.toEqual({
+      verified: true,
+    });
+    expect(authTokensRepository.consume).toHaveBeenCalledWith(
+      2n,
+      expect.any(Date),
+      tx,
+    );
+    expect(usersService.markEmailVerified).toHaveBeenCalledWith(1n, tx);
+    expect(
+      authTokensRepository.consume.mock.invocationCallOrder[0],
+    ).toBeLessThan(usersService.markEmailVerified.mock.invocationCallOrder[0]!);
+  });
+
+  it('preserves consumed-token idempotence without changing a verified disabled account', async () => {
+    const usersService = {
+      markEmailVerified: jest.fn(async () => ({ count: 1 })),
+    };
+    const authTokensRepository = {
+      findUsable: jest.fn(async () => null),
+      findByHash: jest.fn(async () => ({
+        consumedAt: new Date(),
+        user: { status: 'DISABLED', emailVerifiedAt: new Date() },
+      })),
+      consume: jest.fn(),
+    };
+    const service = new AuthService(
+      {
+        user: { findUnique: async () => ({ publicId: 'user-public' }) },
+        $transaction: async (callback: (client: object) => unknown) =>
+          callback({}),
+      } as never,
+      usersService as never,
+      {} as never,
+      authTokensRepository as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { issue: async () => undefined } as never,
+      {
+        emailVerified: async () => undefined,
+        sessionRevoked: async () => undefined,
+      } as never,
+    );
+    await expect(service.verifyEmail('consumed-token')).resolves.toEqual({
+      verified: true,
+    });
+    expect(usersService.markEmailVerified).not.toHaveBeenCalled();
+    expect(authTokensRepository.consume).not.toHaveBeenCalled();
   });
 });
 
@@ -189,6 +376,11 @@ describe('AuthService logout', () => {
       {} as never,
       {} as never,
       {} as never,
+      { issue: async () => undefined } as never,
+      {
+        emailVerified: async () => undefined,
+        sessionRevoked: async () => undefined,
+      } as never,
     );
     const user = {
       id: 1n,
@@ -246,7 +438,7 @@ describe('AuthService refresh', () => {
     };
     const service = new AuthService(
       {} as never,
-      {} as never,
+      new UsersService({} as never),
       sessionsRepository as never,
       {} as never,
       {} as never,
@@ -254,6 +446,11 @@ describe('AuthService refresh', () => {
       {} as never,
       {} as never,
       {} as never,
+      { issue: async () => undefined } as never,
+      {
+        emailVerified: async () => undefined,
+        sessionRevoked: async () => undefined,
+      } as never,
     );
 
     await expect(
@@ -277,5 +474,284 @@ describe('AuthService refresh', () => {
         expiresAt: nextExpiresAt,
       }),
     );
+  });
+});
+
+describe('AuthService workspace identity', () => {
+  it.each([
+    [['ADMIN'], ['candidate', 'recruiter', 'admin']],
+    [['RECRUITER'], ['candidate', 'recruiter']],
+    [
+      ['CANDIDATE', 'RECRUITER'],
+      ['candidate', 'recruiter'],
+    ],
+  ])(
+    'keeps login/me/refresh capabilities identical for assigned %j',
+    async (roles, workspaces) => {
+      const user = {
+        id: 1n,
+        publicId: 'user-public',
+        email: 'qa@example.com',
+        passwordHash: 'hash',
+        status: 'ACTIVE',
+        avatarUrl: null,
+        userRoles: roles.map((code) => ({ role: { code } })),
+      };
+      const expiresAt = new Date(Date.now() + 60_000);
+      const session = {
+        id: 7n,
+        publicId: 'session-public',
+        expiresAt,
+        user,
+        revokedAt: null,
+        refreshTokenHash: 'hash',
+      };
+      const usersService = new UsersService({
+        findById: async () => user,
+        findByEmail: async () => user,
+      } as never);
+      const service = new AuthService(
+        {
+          user: { findUnique: async () => ({ publicId: 'user-public' }) },
+          $transaction: async (fn: (tx: object) => unknown) => fn({}),
+        } as never,
+        usersService,
+        {
+          create: async () => session,
+          updateRefreshTokenHash: async () => undefined,
+          findByPublicIdWithUser: async () => session,
+          rotateRefreshToken: async () => true,
+        } as never,
+        {} as never,
+        { verify: async () => true } as never,
+        {
+          getRefreshExpiresAt: () => expiresAt,
+          hashRefreshToken: () => 'hash',
+          refreshTokenMatches: () => true,
+          verifyRefreshToken: async () => ({
+            sub: user.publicId,
+            sid: session.publicId,
+          }),
+          issueTokenPair: async () => ({
+            accessToken: 'access',
+            refreshToken: 'refresh',
+          }),
+        } as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        { issue: async () => undefined } as never,
+        {
+          emailVerified: async () => undefined,
+          sessionRevoked: async () => undefined,
+        } as never,
+      );
+      const expected = {
+        id: user.publicId,
+        email: user.email,
+        avatarUrl: null,
+        roles,
+        workspaces,
+      };
+      expect(
+        (await service.login({ email: user.email, password: 'password' }, {}))
+          .user,
+      ).toEqual(expected);
+      expect(await service.me({ id: user.id } as never)).toEqual(expected);
+      expect((await service.refresh({ refreshToken: 'refresh' })).user).toEqual(
+        expected,
+      );
+      expect(user.userRoles.map(({ role }) => role.code)).toEqual(roles);
+    },
+  );
+});
+
+describe('AuthService login account states', () => {
+  const verifier = {
+    verify: jest.fn(
+      async (hash: string, password: string) =>
+        hash === 'valid-verifier' && password === 'correct-password',
+    ),
+  };
+  const createService = (status: string) => {
+    const user = {
+      id: 1n,
+      publicId: 'user-public',
+      email: 'qa@example.com',
+      passwordHash: 'valid-verifier',
+      status,
+      avatarUrl: null,
+      userRoles: [{ role: { code: 'CANDIDATE' } }],
+    };
+    return new AuthService(
+      {} as never,
+      { findByEmail: async () => user } as never,
+      {} as never,
+      {} as never,
+      verifier as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { issue: async () => undefined } as never,
+      {
+        emailVerified: async () => undefined,
+        sessionRevoked: async () => undefined,
+      } as never,
+    );
+  };
+
+  it.each(['ACTIVE', 'PENDING_VERIFICATION', 'DISABLED', 'DELETED'])(
+    'returns the same credential error for a wrong password on a %s account',
+    async (status) => {
+      await expect(
+        createService(status).login(
+          { email: 'qa@example.com', password: 'wrong-password' },
+          {},
+        ),
+      ).rejects.toMatchObject({
+        status: 401,
+        message: 'Invalid email or password',
+      });
+    },
+  );
+
+  it.each([
+    ['PENDING_VERIFICATION', 'Verify your email before signing in'],
+    ['DISABLED', 'Account is not active'],
+    ['DELETED', 'Account is not active'],
+  ])(
+    'keeps the actionable %s message for the correct password',
+    async (status, message) => {
+      await expect(
+        createService(status).login(
+          { email: 'qa@example.com', password: 'correct-password' },
+          {},
+        ),
+      ).rejects.toThrow(message);
+    },
+  );
+
+  it('tags unverified logins with a machine-readable code', async () => {
+    await expect(
+      createService('PENDING_VERIFICATION').login(
+        { email: 'qa@example.com', password: 'correct-password' },
+        {},
+      ),
+    ).rejects.toMatchObject({
+      response: { code: 'EMAIL_NOT_VERIFIED' },
+    });
+  });
+});
+
+describe('AuthService refresh conflicts', () => {
+  const session = (overrides: Record<string, unknown> = {}) => ({
+    id: 7n,
+    publicId: 'session-public',
+    refreshTokenHash: 'current-hash',
+    revokedAt: null,
+    expiresAt: new Date(Date.now() + 60_000),
+    user: {
+      publicId: 'user-public',
+      email: 'candidate@example.com',
+      status: 'ACTIVE',
+      avatarUrl: null,
+      userRoles: [{ role: { code: 'CANDIDATE' } }],
+    },
+    ...overrides,
+  });
+  const createService = (options: {
+    session: Record<string, unknown> | null;
+    matches?: boolean;
+    rotated?: boolean;
+  }) => {
+    const sessionsRepository = {
+      findByPublicIdWithUser: jest.fn(async () => options.session),
+      rotateRefreshToken: jest.fn(async () => options.rotated ?? true),
+    };
+    const tokenService = {
+      verifyRefreshToken: jest.fn(async () => ({
+        sub: 'user-public',
+        sid: 'session-public',
+      })),
+      refreshTokenMatches: jest.fn(() => options.matches ?? true),
+      getRefreshExpiresAt: jest.fn(() => new Date(Date.now() + 1000)),
+      issueTokenPair: jest.fn(async () => ({
+        accessToken: 'access-next',
+        refreshToken: 'refresh-next',
+      })),
+      hashRefreshToken: jest.fn(() => 'next-hash'),
+    };
+    const service = new AuthService(
+      {} as never,
+      new UsersService({} as never),
+      sessionsRepository as never,
+      {} as never,
+      {} as never,
+      tokenService as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { issue: async () => undefined } as never,
+      {
+        emailVerified: async () => undefined,
+        sessionRevoked: async () => undefined,
+      } as never,
+    );
+    return { service, tokenService };
+  };
+  const conflict = {
+    status: 409,
+    response: {
+      code: 'AUTH_REFRESH_CONFLICT',
+      message: 'Refresh token has already been used',
+    },
+  };
+
+  it('returns 409 when the presented token is no longer the current hash', async () => {
+    const { service, tokenService } = createService({
+      session: session(),
+      matches: false,
+    });
+    await expect(
+      service.refresh({ refreshToken: 'stale' }),
+    ).rejects.toMatchObject(conflict);
+    expect(tokenService.issueTokenPair).not.toHaveBeenCalled();
+  });
+
+  it('returns 409 when the compare-and-swap loses the race', async () => {
+    const { service } = createService({ session: session(), rotated: false });
+    await expect(
+      service.refresh({ refreshToken: 'current' }),
+    ).rejects.toMatchObject(conflict);
+  });
+
+  it.each([
+    ['missing', null],
+    ['revoked', session({ revokedAt: new Date() })],
+    ['expired', session({ expiresAt: new Date(Date.now() - 1) })],
+    [
+      'mismatched subject',
+      session({
+        user: { publicId: 'someone-else', status: 'ACTIVE', userRoles: [] },
+      }),
+    ],
+  ])('keeps 401 for a %s session', async (_name, current) => {
+    const { service } = createService({ session: current, matches: false });
+    await expect(
+      service.refresh({ refreshToken: 'stale' }),
+    ).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('keeps 401 for an inactive user even with a stale hash', async () => {
+    const { service } = createService({
+      session: session({
+        user: { publicId: 'user-public', status: 'DISABLED', userRoles: [] },
+      }),
+      matches: false,
+    });
+    await expect(
+      service.refresh({ refreshToken: 'stale' }),
+    ).rejects.toMatchObject({ status: 401 });
   });
 });
