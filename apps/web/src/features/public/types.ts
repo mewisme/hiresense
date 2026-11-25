@@ -1,3 +1,5 @@
+import type { JobPersonalizationDetails, JobPersonalizationMeta } from '@hiresense/types';
+
 export interface PublicJobListItem {
   id: string;
   slug: string;
@@ -10,6 +12,7 @@ export interface PublicJobListItem {
     description: string | null;
     websiteUrl: string | null;
     headquartersAddress: string | null;
+    logoUrl: string | null;
   };
   version: {
     id: string;
@@ -18,8 +21,9 @@ export interface PublicJobListItem {
     summary: string | null;
     description: string;
     responsibilities: string | null;
-    requirements: string | null;
-    benefits: string | null;
+    requirements: string[];
+    benefits: string[];
+    softSkills: string[];
     employmentType: string | null;
     workplaceType: string | null;
     experienceMinMonths: number | null;
@@ -30,11 +34,31 @@ export interface PublicJobListItem {
     salaryCurrency: string | null;
     applicationDeadline: string | null;
     publishedAt: string | null;
+    seniorityLevel: string | null;
+    seniorityLabel: string | null;
+    openings: number | null;
+    genderRequirement: string | null;
+    ageMin: number | null;
+    ageMax: number | null;
+    requirementTags: string[];
+    salaryNegotiable: boolean;
+    salaryPeriod: string | null;
+    salaryBasis: string | null;
+    workingTime: string[];
+    howToApply: string[];
+    managementExperienceMonths: number | null;
+    categories: Array<{ id: string; name: string; path: string[] }>;
+    industries: Array<{ id: string; name: string }>;
+    benefitTags: Array<{ name: string; kind: 'WELFARE' | 'ALLOWANCE' | 'SUPPORT' }>;
     locations: Array<{
       displayName: string;
       city: string | null;
       region: string | null;
       countryCode: string | null;
+      streetAddress: string | null;
+      ward: string | null;
+      postalCode: string | null;
+      addressText: string | null;
     }>;
     skills: Array<{
       skillId: string;
@@ -52,9 +76,18 @@ export interface PublicJobsResponse {
   pagination: { page: number; limit: number; total: number; totalPages: number };
 }
 
+/** Candidate relevance list: the public contract plus per-job reasons and list status. */
+export type PersonalizedJobListItem = PublicJobListItem & {
+  personalization: JobPersonalizationDetails;
+};
+export type PersonalizedJobsResponse = Omit<PublicJobsResponse, 'items'> & {
+  items: PersonalizedJobListItem[];
+  personalization: JobPersonalizationMeta;
+};
+
 export interface JobFacets {
   industries: Array<{ id: string; name: string; count: number }>;
-  locations: Array<{ name: string; countryCode: string | null; count: number }>;
+  locations: Array<{ id: string; name: string; count: number }>;
   employmentTypes: Array<{ value: string; count: number }>;
   workplaceTypes: Array<{ value: string; count: number }>;
   skills: Array<{ id: string; name: string; count: number }>;
@@ -67,6 +100,7 @@ export interface PublicCompany {
   description: string | null;
   websiteUrl: string | null;
   headquartersAddress: string | null;
+  logoUrl: string | null;
   companySizeMin: number | null;
   companySizeMax: number | null;
   industries: Array<{ id: string; name: string }>;

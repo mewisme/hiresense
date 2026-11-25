@@ -1,8 +1,14 @@
 import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { CompanyDetailView } from '@/features/public/company-detail-view';
 import type { PublicCompany, PublicJobsResponse } from '@/features/public/types';
-import { publicApiServerRequest, publicCanonicalUrl, safeJsonLd } from '@/lib/public-api-server';
+import {
+  publicApiServerRequest,
+  publicCanonicalUrl,
+  publicResultData,
+  safeJsonLd,
+} from '@/lib/public-api-server';
 
 function descriptionFor(company: PublicCompany, fallback: string) {
   return (company.description ?? company.headquartersAddress ?? fallback)
@@ -24,9 +30,18 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { companyId } = await params;
   const t = await getTranslations('metadata.companyDetail');
-  const company = await loadCompany(companyId);
-  if (!company)
+  const result = await loadCompany(companyId);
+  if (result.kind === 'notFound') {
+    return {
+      title: t('fallbackTitle'),
+      alternates: { canonical: `/companies/${companyId}` },
+      robots: { index: false, follow: false },
+    };
+  }
+  if (result.kind === 'unavailable') {
     return { title: t('fallbackTitle'), alternates: { canonical: `/companies/${companyId}` } };
+  }
+  const company = result.data;
   const title = t('title', { company: company.name });
   const description = descriptionFor(company, t('fallbackDescription', { company: company.name }));
   return {
@@ -74,12 +89,15 @@ export default async function CompanyDetailPage({
   params: Promise<{ companyId: string }>;
 }) {
   const { companyId } = await params;
-  const [company, jobs] = await Promise.all([
+  const [companyResult, jobsResult] = await Promise.all([
     loadCompany(companyId),
     publicApiServerRequest<PublicJobsResponse>(
       `/api/public/companies/${encodeURIComponent(companyId)}/jobs?limit=12`,
     ),
   ]);
+  if (companyResult.kind === 'notFound') notFound();
+  const company = publicResultData(companyResult);
+  const jobs = publicResultData(jobsResult);
   return (
     <>
       {company ? (

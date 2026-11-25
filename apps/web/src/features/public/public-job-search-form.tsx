@@ -2,59 +2,56 @@
 
 import type { FormEvent } from 'react';
 import { useState } from 'react';
-import { MapPin, Search } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { Search } from 'lucide-react';
 import { Button } from '@hiresense/ui/components/button';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@hiresense/ui/components/input-group';
+import { LocationCascader } from '@/components/location/location-cascader';
 
 export function PublicJobSearchForm({
   initialQuery = '',
-  initialLocation = '',
+  initialLocationId = '',
   onSubmit,
-  submitLabel = 'Search jobs',
+  submitLabel,
 }: {
   initialQuery?: string;
-  initialLocation?: string;
-  onSubmit: (query: string, location: string) => void;
+  initialLocationId?: string;
+  onSubmit: (query: string, locationId: string) => void;
   submitLabel?: string;
 }) {
+  const t = useTranslations('public.searchForm');
+  const resolvedSubmitLabel = submitLabel ?? t('submit');
   const [query, setQuery] = useState(initialQuery);
-  const [location, setLocation] = useState(initialLocation);
+  const [locationId, setLocationId] = useState(initialLocationId);
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    onSubmit(query, location);
+    onSubmit(query, locationId);
   }
 
   return (
-    <form
-      onSubmit={submit}
-      className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(220px,0.55fr)_auto]"
-    >
-      <InputGroup className="h-10 bg-background">
+    <form onSubmit={submit} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <InputGroup className="flex-1">
         <InputGroupAddon>
           <Search />
         </InputGroupAddon>
         <InputGroupInput
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Job title, company, or keyword"
-          aria-label="Search jobs"
+          placeholder={t('queryPlaceholder')}
+          aria-label={t('queryAriaLabel')}
         />
       </InputGroup>
-      <InputGroup className="h-10 bg-background">
-        <InputGroupAddon>
-          <MapPin />
-        </InputGroupAddon>
-        <InputGroupInput
-          value={location}
-          onChange={(event) => setLocation(event.target.value)}
-          placeholder="Location"
-          aria-label="Location"
-        />
-      </InputGroup>
-      <Button type="submit" className="h-10 px-5">
+      <LocationCascader
+        value={locationId}
+        onChange={(selection) => setLocationId(selection.id)}
+        placeholder={t('locationPlaceholder')}
+        ariaLabel={t('locationAriaLabel')}
+        className="sm:w-60"
+      />
+      <Button type="submit">
         <Search />
-        {submitLabel}
+        {resolvedSubmitLabel}
       </Button>
     </form>
   );

@@ -3,7 +3,8 @@ import { getTranslations } from 'next-intl/server';
 import { Suspense } from 'react';
 import { CompaniesListView } from '@/features/public/companies-list-view';
 import type { JobFacets, PublicCompaniesResponse } from '@/features/public/types';
-import { publicApiServerRequest } from '@/lib/public-api-server';
+import { publicApiServerRequest, publicResultData } from '@/lib/public-api-server';
+import { loadCompanyQuery, serializeCompanyQuery } from '@/features/public/public-list-query';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('metadata.companies');
@@ -14,22 +15,12 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-function queryStringFrom(searchParams: Record<string, string | string[] | undefined>) {
-  const params = new URLSearchParams();
-  for (const key of ['q', 'industryId', 'location', 'page'] as const) {
-    const value = searchParams[key];
-    const first = Array.isArray(value) ? value[0] : value;
-    if (first?.trim()) params.set(key, first.trim());
-  }
-  return params.toString();
-}
-
 export default async function CompaniesPage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const queryString = queryStringFrom(await searchParams);
+  const queryString = serializeCompanyQuery(await loadCompanyQuery(searchParams));
   const apiParams = new URLSearchParams(queryString);
   apiParams.set('limit', '20');
   const [result, facets] = await Promise.all([
@@ -39,8 +30,8 @@ export default async function CompaniesPage({
   return (
     <Suspense fallback={null}>
       <CompaniesListView
-        initialResult={result}
-        initialFacets={facets}
+        initialResult={publicResultData(result)}
+        initialFacets={publicResultData(facets)}
         initialQueryString={queryString}
       />
     </Suspense>

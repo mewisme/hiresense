@@ -14,7 +14,7 @@ import {
   CardTitle,
 } from '@hiresense/ui/components/card';
 import { Spinner } from '@hiresense/ui/components/spinner';
-import { verifyEmail } from '@/lib/api-client';
+import { getUserFacingError, verifyEmail } from '@/lib/api-client';
 
 export function VerifyEmailView() {
   const t = useTranslations('auth');
@@ -31,7 +31,7 @@ export function VerifyEmailView() {
       () => active && setStatus('verified'),
       (reason) => {
         if (!active) return;
-        setError(reason instanceof Error ? reason.message : t('unableVerifyEmail'));
+        setError(getUserFacingError(reason, t('unableVerifyEmail')));
         setStatus('error');
       },
     );
@@ -41,14 +41,14 @@ export function VerifyEmailView() {
   }, [t, token]);
 
   return (
-    <Card>
+    <Card className="mx-auto max-w-sm">
       <CardHeader className="text-center">
-        <CardTitle className="text-xl">
+        <CardTitle className="text-display text-3xl">
           <h1>{t('verificationTitle')}</h1>
         </CardTitle>
         <CardDescription>{t('verificationDescription')}</CardDescription>
       </CardHeader>
-      <CardContent className="grid gap-4">
+      <CardContent className="flex flex-col gap-4">
         {status === 'verifying' ? (
           <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
             <Spinner />
@@ -68,7 +68,7 @@ export function VerifyEmailView() {
           </Alert>
         ) : null}
         {status !== 'verifying' ? (
-          <Button nativeButton={false} render={<Link href="/login" />}>
+          <Button nativeButton={false} className="w-full" render={<Link href="/login" />}>
             {t('signIn')}
           </Button>
         ) : null}

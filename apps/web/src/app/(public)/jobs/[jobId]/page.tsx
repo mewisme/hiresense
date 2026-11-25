@@ -1,8 +1,14 @@
 import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
 import { getTranslations } from 'next-intl/server';
 import { JobDetailView } from '@/features/public/job-detail-view';
 import type { PublicJobListItem } from '@/features/public/types';
-import { publicApiServerRequest, publicCanonicalUrl, safeJsonLd } from '@/lib/public-api-server';
+import {
+  publicApiServerRequest,
+  publicCanonicalUrl,
+  publicResultData,
+  safeJsonLd,
+} from '@/lib/public-api-server';
 
 function descriptionFor(job: PublicJobListItem) {
   return (job.version.summary ?? job.version.description).replace(/\s+/g, ' ').trim().slice(0, 180);
@@ -19,8 +25,18 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { jobId } = await params;
   const t = await getTranslations('metadata.jobDetail');
-  const job = await loadJob(jobId);
-  if (!job) return { title: t('fallbackTitle'), alternates: { canonical: `/jobs/${jobId}` } };
+  const result = await loadJob(jobId);
+  if (result.kind === 'notFound') {
+    return {
+      title: t('fallbackTitle'),
+      alternates: { canonical: `/jobs/${jobId}` },
+      robots: { index: false, follow: false },
+    };
+  }
+  if (result.kind === 'unavailable') {
+    return { title: t('fallbackTitle'), alternates: { canonical: `/jobs/${jobId}` } };
+  }
+  const job = result.data;
   const title = t('title', { job: job.version.title, company: job.company.name });
   return {
     title,
@@ -74,12 +90,15 @@ function jobPostingJsonLd(job: PublicJobListItem) {
 
 export default async function JobDetailPage({ params }: { params: Promise<{ jobId: string }> }) {
   const { jobId } = await params;
-  const [job, related] = await Promise.all([
+  const [jobResult, relatedResult] = await Promise.all([
     loadJob(jobId),
     publicApiServerRequest<{ items: PublicJobListItem[] }>(
       `/api/jobs/${encodeURIComponent(jobId)}/related`,
     ),
   ]);
+  if (jobResult.kind === 'notFound') notFound();
+  const job = publicResultData(jobResult);
+  const related = publicResultData(relatedResult);
   return (
     <>
       {job ? (

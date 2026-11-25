@@ -2,7 +2,8 @@
 
 import { useTranslations } from 'next-intl';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useState, useSyncExternalStore } from 'react';
+import type { VerificationWatch } from '@hiresense/types';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Button } from '@hiresense/ui/components/button';
 import {
@@ -17,15 +18,27 @@ import { Input } from '@hiresense/ui/components/input';
 import { Spinner } from '@hiresense/ui/components/spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@hiresense/ui/components/tabs';
 import {
-  hasRole,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@hiresense/ui/components/select';
+import { resolveWorkspaceReturnPath } from '@/lib/workspace-navigation';
+import { useEmailVerificationWatch } from '@/lib/realtime/use-email-verification-watch';
+import { detectMailProvider } from './mail-provider';
+import {
+  ApiError,
+  getDevAccounts,
+  getUserFacingError,
   login,
   register,
   resendEmailVerification,
   type AuthSession,
+  type DevAccount,
 } from '@/lib/api-client';
 
 type AuthMode = 'login' | 'register';
-
 function getDefaultMode(value: string | null): AuthMode {
   return value === 'register' ? 'register' : 'login';
 }
@@ -49,17 +62,18 @@ export function LoginForm() {
   const [resending, setResending] = useState(false);
   const [resent, setResent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [devAccounts, setDevAccounts] = useState<DevAccount[]>([]);
+  const [verificationWatch, setVerificationWatch] = useState<VerificationWatch | null>(null);
+  const [verifiedNotice, setVerifiedNotice] = useState(false);
+
+  useEffect(() => {
+    getDevAccounts().then(setDevAccounts);
+  }, []);
 
   function redirectAfterAuth(session: AuthSession) {
-    const returnTo = searchParams.get('returnTo');
-    if (returnTo?.startsWith('/') && !returnTo.startsWith('//')) {
-      router.push(returnTo);
-      return;
-    }
-    if (hasRole(session, 'ADMIN')) router.push('/admin');
-    else if (hasRole(session, 'CANDIDATE')) router.push('/candidate');
-    else if (hasRole(session, 'RECRUITER')) router.push('/recruiter');
-    else router.push('/');
+    router.push(
+      resolveWorkspaceReturnPath(session.user.workspaces ?? [], searchParams.get('returnTo')),
+    );
   }
 
   function changeMode(nextMode: string) {
@@ -67,6 +81,8 @@ export function LoginForm() {
     setMode(next);
     setError(null);
     setPendingEmail(null);
+    setVerificationWatch(null);
+    setVerifiedNotice(false);
     const params = new URLSearchParams(searchParams.toString());
     if (next === 'register') params.set('mode', 'register');
     else params.delete('mode');
@@ -81,17 +97,30 @@ export function LoginForm() {
       return;
     }
     setSubmitting(true);
+    setVerifiedNotice(false);
     setError(null);
     try {
       if (mode === 'register') {
         const result = await register(email, password);
+        setVerificationWatch(result.verificationWatch ?? null);
         setPendingEmail(result.email);
         setRegistrationEmailSent(result.emailSent);
         return;
       }
       redirectAfterAuth(await login(email, password));
     } catch (authError) {
-      setError(authError instanceof Error ? authError.message : t('unableContinue'));
+      if (
+        mode === 'login' &&
+        authError instanceof ApiError &&
+        authError.code === 'EMAIL_NOT_VERIFIED'
+      ) {
+        setVerificationWatch(authError.verificationWatch ?? null);
+        setPendingEmail(email.trim());
+        setRegistrationEmailSent(true);
+        setResent(false);
+        return;
+      }
+      setError(getUserFacingError(authError, t('unableContinue')));
     } finally {
       setSubmitting(false);
     }
@@ -105,22 +134,36 @@ export function LoginForm() {
       await resendEmailVerification(pendingEmail);
       setResent(true);
     } catch (sendError) {
-      setError(sendError instanceof Error ? sendError.message : t('unableResendVerification'));
+      setError(getUserFacingError(sendError, t('unableResendVerification')));
     } finally {
       setResending(false);
     }
   }
 
+  const mailProvider = pendingEmail ? detectMailProvider(pendingEmail) : null;
+
+  // The capability lives only in memory on the pending screen; verification elsewhere returns
+  // the user to sign-in with their email kept. No automatic login or redirect.
+  useEmailVerificationWatch({
+    watch: pendingEmail ? verificationWatch : null,
+    onVerified: () => {
+      changeMode('login');
+      setPassword('');
+      setConfirmPassword('');
+      setVerifiedNotice(true);
+    },
+  });
+
   if (pendingEmail) {
     return (
-      <Card>
+      <Card className="mx-auto max-w-sm">
         <CardHeader className="text-center">
-          <CardTitle className="text-xl">
+          <CardTitle className="text-display text-3xl">
             <h1>{t('checkEmail')}</h1>
           </CardTitle>
           <CardDescription>{t('verifyBeforeSignIn', { email: pendingEmail })}</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-3">
+        <CardContent className="flex flex-col gap-3">
           {!registrationEmailSent ? (
             <Alert variant="destructive">
               <AlertTitle>{t('verificationNotDelivered')}</AlertTitle>
@@ -139,8 +182,23 @@ export function LoginForm() {
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}
-          <Button onClick={() => changeMode('login')}>{t('backToSignIn')}</Button>
-          <Button variant="outline" onClick={resend} disabled={resending}>
+          {mailProvider ? (
+            <Button
+              nativeButton={false}
+              className="w-full"
+              render={<a href={mailProvider.url} target="_blank" rel="noopener noreferrer" />}
+            >
+              {t('openMailbox', { provider: mailProvider.name })}
+            </Button>
+          ) : null}
+          <Button
+            variant={mailProvider ? 'outline' : 'default'}
+            className="w-full"
+            onClick={() => changeMode('login')}
+          >
+            {t('backToSignIn')}
+          </Button>
+          <Button variant="outline" className="w-full" onClick={resend} disabled={resending}>
             {resending ? (
               <>
                 <Spinner />
@@ -156,9 +214,9 @@ export function LoginForm() {
   }
 
   return (
-    <Card>
+    <Card className="mx-auto max-w-sm">
       <CardHeader className="text-center">
-        <CardTitle className="text-xl">
+        <CardTitle className="text-display text-3xl">
           <h1>{t('openHireSense')}</h1>
         </CardTitle>
         <CardDescription>{t('description')}</CardDescription>
@@ -172,6 +230,32 @@ export function LoginForm() {
           <TabsContent value={mode} className="pt-4">
             <form onSubmit={onSubmit}>
               <FieldGroup>
+                {mode === 'login' && devAccounts.length > 0 ? (
+                  <Field>
+                    <FieldLabel htmlFor="seed-account">{t('seedAccount')}</FieldLabel>
+                    <Select
+                      value=""
+                      onValueChange={(value) => {
+                        const account = devAccounts.find((item) => item.email === value);
+                        if (!account) return;
+                        setEmail(account.email);
+                        setPassword(account.password);
+                        setError(null);
+                      }}
+                    >
+                      <SelectTrigger id="seed-account" className="w-full">
+                        <SelectValue placeholder={t('seedAccountPlaceholder')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {devAccounts.map((account) => (
+                          <SelectItem key={account.email} value={account.email}>
+                            {account.email} · {account.role}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                ) : null}
                 <Field>
                   <FieldLabel htmlFor="email">{t('email')}</FieldLabel>
                   <Input
@@ -209,6 +293,12 @@ export function LoginForm() {
                       onChange={(event) => setConfirmPassword(event.target.value)}
                     />
                   </Field>
+                ) : null}
+                {mode === 'login' && verifiedNotice ? (
+                  <Alert>
+                    <AlertTitle>{t('emailVerifiedTitle')}</AlertTitle>
+                    <AlertDescription>{t('emailVerifiedDescription')}</AlertDescription>
+                  </Alert>
                 ) : null}
                 {error ? (
                   <Alert variant="destructive">

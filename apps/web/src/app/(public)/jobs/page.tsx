@@ -4,37 +4,16 @@ import { Suspense } from 'react';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
 import { JobsListView } from '@/features/public/jobs-list-view';
 import type { JobFacets, PublicJobsResponse } from '@/features/public/types';
-import { publicApiServerRequest } from '@/lib/public-api-server';
+import { publicApiServerRequest, publicResultData } from '@/lib/public-api-server';
+import {
+  loadJobQuery,
+  publicJobsApiQuery,
+  serializeJobQuery,
+} from '@/features/public/public-list-query';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('metadata.jobs');
   return { title: t('title'), description: t('description'), alternates: { canonical: '/jobs' } };
-}
-
-const QUERY_KEYS = [
-  'q',
-  'companyId',
-  'industryId',
-  'location',
-  'employmentType',
-  'workplaceType',
-  'skillId',
-  'experienceMinMonths',
-  'experienceMaxMonths',
-  'salaryCurrency',
-  'salaryMin',
-  'sort',
-  'page',
-] as const;
-
-function queryStringFrom(searchParams: Record<string, string | string[] | undefined>) {
-  const params = new URLSearchParams();
-  for (const key of QUERY_KEYS) {
-    const value = searchParams[key];
-    const first = Array.isArray(value) ? value[0] : value;
-    if (first?.trim()) params.set(key, first.trim());
-  }
-  return params.toString();
 }
 
 export default async function JobsPage({
@@ -42,8 +21,8 @@ export default async function JobsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const queryString = queryStringFrom(await searchParams);
-  const apiParams = new URLSearchParams(queryString);
+  const queryString = serializeJobQuery(await loadJobQuery(searchParams));
+  const apiParams = new URLSearchParams(publicJobsApiQuery(queryString));
   apiParams.set('limit', '20');
   const [result, facets] = await Promise.all([
     publicApiServerRequest<PublicJobsResponse>(`/api/jobs?${apiParams}`),
@@ -52,7 +31,7 @@ export default async function JobsPage({
   return (
     <Suspense
       fallback={
-        <div className="mx-auto w-full max-w-[1200px] space-y-4 px-4 py-8 sm:px-6">
+        <div className="layout-container flex flex-col gap-4 px-4 py-8 sm:px-6">
           <Skeleton className="h-24" />
           <Skeleton className="h-36" />
           <Skeleton className="h-36" />
@@ -60,8 +39,8 @@ export default async function JobsPage({
       }
     >
       <JobsListView
-        initialResult={result}
-        initialFacets={facets}
+        initialResult={publicResultData(result)}
+        initialFacets={publicResultData(facets)}
         initialQueryString={queryString}
       />
     </Suspense>

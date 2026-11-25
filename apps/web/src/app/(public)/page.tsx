@@ -6,7 +6,7 @@ import type {
   PublicCompaniesResponse,
   PublicJobsResponse,
 } from '@/features/public/types';
-import { publicApiServerRequest } from '@/lib/public-api-server';
+import { publicApiServerRequest, publicResultData } from '@/lib/public-api-server';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('metadata.home');
@@ -19,5 +19,11 @@ export default async function Home() {
     publicApiServerRequest<JobFacets>('/api/discovery/job-facets'),
     publicApiServerRequest<PublicCompaniesResponse>('/api/public/companies?limit=6'),
   ]);
-  return <PublicHomeView initialJobs={jobs} initialFacets={facets} initialCompanies={companies} />;
+  return (
+    <PublicHomeView
+      initialJobs={publicResultData(jobs)}
+      initialFacets={publicResultData(facets)}
+      initialCompanies={publicResultData(companies)}
+    />
+  );
 }

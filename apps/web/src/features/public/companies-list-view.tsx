@@ -1,129 +1,213 @@
 'use client';
 
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Building2, MapPin, Search } from 'lucide-react';
-import { Badge } from '@hiresense/ui/components/badge';
+import { useTranslations } from 'next-intl';
+import { Building2, CircleAlert, MapPin, Search } from 'lucide-react';
+import { AdvancedFilterSheet, QuickFilterSelect } from '@/components/filter/filter-primitives';
+import { companiesFilterParsers, serializeCompanyQuery } from './public-list-query';
+import { useFilterQueryState } from '@/hooks/use-filter-query-state';
+import { Badge } from '@/components/reui/badge';
 import { PageEmptyState } from '@/components/page/page-empty-state';
+import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Button } from '@hiresense/ui/components/button';
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@hiresense/ui/components/empty';
+import { Field, FieldGroup, FieldLabel } from '@hiresense/ui/components/field';
 import { Input } from '@hiresense/ui/components/input';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@hiresense/ui/components/input-group';
 import {
-  Pagination,
-  PaginationContent,
-  PaginationItem,
-  PaginationLink,
-  PaginationNext,
-  PaginationPrevious,
-} from '@hiresense/ui/components/pagination';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@hiresense/ui/components/select';
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemTitle,
+} from '@hiresense/ui/components/item';
+import { PagePagination } from '@/components/reui/page-pagination';
 import { Skeleton } from '@hiresense/ui/components/skeleton';
-import { apiRequest } from '@/lib/api-client';
+import { useAppFormatters } from '@/i18n/use-app-formatters';
+import { apiRequest, getUserFacingError } from '@/lib/api-client';
+import { CompanyLogo } from './company-logo';
+import { LocationCascader } from '@/components/location/location-cascader';
 import type { JobFacets, PublicCompaniesResponse, PublicCompany } from './types';
 
+const CLEAR_ALL_VALUES: Record<string, null> = {
+  q: null,
+  industryId: null,
+  locationId: null,
+  sizeMin: null,
+  sizeMax: null,
+  minActiveJobs: null,
+  page: null,
+};
+
 function CompanyCard({ company }: { company: PublicCompany }) {
+  const t = useTranslations('public.companies');
   const size =
-    company.companySizeMin != null || company.companySizeMax != null
-      ? `${company.companySizeMin ?? '?'}–${company.companySizeMax ?? '?'} employees`
-      : null;
+    company.companySizeMin != null && company.companySizeMax != null
+      ? t('employeesRange', { min: company.companySizeMin, max: company.companySizeMax })
+      : company.companySizeMin != null
+        ? t('employeesMin', { min: company.companySizeMin })
+        : company.companySizeMax != null
+          ? t('employeesMax', { max: company.companySizeMax })
+          : null;
   return (
-    <Link
-      href={`/companies/${company.id}`}
-      className="min-w-0 overflow-hidden rounded-xl border bg-card p-4 transition-colors hover:bg-muted/40 sm:p-5"
+    <Item
+      variant="outline"
+      render={<Link href={`/companies/${company.id}`} />}
+      className="min-w-0 items-start transition-colors hover:bg-muted/50"
     >
-      <div className="flex items-start gap-3">
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-          <Building2 className="size-4" />
+      <CompanyLogo logoUrl={company.logoUrl} name={company.name} className="size-10 shrink-0" />
+      <ItemContent className="min-w-0 flex-1">
+        <div className="flex items-start justify-between gap-3">
+          <ItemTitle className="leading-5">{company.name}</ItemTitle>
+          <Badge variant="primary-light" className="shrink-0 tabular-nums">
+            {t('jobsCount', { count: company.activeJobCount })}
+          </Badge>
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-3">
-            <h2 className="font-medium leading-5">{company.name}</h2>
-            <Badge variant="secondary" className="shrink-0">
-              {company.activeJobCount} jobs
+        <ItemDescription className="line-clamp-2">
+          {company.description ?? t('cardDescriptionFallback')}
+        </ItemDescription>
+        <div className="flex min-w-0 flex-wrap gap-1.5">
+          {company.headquartersAddress ? (
+            <Badge variant="outline" className="max-w-full overflow-hidden">
+              <MapPin />
+              <span className="truncate">{company.headquartersAddress}</span>
             </Badge>
-          </div>
-          <p className="mt-2 line-clamp-2 text-sm leading-6 text-muted-foreground">
-            {company.description ?? 'View the company profile and current openings.'}
-          </p>
-          <div className="mt-3 flex min-w-0 flex-wrap gap-1.5">
-            {company.headquartersAddress ? (
-              <Badge variant="outline" className="max-w-full overflow-hidden">
-                <MapPin className="size-3 shrink-0" />
-                <span className="truncate">{company.headquartersAddress}</span>
-              </Badge>
-            ) : null}
-            {size ? <Badge variant="outline">{size}</Badge> : null}
-            {company.industries.slice(0, 2).map((industry) => (
-              <Badge key={industry.id} variant="outline" className="max-w-full">
-                <span className="truncate">{industry.name}</span>
-              </Badge>
-            ))}
-          </div>
+          ) : null}
+          {size ? <Badge variant="outline">{size}</Badge> : null}
+          {company.industries.slice(0, 2).map((industry) => (
+            <Badge key={industry.id} variant="outline" className="max-w-full">
+              <span className="truncate">{industry.name}</span>
+            </Badge>
+          ))}
         </div>
-      </div>
-    </Link>
+      </ItemContent>
+    </Item>
   );
 }
 
 function CompanySearchForm({
   initialQuery,
-  initialLocation,
+  initialLocationId,
   onSubmit,
 }: {
   initialQuery: string;
-  initialLocation: string;
-  onSubmit: (query: string, location: string) => void;
+  initialLocationId: string;
+  onSubmit: (query: string, locationId: string) => void;
 }) {
+  const t = useTranslations('public.companies');
   const [query, setQuery] = useState(initialQuery);
-  const [location, setLocation] = useState(initialLocation);
+  const [locationId, setLocationId] = useState(initialLocationId);
   function submit(event: FormEvent) {
     event.preventDefault();
-    onSubmit(query, location);
+    onSubmit(query, locationId);
   }
   return (
     <form
       onSubmit={submit}
       className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)_auto]"
     >
-      <div className="relative">
-        <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-        <Input
-          className="h-9 pl-8"
+      <InputGroup>
+        <InputGroupAddon>
+          <Search />
+        </InputGroupAddon>
+        <InputGroupInput
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search companies"
-          aria-label="Search companies"
+          placeholder={t('searchPlaceholder')}
+          aria-label={t('searchAriaLabel')}
         />
-      </div>
-      <div className="relative">
-        <MapPin className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-        <Input
-          className="h-9 pl-8"
-          value={location}
-          onChange={(event) => setLocation(event.target.value)}
-          placeholder="Headquarters"
-          aria-label="Company location"
-        />
-      </div>
+      </InputGroup>
+      <LocationCascader
+        value={locationId}
+        onChange={(selection) => setLocationId(selection.id)}
+        placeholder={t('locationPlaceholder')}
+        ariaLabel={t('locationAriaLabel')}
+      />
       <Button type="submit">
         <Search />
-        Search
+        {t('search')}
       </Button>
     </form>
+  );
+}
+
+function CompanySizeFilterEditor({
+  sizeMin,
+  sizeMax,
+  minActiveJobs,
+  activeCount,
+  onApply,
+}: {
+  sizeMin: string;
+  sizeMax: string;
+  minActiveJobs: string;
+  activeCount: number;
+  onApply: (changes: {
+    sizeMin: string | null;
+    sizeMax: string | null;
+    minActiveJobs: string | null;
+  }) => void;
+}) {
+  const t = useTranslations('public.companies');
+  const [sizeForm, setSizeForm] = useState({ sizeMin, sizeMax, minActiveJobs });
+  return (
+    <AdvancedFilterSheet
+      triggerLabel={t('filters')}
+      activeCount={activeCount}
+      title={t('filters')}
+      description={t('description')}
+      applyLabel={t('applyFilters')}
+      resetLabel={t('clearFilters')}
+      onApply={() => {
+        onApply({
+          sizeMin: sizeForm.sizeMin.trim() === '' ? null : sizeForm.sizeMin.trim(),
+          sizeMax: sizeForm.sizeMax.trim() === '' ? null : sizeForm.sizeMax.trim(),
+          minActiveJobs:
+            sizeForm.minActiveJobs.trim() === '' ? null : sizeForm.minActiveJobs.trim(),
+        });
+      }}
+      onReset={() => {
+        setSizeForm({ sizeMin: '', sizeMax: '', minActiveJobs: '' });
+        onApply({ sizeMin: null, sizeMax: null, minActiveJobs: null });
+      }}
+    >
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="company-size-min">{t('sizeMin')}</FieldLabel>
+          <Input
+            id="company-size-min"
+            type="number"
+            min={0}
+            max={100000}
+            value={sizeForm.sizeMin}
+            onChange={(event) => setSizeForm((s) => ({ ...s, sizeMin: event.target.value }))}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="company-size-max">{t('sizeMax')}</FieldLabel>
+          <Input
+            id="company-size-max"
+            type="number"
+            min={0}
+            max={100000}
+            value={sizeForm.sizeMax}
+            onChange={(event) => setSizeForm((s) => ({ ...s, sizeMax: event.target.value }))}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="company-min-jobs">{t('minActiveJobs')}</FieldLabel>
+          <Input
+            id="company-min-jobs"
+            type="number"
+            min={0}
+            max={1000}
+            value={sizeForm.minActiveJobs}
+            onChange={(event) => setSizeForm((s) => ({ ...s, minActiveJobs: event.target.value }))}
+          />
+        </Field>
+      </FieldGroup>
+    </AdvancedFilterSheet>
   );
 }
 
@@ -136,23 +220,37 @@ export function CompaniesListView({
   initialFacets?: JobFacets | null;
   initialQueryString?: string;
 }) {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const queryString = searchParams.toString();
-  const [result, setResult] = useState<PublicCompaniesResponse | null>(initialResult);
-  const [facets, setFacets] = useState<JobFacets | null>(initialFacets);
-  const [loading, setLoading] = useState(!initialResult);
-  const [error, setError] = useState<string | null>(null);
-  const industryId = searchParams.get('industryId') ?? '';
-  const page = Math.max(1, Number(searchParams.get('page') ?? '1') || 1);
-
+  const t = useTranslations('public.companies');
+  const tCommon = useTranslations('common');
+  const [reloadToken, setReloadToken] = useState(0);
+  const format = useAppFormatters();
+  const [queryValues, setQueryValues] = useFilterQueryState(companiesFilterParsers);
+  const queryString = useMemo(() => serializeCompanyQuery(queryValues), [queryValues]);
+  const [snapshot, setSnapshot] = useState<{
+    key: string;
+    result: PublicCompaniesResponse | null;
+    error: string | null;
+  } | null>(null);
+  const usesServerResult = queryString === initialQueryString && initialResult !== null;
+  const activeSnapshot = snapshot?.key === queryString ? snapshot : null;
+  const result = usesServerResult ? initialResult : (activeSnapshot?.result ?? null);
+  const loading = usesServerResult ? false : activeSnapshot === null;
+  const error = usesServerResult ? null : (activeSnapshot?.error ?? null);
+  const [fetchedFacets, setFetchedFacets] = useState<JobFacets | null>(null);
+  const facets = initialFacets ?? fetchedFacets;
+  const industryId = queryValues.industryId?.[0] ?? '';
+  const page = Math.max(1, queryValues.page ?? 1);
+  const sizeCount =
+    (queryValues.sizeMin ? 1 : 0) +
+    (queryValues.sizeMax ? 1 : 0) +
+    (queryValues.minActiveJobs ? 1 : 0);
   useEffect(() => {
     if (initialFacets) return;
     let cancelled = false;
     async function loadFacets() {
       try {
         const next = await apiRequest<JobFacets>('/api/discovery/job-facets');
-        if (!cancelled) setFacets(next);
+        if (!cancelled) setFetchedFacets(next);
       } catch {}
     }
     void loadFacets();
@@ -163,36 +261,51 @@ export function CompaniesListView({
 
   useEffect(() => {
     if (initialResult && queryString === initialQueryString) return;
-    let cancelled = false;
+    const controller = new AbortController();
     async function load() {
-      setLoading(true);
-      setError(null);
       try {
         const params = new URLSearchParams(queryString);
         params.set('limit', '20');
-        const next = await apiRequest<PublicCompaniesResponse>(`/api/public/companies?${params}`);
-        if (!cancelled) setResult(next);
+        const nextResult = await apiRequest<PublicCompaniesResponse>(
+          `/api/public/companies?${params}`,
+          {
+            signal: controller.signal,
+          },
+        );
+        if (!controller.signal.aborted) {
+          setSnapshot({ key: queryString, result: nextResult, error: null });
+        }
       } catch (loadError) {
-        if (!cancelled)
-          setError(loadError instanceof Error ? loadError.message : 'Unable to load companies.');
-      } finally {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) {
+          setSnapshot({
+            key: queryString,
+            result: null,
+            error: getUserFacingError(loadError, t('unableLoadCompanies')),
+          });
+        }
       }
     }
     void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [initialQueryString, initialResult, queryString]);
+    return () => controller.abort();
+  }, [initialQueryString, initialResult, queryString, reloadToken, t]);
 
-  function updateParams(changes: Record<string, string | null>, resetPage = true) {
-    const params = new URLSearchParams(queryString);
+  function updateParams(changes: Record<string, string | string[] | null>, resetPage = true) {
+    const next: Record<string, string | string[] | number | null> = {};
     for (const [key, value] of Object.entries(changes)) {
-      if (value?.trim()) params.set(key, value.trim());
-      else params.delete(key);
+      if (Array.isArray(value)) {
+        const cleaned = value.map((item) => item.trim()).filter(Boolean);
+        next[key] = cleaned.length > 0 ? cleaned : null;
+        continue;
+      }
+      next[key] = value?.trim() ? value.trim() : null;
     }
-    if (resetPage) params.delete('page');
-    router.push(params.size ? `/companies?${params}` : '/companies');
+    if (resetPage) next.page = null;
+    void setQueryValues(next);
+  }
+
+  function retry() {
+    setSnapshot(null);
+    setReloadToken((value) => value + 1);
   }
 
   function pageHref(nextPage: number) {
@@ -203,68 +316,73 @@ export function CompaniesListView({
   }
 
   return (
-    <div className="mx-auto w-full max-w-[1200px] space-y-6 px-4 py-7 sm:px-6 md:py-9">
-      <div>
-        <p className="text-sm font-medium text-muted-foreground">Company discovery</p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight md:text-3xl">
-          Companies hiring now
-        </h1>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-          Explore public company profiles and their active HireSense jobs without signing in.
-        </p>
-      </div>
-      <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <CompanySearchForm
-          key={`${searchParams.get('q') ?? ''}|${searchParams.get('location') ?? ''}`}
-          initialQuery={searchParams.get('q') ?? ''}
-          initialLocation={searchParams.get('location') ?? ''}
-          onSubmit={(query, location) => updateParams({ q: query, location })}
-        />
-        <Select
-          value={industryId || '__all__'}
-          onValueChange={(value) =>
-            updateParams({ industryId: value === '__all__' ? null : value })
-          }
-        >
-          <SelectTrigger className="w-full" aria-label="Company industry">
-            <SelectValue>
-              {(value) =>
-                value === '__all__'
-                  ? 'All industries'
-                  : (facets?.industries.find((item) => item.id === value)?.name ?? 'Industry')
-              }
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="__all__">All industries</SelectItem>
-            {facets?.industries.map((item) => (
-              <SelectItem key={item.id} value={item.id}>
-                {item.name} ({item.count})
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-      <div className="flex items-center justify-between border-b pb-3">
-        <p className="text-sm text-muted-foreground">
-          {result ? (
-            <>
-              <span className="font-medium text-foreground">
-                {result.pagination.total.toLocaleString()}
-              </span>{' '}
-              companies with active jobs
-            </>
-          ) : (
-            'Loading companies…'
-          )}
-        </p>
-        {searchParams.size > 0 ? (
-          <Button variant="ghost" size="sm" onClick={() => router.push('/companies')}>
-            Clear filters
-          </Button>
+    <div className="layout-container flex flex-col gap-4 px-4 py-6 sm:px-6 md:py-8">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <p className="text-xs text-muted-foreground">{t('subtitle')}</p>
+          <h1 className="text-display text-2xl sm:text-3xl">{t('title')}</h1>
+        </div>
+        {result ? (
+          <Badge variant="outline" className="tabular-nums">
+            {t('companiesWithJobs', { count: format.number(result.pagination.total) })}
+          </Badge>
         ) : null}
       </div>
-      {error ? <PageEmptyState title="Unable to load companies" description={error} /> : null}
+      <CompanySearchForm
+        key={`${queryValues.q ?? ''}|${queryValues.locationId ?? ''}`}
+        initialQuery={queryValues.q ?? ''}
+        initialLocationId={queryValues.locationId ?? ''}
+        onSubmit={(query, locationId) => updateParams({ q: query, locationId })}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <QuickFilterSelect
+          label={t('industry')}
+          value={industryId}
+          onChange={(value) => updateParams({ industryId: value || null })}
+          options={
+            facets?.industries.map((item) => ({
+              value: item.id,
+              label: item.name,
+              count: item.count,
+            })) ?? []
+          }
+          allLabel={t('allIndustries')}
+          ariaLabel={t('industryAriaLabel')}
+          size="sm"
+        />
+        <CompanySizeFilterEditor
+          key={`${queryValues.sizeMin ?? ''}|${queryValues.sizeMax ?? ''}|${queryValues.minActiveJobs ?? ''}`}
+          sizeMin={queryValues.sizeMin ?? ''}
+          sizeMax={queryValues.sizeMax ?? ''}
+          minActiveJobs={queryValues.minActiveJobs ?? ''}
+          activeCount={sizeCount}
+          onApply={(changes) => updateParams(changes)}
+        />
+      </div>
+      {sizeCount > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => updateParams({ sizeMin: null, sizeMax: null, minActiveJobs: null })}
+          >
+            {t('clearFilters')}
+          </Button>
+        </div>
+      ) : null}
+      {error ? (
+        <Alert variant="destructive">
+          <CircleAlert />
+          <AlertTitle>{t('unableLoadCompanies')}</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+          <div className="col-start-2 mt-2">
+            <Button variant="outline" size="sm" onClick={retry}>
+              {tCommon('retry')}
+            </Button>
+          </div>
+        </Alert>
+      ) : null}
       {loading ? (
         <div className="grid gap-3 md:grid-cols-2">
           <Skeleton className="h-40" />
@@ -274,57 +392,38 @@ export function CompaniesListView({
         </div>
       ) : null}
       {!loading && !error && result?.items.length === 0 ? (
-        <Empty className="min-h-64 border bg-card">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Building2 />
-            </EmptyMedia>
-            <EmptyTitle>No companies found</EmptyTitle>
-            <EmptyDescription>Try a broader search or remove the industry filter.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <PageEmptyState
+          icon={<Building2 />}
+          title={t('noCompaniesFound')}
+          description={t('noCompaniesDescription')}
+        >
+          {sizeCount > 0 || queryValues.q || queryValues.locationId || industryId ? (
+            <Button
+              variant="outline"
+              onClick={() => {
+                void setQueryValues(CLEAR_ALL_VALUES);
+              }}
+            >
+              {t('clearFilters')}
+            </Button>
+          ) : null}
+        </PageEmptyState>
       ) : null}
       {!loading && !error && result?.items.length ? (
-        <div className="grid gap-3 md:grid-cols-2">
+        <ItemGroup className="grid gap-3 md:grid-cols-2">
           {result.items.map((company) => (
             <CompanyCard key={company.id} company={company} />
           ))}
-        </div>
+        </ItemGroup>
       ) : null}
       {result && result.pagination.totalPages > 1 ? (
-        <Pagination className="pt-3">
-          <PaginationContent>
-            <PaginationItem>
-              <PaginationPrevious
-                href={pageHref(Math.max(1, page - 1))}
-                aria-disabled={page <= 1}
-                className={page <= 1 ? 'pointer-events-none opacity-50' : undefined}
-              />
-            </PaginationItem>
-            {Array.from({ length: Math.min(5, result.pagination.totalPages) }, (_, index) => {
-              const start = Math.max(1, Math.min(page - 2, result.pagination.totalPages - 4));
-              const pageNo = start + index;
-              return (
-                <PaginationItem key={pageNo}>
-                  <PaginationLink href={pageHref(pageNo)} isActive={pageNo === page}>
-                    {pageNo}
-                  </PaginationLink>
-                </PaginationItem>
-              );
-            })}
-            <PaginationItem>
-              <PaginationNext
-                href={pageHref(Math.min(result.pagination.totalPages, page + 1))}
-                aria-disabled={page >= result.pagination.totalPages}
-                className={
-                  page >= result.pagination.totalPages
-                    ? 'pointer-events-none opacity-50'
-                    : undefined
-                }
-              />
-            </PaginationItem>
-          </PaginationContent>
-        </Pagination>
+        <PagePagination
+          page={page}
+          totalPages={result.pagination.totalPages}
+          pageHref={pageHref}
+          disabled={loading}
+          className="pt-3"
+        />
       ) : null}
     </div>
   );
