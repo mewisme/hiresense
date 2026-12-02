@@ -11,6 +11,7 @@ Authoritative technical documentation aligned with the current codebase. When do
 | [DATABASE.md](./DATABASE.md)                         | PostgreSQL 18 + pgvector schema (60 models), 22 migrations, SQL-only invariants, and migration/reset rules     |
 | [API.md](./API.md)                                   | HTTP API surface for NestJS (`/api/*`) and FastAPI (`/v2/*`), auth/CSRF/rate-limit rules, and error format     |
 | [AI_SYSTEM.md](./AI_SYSTEM.md)                       | Backend-owned AI orchestration, FastAPI `/v2` local runtime, worker recovery, ResumeProfile, recommendations   |
+| [AI_RUST.md](./AI_RUST.md)                           | Rust rewrite of the local AI service (`apps/ai-rust`): `config.yml` keys, commands, design, differences        |
 | [SCORING_FORMULAS.md](./SCORING_FORMULAS.md)         | Exact matching, resume-parsing, recommendation-ranking, and recruiter-analytics formulas with source locations |
 | [AUTHORIZATION.md](./AUTHORIZATION.md)               | RBAC hierarchy, company membership matrix, workspace contracts, company ownership admin, and regression scope  |
 | [SECURITY_AND_PRIVACY.md](./SECURITY_AND_PRIVACY.md) | Sessions/cookies/CSRF, upload validation, CV/profile PII projection, log redaction, image pins, and audits     |
