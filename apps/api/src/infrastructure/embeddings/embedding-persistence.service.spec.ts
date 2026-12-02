@@ -162,10 +162,13 @@ describe('EmbeddingPersistenceService', () => {
       'retrieval_query',
       profile,
     );
-    expect(embed).toHaveBeenCalledWith({
-      texts: ['PostgreSQL'],
-      task: 'retrieval_query',
-    });
+    expect(embed).toHaveBeenCalledWith(
+      {
+        texts: ['PostgreSQL'],
+        task: 'retrieval_query',
+      },
+      undefined,
+    );
     expect(persist).toHaveBeenCalledWith(owner, 'retrieval_query', profile, [
       expect.objectContaining({
         sourceKey: 'job-skill:2',
@@ -251,10 +254,13 @@ describe('EmbeddingPersistenceService', () => {
       'retrieval_document',
       profile,
     );
-    expect(embed).toHaveBeenCalledWith({
-      texts: ['Backend APIs', 'Data analysis'],
-      task: 'retrieval_document',
-    });
+    expect(embed).toHaveBeenCalledWith(
+      {
+        texts: ['Backend APIs', 'Data analysis'],
+        task: 'retrieval_document',
+      },
+      undefined,
+    );
     expect(persistManyOwners).toHaveBeenCalledWith(
       [
         expect.objectContaining({

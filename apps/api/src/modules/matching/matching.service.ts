@@ -67,4 +67,17 @@ export class MatchingService {
       )
     ).application;
   }
+
+  /** Mutation entry point: manage-capable membership only (REVIEWER excluded). */
+  requireRecruiterApplicationManage(
+    companyId: string,
+    applicationId: string,
+    actor: CompanyActor,
+  ) {
+    return this.applicationsService.getForRecruiterManage(
+      companyId,
+      applicationId,
+      actor,
+    );
+  }
 }

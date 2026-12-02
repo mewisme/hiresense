@@ -266,6 +266,12 @@ function createMocks() {
     publicId: 'version-public-1',
   }));
 
+  const cloneTaxonomy =
+    jest.fn<(from: unknown, to: unknown, db?: unknown) => Promise<void>>();
+  const findVersionsByIds = jest.fn(
+    async () => [version()] as MockJobVersion[],
+  );
+
   const findActiveByPublicIds =
     jest.fn<
       (
@@ -358,6 +364,8 @@ function createMocks() {
     publishDraft,
     findById,
     findByIdWithSkills,
+    cloneTaxonomy,
+    findByIds: findVersionsByIds,
   } as unknown as JobVersionsRepository;
 
   const jobVersionSkillsRepository = {
@@ -412,6 +420,8 @@ function createMocks() {
       publishDraft,
       findById,
       findByIdWithSkills,
+      cloneTaxonomy,
+      findVersionsByIds,
       findActiveByPublicIds,
       createManySkills,
       findSkillsByVersionId,
@@ -792,6 +802,63 @@ describe('JobsService', () => {
       expect(mocks.updateDraft).not.toHaveBeenCalled();
       expect(result.createdNewVersion).toBe(true);
       expect(result.version.versionNo).toBe(2);
+    });
+
+    it('carries catalog metadata and taxonomy into a title-only v2 draft', async () => {
+      const { tx, service, mocks } = createMocks();
+      const published = {
+        ...version({
+          versionStatus: 'PUBLISHED',
+          publishedAt: new Date('2026-08-16T01:00:00.000Z'),
+        }),
+        seniorityLevel: 'SENIOR',
+        seniorityLabel: 'Senior',
+        openings: 3,
+        genderRequirement: 'ANY',
+        ageMin: 22,
+        ageMax: 45,
+        requirementTags: ['remote'],
+        salaryNegotiable: true,
+        salaryPeriod: 'MONTH',
+        salaryBasis: 'GROSS',
+        workingTime: ['Mon-Fri'],
+        howToApply: ['Apply online'],
+        managementExperienceMonths: 24,
+      };
+      const v2 = version({ id: '0198c8e8-0000-7000-8000-000000000021' });
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
+        job({ status: 'PUBLISHED', currentPublishedVersionId: published.id }),
+      );
+      mocks.findLatestByJobId.mockImplementation(async () => published);
+      mocks.getNextVersionNo.mockImplementation(async () => 2);
+      mocks.createVersion.mockImplementation(async () => v2);
+      mocks.findByIdWithSkills.mockImplementation(async () => ({
+        ...v2,
+        skills: [],
+      }));
+
+      await service.update(companyId, jobId, actor, { title: 'Renamed' });
+
+      expect(mocks.createVersion).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Renamed',
+          seniorityLevel: 'SENIOR',
+          seniorityLabel: 'Senior',
+          openings: 3,
+          genderRequirement: 'ANY',
+          ageMin: 22,
+          ageMax: 45,
+          requirementTags: ['remote'],
+          salaryNegotiable: true,
+          salaryPeriod: 'MONTH',
+          salaryBasis: 'GROSS',
+          workingTime: ['Mon-Fri'],
+          howToApply: ['Apply online'],
+          managementExperienceMonths: 24,
+        }),
+        tx,
+      );
+      expect(mocks.cloneTaxonomy).toHaveBeenCalledWith(published.id, v2.id, tx);
     });
 
     it('replaces draft skills when skills are explicitly provided', async () => {
@@ -1179,6 +1246,28 @@ describe('JobsService', () => {
       );
       expect(result.status).toBe('PUBLISHED');
       expect(result.closedAt).toBeNull();
+    });
+
+    it('rejects reopening when the pinned version deadline has passed', async () => {
+      const { service, mocks } = createMocks();
+
+      mocks.findActiveOwnedByPublicId.mockImplementation(async () =>
+        job({
+          status: 'CLOSED',
+          currentPublishedVersionId: version().id,
+          closedAt: new Date(),
+        }),
+      );
+      mocks.findVersionsByIds.mockImplementation(async () => [
+        version({ applicationDeadline: new Date(Date.now() - 1000) }),
+      ]);
+
+      await expect(
+        service.reopen(companyId, jobId, actor),
+      ).rejects.toMatchObject({
+        response: { code: 'JOB_APPLICATION_DEADLINE_EXPIRED' },
+      });
+      expect(mocks.reopenPausedOrClosed).not.toHaveBeenCalled();
     });
 
     it('rejects reopening when no published version exists', async () => {

@@ -1,4 +1,5 @@
 import type { EmbeddingProfileIdentity, EmbeddingTask } from '@hiresense/types';
+import type { ConfigService } from '@nestjs/config';
 import { describe, expect, it, jest } from '@jest/globals';
 import { recommendationHash } from '../../infrastructure/ai/recommendation-validation';
 import type {
@@ -129,6 +130,12 @@ function setup(count = 1) {
   const service = new RecommendationCorpusService(
     repository as unknown as JobVersionsRepository,
     embeddings as unknown as EmbeddingPersistenceService,
+    {
+      getOrThrow: (key: string) => {
+        if (key !== 'ai.recommendationCorpusMaxJobs') throw new Error(key);
+        return 2000;
+      },
+    } as unknown as ConfigService,
   );
   const parseRun = {
     id: 12n,
@@ -146,11 +153,15 @@ function setup(count = 1) {
 
 describe('RecommendationCorpusService', () => {
   it('hashes the entire serializable source-ordered manifest', async () => {
-    const { service, input } = setup(65);
+    const { service, input, repository } = setup(65);
     await expect(service.getManifest(input.query)).resolves.toEqual({
       entries: input.manifest,
       corpusHash: recommendationHash(input.manifest),
     });
+    expect(repository.findRecommendationCorpusManifest).toHaveBeenCalledWith(
+      input.query,
+      2000,
+    );
   });
 
   it('finishes an empty corpus without loading any embedding or assessment model', async () => {

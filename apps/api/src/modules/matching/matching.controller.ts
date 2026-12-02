@@ -57,7 +57,7 @@ export class MatchingController {
     @Param('applicationId', ParsePublicIdPipe) applicationId: string,
   ): Promise<ApplicationMatchRunStatusDto> {
     const application =
-      await this.matchingService.requireRecruiterApplicationAccess(
+      await this.matchingService.requireRecruiterApplicationManage(
         companyId,
         applicationId,
         user,
@@ -65,6 +65,7 @@ export class MatchingController {
     const run = await this.applicationMatchingService.enqueue(
       application,
       'baseline',
+      { userInitiated: true },
     );
     return applicationMatchRunStatusDto(run, 'baseline');
   }
@@ -78,7 +79,7 @@ export class MatchingController {
     @Param('applicationId', ParsePublicIdPipe) applicationId: string,
   ): Promise<ApplicationMatchRunStatusDto> {
     const application =
-      await this.matchingService.requireRecruiterApplicationAccess(
+      await this.matchingService.requireRecruiterApplicationManage(
         companyId,
         applicationId,
         user,
@@ -86,6 +87,7 @@ export class MatchingController {
     const run = await this.applicationMatchingService.enqueue(
       application,
       'semantic',
+      { userInitiated: true },
     );
     return applicationMatchRunStatusDto(run, 'semantic');
   }
@@ -99,7 +101,7 @@ export class MatchingController {
     @Param('applicationId', ParsePublicIdPipe) applicationId: string,
   ): Promise<ApplicationMatchRunStatusDto> {
     const application =
-      await this.matchingService.requireRecruiterApplicationAccess(
+      await this.matchingService.requireRecruiterApplicationManage(
         companyId,
         applicationId,
         user,
@@ -107,6 +109,7 @@ export class MatchingController {
     const run = await this.applicationMatchingService.enqueue(
       application,
       'hybrid',
+      { userInitiated: true },
     );
     return applicationMatchRunStatusDto(run, 'hybrid');
   }

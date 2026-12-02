@@ -425,9 +425,9 @@ describe('ApplicationHybridMatchingService', () => {
     ).rejects.toThrow('unsupported formula version');
   });
 
-  it('degrades to deterministic scoring when the AI service is unavailable', async () => {
+  it('degrades to deterministic scoring when embeddings are explicitly disabled', async () => {
     const { service, inputs } = createService({
-      semanticError: new AiClientError('AI_UNAVAILABLE', 'fetch failed'),
+      semanticError: new AiClientError('EMBEDDINGS_DISABLED', 'disabled'),
     });
     const result = await service.calculate(inputs);
 
@@ -441,7 +441,7 @@ describe('ApplicationHybridMatchingService', () => {
           weightedScore: null,
           details: expect.objectContaining({
             status: 'UNAVAILABLE',
-            unavailable: { code: 'AI_UNAVAILABLE', message: 'fetch failed' },
+            unavailable: { code: 'EMBEDDINGS_DISABLED', message: 'disabled' },
           }),
         }),
       ]),
@@ -458,9 +458,17 @@ describe('ApplicationHybridMatchingService', () => {
       'invalid semantic response',
     );
   });
-  it('returns baseline evidence when semantic is unavailable', async () => {
+  it('propagates transient semantic outages instead of publishing a degraded score', async () => {
+    for (const code of ['AI_TIMEOUT', 'AI_UNAVAILABLE']) {
+      const { service, inputs } = createService({
+        semanticError: new AiClientError(code, 'transient'),
+      });
+      await expect(service.calculate(inputs)).rejects.toMatchObject({ code });
+    }
+  });
+  it('returns baseline evidence when embeddings are disabled', async () => {
     const { service, inputs } = createService({
-      semanticError: new AiClientError('AI_TIMEOUT', 'timed out'),
+      semanticError: new AiClientError('EMBEDDINGS_DISABLED', 'disabled'),
     });
     const result = await service.calculate(inputs);
     expect(result.persistence).toMatchObject({
@@ -493,10 +501,10 @@ describe('ApplicationHybridMatchingService', () => {
       ...inputs,
       pipeline: inputs.baselinePipeline,
     });
-    expect(semanticCalculate).toHaveBeenCalledWith({
-      ...inputs,
-      pipeline: inputs.semanticPipeline,
-    });
+    expect(semanticCalculate).toHaveBeenCalledWith(
+      { ...inputs, pipeline: inputs.semanticPipeline },
+      undefined,
+    );
     expect(result.persistence).toMatchObject({
       overallScore: 70.3,
       components: expect.arrayContaining(

@@ -3,10 +3,15 @@ import type { JobIntelligenceV1Response } from '@hiresense/types';
 import {
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
+import {
+  RunClaimLostError,
+  RunHeartbeat,
+} from '../../infrastructure/ai/run-heartbeat';
 import { joinLines } from '../../common/utils/lines';
 import { AiClientError } from '../../infrastructure/ai/ai-client.error';
 import { JobIntelligenceExtractorService } from './job-intelligence-extractor.service';
@@ -52,6 +57,8 @@ export class JobIntelligenceService {
     private readonly jobIntelligenceRunsRepository: JobIntelligenceRunsRepository,
     private readonly realtime: DomainRealtimePublisher,
   ) {}
+
+  private readonly logger = new Logger(JobIntelligenceService.name);
 
   async analyze(
     companyId: string,
@@ -104,6 +111,8 @@ export class JobIntelligenceService {
         false,
       );
     if (run.status === 'SUCCEEDED' || run.status === 'FAILED') return;
+    // An owned run is recovered by the reconciler, never taken over here.
+    if (run.status === 'PROCESSING') return;
 
     // New parser semantics must never run under an older pipeline identity.
     const activePipeline =
@@ -125,13 +134,6 @@ export class JobIntelligenceService {
         'PARSER_PIPELINE_SUPERSEDED',
         'Analysis needs to be requested again after a processing update',
       );
-    if (
-      run.status === 'PROCESSING' &&
-      (await this.jobIntelligenceRunsRepository.resetProcessingToPending(
-        run.id,
-      ))
-    )
-      await this.realtime.jobIntelligenceChanged(run.publicId);
 
     const source = await this.jobVersionsRepository.findById(run.jobVersionId);
     const snapshot = this.readSourceSnapshot(run.sourceSnapshot);
@@ -167,7 +169,6 @@ export class JobIntelligenceService {
       );
 
     await this.processRun(
-      run.id,
       run.publicId,
       snapshot,
       dictionary,
@@ -256,20 +257,23 @@ export class JobIntelligenceService {
       const staleInFlight = latest
         ? this.aiRunPolicyService.isStale(latest)
         : false;
-
+      let supersededStale = false;
       if (latest && staleInFlight) {
         const failure = this.aiRunPolicyService.staleFailure();
-        await this.jobIntelligenceRunsRepository.markFailed(
-          latest.id,
-          { errorCode: failure.code, errorMessage: failure.message },
-          tx,
-        );
+        // The UPDATE re-checks staleness, so a run that is alive is kept.
+        supersededStale =
+          await this.jobIntelligenceRunsRepository.markStaleFailed(
+            latest.id,
+            this.aiRunPolicyService.staleCutoff(),
+            { errorCode: failure.code, errorMessage: failure.message },
+            tx,
+          );
       }
 
       if (
         latest &&
         identityMatches &&
-        !staleInFlight &&
+        !supersededStale &&
         (['PENDING', 'PROCESSING'].includes(latest.status) ||
           (!force && latest.status === 'SUCCEEDED'))
       ) {
@@ -346,17 +350,29 @@ export class JobIntelligenceService {
   }
 
   private async processRun(
-    runId: bigint,
     runPublicId: string,
     source: JobIntelligenceSourceSnapshot,
     dictionary: Awaited<ReturnType<SkillDictionaryService['prepare']>>,
     finalAttempt: boolean,
   ): Promise<void> {
+    const claimed = await this.jobIntelligenceRunsRepository.claim(runPublicId);
+    if (!claimed) return;
+    const { id: runId, claimToken } = claimed;
+    const heartbeat = new RunHeartbeat(
+      this.aiRunPolicyService.heartbeatIntervalMs(),
+      () => this.jobIntelligenceRunsRepository.heartbeat(runId, claimToken),
+      (error) =>
+        this.logger.warn({
+          event: 'job_intelligence_heartbeat_failed',
+          runPublicId,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+          message:
+            'Heartbeat write failed; ownership is re-verified by the next heartbeat and fenced final writes',
+        }),
+    );
     try {
-      const processing =
-        await this.jobIntelligenceRunsRepository.markProcessing(runId);
-      if (!processing) return;
       await this.realtime.jobIntelligenceChanged(runPublicId);
+      heartbeat.assertOwned();
 
       const intelligence = this.jobIntelligenceExtractor.extract({
         ...source,
@@ -364,37 +380,44 @@ export class JobIntelligenceService {
         aliases: dictionary.aliases,
       });
       this.validateSkillReferences(intelligence, dictionary.canonicalById);
+      heartbeat.assertOwned();
 
       const succeeded = await this.jobIntelligenceRunsRepository.markSucceeded(
         runId,
+        claimToken,
         {
           rawOutput: intelligence as unknown as Prisma.InputJsonValue,
           detectedLanguage: intelligence.detectedLanguage,
           warnings: intelligence.warnings,
         },
       );
-      if (!succeeded)
-        throw new Error(
-          'Job intelligence run could not enter SUCCEEDED status',
-        );
+      if (!succeeded) throw new RunClaimLostError();
     } catch (error) {
+      // A fenced-out worker never writes state; the reconciler owns recovery.
+      if (error instanceof RunClaimLostError) return;
       const failure = this.resolveFailure(error);
+      const input = { errorCode: failure.code, errorMessage: failure.message };
       const changed =
         failure.retryable && !finalAttempt
-          ? await this.jobIntelligenceRunsRepository.markRetryPending(runId, {
-              errorCode: failure.code,
-              errorMessage: failure.message,
-            })
-          : await this.jobIntelligenceRunsRepository.markFailed(runId, {
-              errorCode: failure.code,
-              errorMessage: failure.message,
-            });
-      if (changed) await this.realtime.jobIntelligenceChanged(runPublicId);
+          ? await this.jobIntelligenceRunsRepository.markRetryPending(
+              runId,
+              claimToken,
+              input,
+            )
+          : await this.jobIntelligenceRunsRepository.markFailed(
+              runId,
+              claimToken,
+              input,
+            );
+      if (!changed) return;
+      await this.realtime.jobIntelligenceChanged(runPublicId);
       throw new QueuedWorkloadError(
         failure.code,
         failure.message,
         failure.retryable,
       );
+    } finally {
+      heartbeat.stop();
     }
     // Reached only after markSucceeded committed.
     await this.realtime.jobIntelligenceChanged(runPublicId);
@@ -458,10 +481,13 @@ export class JobIntelligenceService {
     code: string,
     message: string,
   ): Promise<never> {
-    const failed = await this.jobIntelligenceRunsRepository.markFailed(runId, {
-      errorCode: code,
-      errorMessage: message,
-    });
+    const failed = await this.jobIntelligenceRunsRepository.markFailedUnclaimed(
+      runId,
+      {
+        errorCode: code,
+        errorMessage: message,
+      },
+    );
     if (failed) await this.realtime.jobIntelligenceChanged(runPublicId);
     throw new QueuedWorkloadError(code, message, false);
   }

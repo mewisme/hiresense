@@ -8,6 +8,7 @@ import {
   jest,
 } from '@jest/globals';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { PublicDiscoveryController } from './public-discovery.controller';
@@ -33,7 +34,10 @@ describe('PublicDiscoveryController HTTP validation', () => {
       providers: [
         { provide: PublicDiscoveryService, useValue: { getJobFacets } },
       ],
-    }).compile();
+    })
+      .overrideGuard(ThrottlerGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
     app = module.createNestApplication();
     app.setGlobalPrefix('api');
     app.useGlobalPipes(

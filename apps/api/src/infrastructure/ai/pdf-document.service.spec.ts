@@ -449,6 +449,85 @@ describe('PdfDocumentService native and local paths', () => {
     expect(result.ocrIdentity?.provider).toBe('vision_vlm');
   });
 
+  it('local OCR reads only the pages without native text and keeps native pages as they are', async () => {
+    const { service, client } = await setup({
+      env: { BACKEND_AI_OCR_PROVIDER: 'local' },
+      native: nativeMixed,
+      ocrPdfLocal: async () =>
+        localOcr({
+          provider: 'tesseract',
+          pages: [{ page: 2, text: 'Scanned page two' }],
+        }),
+    });
+    const result = await service.extract(input);
+    expect(client.ocrPdfLocal.mock.calls[0]?.[0]).toMatchObject({
+      imageSelection: 'largest',
+      pageNumbers: [2],
+    });
+    expect(result.text).toBe(`${HEADER}\n\nScanned page two`);
+    expect(result.pages.map((span) => span.page)).toEqual([1, 2]);
+  });
+
+  it('local OCR of an all-native multi-page PDF never runs', async () => {
+    const { service, client } = await setup({
+      env: { BACKEND_AI_OCR_PROVIDER: 'local' },
+      native: {
+        ...nativeMixed,
+        text: `${HEADER}\n\nPage two`,
+        textLength: [...HEADER].length + 2 + 8,
+        warnings: [],
+        pages: [
+          { page: 1, start: 0, end: [...HEADER].length },
+          {
+            page: 2,
+            start: [...HEADER].length + 2,
+            end: [...HEADER].length + 10,
+          },
+        ],
+      },
+    });
+    const result = await service.extract(input);
+    expect(result.ocrIdentity).toBeNull();
+    expect(client.ocrPdfLocal).not.toHaveBeenCalled();
+  });
+
+  it('local OCR failure on a mixed PDF sends only the selected pages to HTTP OCR', async () => {
+    const { service, client, http } = await setup({
+      env: { BACKEND_AI_OCR_PROVIDER: 'local' },
+      native: nativeMixed,
+      ocrPdfLocal: async () => {
+        throw new AiClientError('OCR_TIMEOUT', 'timeout', 503);
+      },
+      httpOcr: () => ({ json: { text: 'from http' } }),
+    });
+    const result = await service.extract(input);
+    expect(client.ocrPdfLocal.mock.calls[0]?.[0]).toMatchObject({
+      pageNumbers: [2],
+    });
+    // Page 2 has one largest image: page 1 (native) is not uploaded.
+    expect(http.requests).toHaveLength(1);
+    expect(client.getPdfImage.mock.calls.map(([call]) => call.page)).toEqual([
+      2,
+    ]);
+    expect(result.text).toBe(`${HEADER}\n\nfrom http`);
+  });
+
+  it('remote outage falls back to a whole-document local OCR with no page selection', async () => {
+    const { service, client } = await setup({
+      env: { BACKEND_AI_OCR_PROVIDER: 'auto' },
+      native: nativeMixed,
+      remote: () => ({ status: 503 }),
+    });
+    await service.extract(input).catch(() => undefined);
+    expect(client.ocrPdfLocal).toHaveBeenCalled();
+    for (const [request] of client.ocrPdfLocal.mock.calls)
+      expect(request).toMatchObject({ imageSelection: 'all' });
+    for (const [request] of client.ocrPdfLocal.mock.calls)
+      expect(
+        (request as { pageNumbers?: number[] }).pageNumbers,
+      ).toBeUndefined();
+  });
+
   it('local OCR failure falls to HTTP OCR with the largest image per page', async () => {
     const { service, http } = await setup({
       env: { BACKEND_AI_OCR_PROVIDER: 'local' },

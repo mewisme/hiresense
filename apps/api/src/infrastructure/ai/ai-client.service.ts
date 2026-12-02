@@ -28,7 +28,11 @@ import {
   validateProfileResponse,
   validateTokenCountResponse,
 } from './local-inference.validation';
-import { fetchBounded, MAX_PNG_BYTES } from './remote-http.client';
+import {
+  abortedError,
+  fetchBounded,
+  MAX_PNG_BYTES,
+} from './remote-http.client';
 import type { ExtractResumeTextInput } from './dto/extract-resume-text.dto';
 import { buildNativePdfText, type PdfNativeText } from './pdf-text-merge.util';
 
@@ -192,12 +196,18 @@ export class AiClientService {
   }
 
   async ocrPdfLocal(
-    input: ExtractResumeTextInput & { imageSelection: 'all' | 'largest' },
+    input: ExtractResumeTextInput & {
+      imageSelection: 'all' | 'largest';
+      /** Absolute 1-based pages to OCR; omitted means every page. */
+      pageNumbers?: number[];
+    },
     metadata?: AiRequestMetadata,
     timeoutMs?: number,
   ): Promise<PdfOcrResponse> {
     const form = this.pdfForm(input);
     form.append('imageSelection', input.imageSelection);
+    if (input.pageNumbers)
+      form.append('pageNumbers', JSON.stringify(input.pageNumbers));
     const payload = await this.request(
       '/v2/tools/ocr/pdf',
       { method: 'POST', body: form },
@@ -236,6 +246,7 @@ export class AiClientService {
       timeoutMs,
       maxBytes: MAX_PNG_BYTES,
       readErrorBody: true,
+      signal: metadata?.signal,
     });
     if (!response.ok) {
       let payload: unknown = null;
@@ -356,7 +367,9 @@ export class AiClientService {
       const response = await fetch(`${this.baseUrl}${path}`, {
         ...init,
         headers,
-        signal: controller.signal,
+        signal: metadata?.signal
+          ? AbortSignal.any([controller.signal, metadata.signal])
+          : controller.signal,
       });
       const payload: unknown = await response.json().catch(() => null);
 
@@ -368,6 +381,7 @@ export class AiClientService {
       return payload;
     } catch (error) {
       if (error instanceof AiClientError) throw error;
+      if (metadata?.signal?.aborted) throw abortedError();
       if (error instanceof Error && error.name === 'AbortError')
         throw new AiClientError(
           'AI_TIMEOUT',

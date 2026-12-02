@@ -1,4 +1,5 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
+import { RateLimitPublicBrowse } from '../../common/decorators/rate-limit-public-browse.decorator';
 import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
 import { PublicJobsQueryDto } from './dto/public-jobs-query.dto';
 import { toPublicJobResponse } from './mappers/public-job-response.mapper';
@@ -9,6 +10,7 @@ export class PublicJobsController {
   constructor(private readonly publicJobsService: PublicJobsService) {}
 
   @Get()
+  @RateLimitPublicBrowse()
   async list(@Query() query: PublicJobsQueryDto) {
     const result = await this.publicJobsService.list(query);
 

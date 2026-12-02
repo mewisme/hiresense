@@ -142,6 +142,17 @@ export class CandidateJobRecommendationRunsRepository {
     });
   }
 
+  findNonTerminal(candidateProfileId: bigint, db: DbClient = this.prisma) {
+    return db.candidateJobRecommendationRun.findFirst({
+      where: {
+        candidateProfileId,
+        status: { in: ['PENDING', 'PROCESSING'] },
+      },
+      select: { id: true, publicId: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+  }
+
   findOwned(
     publicId: string,
     candidateProfileId: bigint,

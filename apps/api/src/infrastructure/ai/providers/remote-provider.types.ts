@@ -27,6 +27,7 @@ export interface RemoteChatRequest {
   structuredOutput: AiStructuredOutput;
   timeoutMs: number;
   requestId?: string;
+  signal?: AbortSignal;
 }
 
 export interface RemoteChatResult {
@@ -57,4 +58,5 @@ export interface RemoteEmbeddingRequest {
   normalize: boolean;
   timeoutMs: number;
   requestId?: string;
+  signal?: AbortSignal;
 }

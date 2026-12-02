@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AiClientModule } from '../../infrastructure/ai/ai-client.module';
 import { EmbeddingModule } from '../../infrastructure/embeddings/embedding.module';
 import { QueueModule } from '../../infrastructure/queue/queue.module';
 import { RealtimeCoreModule } from '../../infrastructure/realtime/realtime-core.module';
@@ -16,6 +17,7 @@ import { CvJobAssessmentsModule } from '../matching/assessments/cv-job-assessmen
 
 @Module({
   imports: [
+    AiClientModule,
     CandidatesCoreModule,
     CompaniesCoreModule,
     ResumeParsingCoreModule,

@@ -2,6 +2,7 @@ import type {
   EmbeddingProfileIdentity,
   RecommendationPairAssessmentRequest,
 } from '@hiresense/types';
+import { ConfigService } from '@nestjs/config';
 import { Injectable } from '@nestjs/common';
 import { recommendationHash } from '../../infrastructure/ai/recommendation-validation';
 import { EmbeddingPersistenceService } from '../../infrastructure/embeddings/embedding-persistence.service';
@@ -116,16 +117,23 @@ function fail(code: string): never {
 
 @Injectable()
 export class RecommendationCorpusService {
+  private readonly maxJobs: number;
+
   constructor(
     private readonly jobVersions: JobVersionsRepository,
     private readonly embeddings: EmbeddingPersistenceService,
-  ) {}
+    config: ConfigService,
+  ) {
+    this.maxJobs = config.getOrThrow<number>('ai.recommendationCorpusMaxJobs');
+  }
 
   async getManifest(
     query: RecommendationCorpusQuery,
   ): Promise<RecommendationCorpusManifest> {
-    const entries =
-      await this.jobVersions.findRecommendationCorpusManifest(query);
+    const entries = await this.jobVersions.findRecommendationCorpusManifest(
+      query,
+      this.maxJobs,
+    );
     return { entries, corpusHash: recommendationHash(entries) };
   }
 

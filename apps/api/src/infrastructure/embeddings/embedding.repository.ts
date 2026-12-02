@@ -242,14 +242,16 @@ export class EmbeddingRepository {
     if (candidates.length === 0) return [];
     const startedAt = performance.now();
     try {
+      // Two array parameters regardless of corpus size: no bind-parameter limit.
+      const jobVersionIds = candidates.map(({ jobVersionId }) =>
+        jobVersionId.toString(),
+      );
+      const sourceHashes = candidates.map(({ sourceHash }) => sourceHash);
       return await this.prisma.$queryRaw<EmbeddingAnnNeighbor[]>(Prisma.sql`
         WITH eligible(job_version_id, source_hash) AS (
-          SELECT DISTINCT * FROM (VALUES ${Prisma.join(
-            candidates.map(
-              ({ jobVersionId, sourceHash }) =>
-                Prisma.sql`(${jobVersionId}::bigint, ${sourceHash}::text)`,
-            ),
-          )}) AS candidate(job_version_id, source_hash)
+          SELECT DISTINCT job_version_id::bigint, source_hash
+          FROM unnest(${jobVersionIds}::text[], ${sourceHashes}::text[])
+            AS candidate(job_version_id, source_hash)
         ), query AS MATERIALIZED (
           SELECT embedding FROM embedding_records
           WHERE id = ${queryId}

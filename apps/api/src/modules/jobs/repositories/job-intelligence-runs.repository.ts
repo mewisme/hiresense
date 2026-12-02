@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
 import { NotificationPublisher } from '../../notifications/notification.publisher';
 import { OPERATIONAL_NOTIFICATION_CODES } from '../../notifications/notification-event.input';
@@ -26,6 +27,23 @@ export interface FailJobIntelligenceRunInput {
   errorCode: string;
   errorMessage: string;
   completedAt?: Date;
+}
+
+export interface ClaimedJobIntelligenceRun {
+  id: bigint;
+  publicId: string;
+  claimToken: string;
+  startedAt: Date;
+}
+
+function staleWhere(cutoff: Date): Prisma.JobIntelligenceRunWhereInput {
+  return {
+    OR: [
+      { heartbeatAt: { lte: cutoff } },
+      { heartbeatAt: null, startedAt: { lte: cutoff } },
+      { heartbeatAt: null, startedAt: null, createdAt: { lte: cutoff } },
+    ],
+  };
 }
 
 @Injectable()
@@ -88,33 +106,59 @@ export class JobIntelligenceRunsRepository {
     });
   }
 
-  async markProcessing(
-    id: bigint,
-    startedAt: Date = new Date(),
+  /**
+   * Atomic PENDING -> PROCESSING. The returned token fences every later write
+   * of this worker; null when the run is not claimable (owned, done, missing).
+   */
+  async claim(
+    publicId: string,
     db: DbClient = this.prisma,
-  ) {
-    const result = await db.jobIntelligenceRun.updateMany({
-      where: { id, status: 'PENDING' },
+  ): Promise<ClaimedJobIntelligenceRun | null> {
+    const claimToken = randomUUID();
+    const now = new Date();
+    const rows = await db.jobIntelligenceRun.updateManyAndReturn({
+      where: { publicId, status: 'PENDING' },
       data: {
         status: 'PROCESSING',
-        startedAt,
+        claimToken,
+        heartbeatAt: now,
+        startedAt: now,
         completedAt: null,
         errorCode: null,
         errorMessage: null,
       },
+      select: { id: true, publicId: true },
+    });
+    const row = rows[0];
+    return row
+      ? { id: row.id, publicId: row.publicId, claimToken, startedAt: now }
+      : null;
+  }
+
+  async heartbeat(
+    id: bigint,
+    claimToken: string,
+    db: DbClient = this.prisma,
+  ): Promise<boolean> {
+    const result = await db.jobIntelligenceRun.updateMany({
+      where: { id, status: 'PROCESSING', claimToken },
+      data: { heartbeatAt: new Date() },
     });
     return result.count === 1;
   }
 
   async markSucceeded(
     id: bigint,
+    claimToken: string,
     input: CompleteJobIntelligenceRunInput,
     db: DbClient = this.prisma,
   ) {
     const result = await db.jobIntelligenceRun.updateMany({
-      where: { id, status: 'PROCESSING' },
+      where: { id, status: 'PROCESSING', claimToken },
       data: {
         status: 'SUCCEEDED',
+        claimToken: null,
+        heartbeatAt: null,
         rawOutput: input.rawOutput,
         detectedLanguage: input.detectedLanguage ?? null,
         warnings: input.warnings,
@@ -126,16 +170,57 @@ export class JobIntelligenceRunsRepository {
     return result.count === 1;
   }
 
-  async markFailed(
+  /** Fails a run this worker owns. */
+  markFailed(
+    id: bigint,
+    claimToken: string,
+    input: FailJobIntelligenceRunInput,
+    db: DbClient = this.prisma,
+  ) {
+    return this.failWhere(id, { status: 'PROCESSING', claimToken }, input, db);
+  }
+
+  /** Fails a run nobody has claimed yet (precondition failures before work). */
+  markFailedUnclaimed(
     id: bigint,
     input: FailJobIntelligenceRunInput,
     db: DbClient = this.prisma,
   ) {
+    return this.failWhere(id, { status: 'PENDING' }, input, db);
+  }
+
+  /**
+   * Supersedes an in-flight run whose liveness anchor is at or before
+   * `cutoff`; staleness is re-checked by the UPDATE itself, so a run that
+   * heartbeated meanwhile is left alone.
+   */
+  markStaleFailed(
+    id: bigint,
+    cutoff: Date,
+    input: FailJobIntelligenceRunInput,
+    db: DbClient = this.prisma,
+  ) {
+    return this.failWhere(
+      id,
+      { status: { in: ['PENDING', 'PROCESSING'] }, ...staleWhere(cutoff) },
+      input,
+      db,
+    );
+  }
+
+  private failWhere(
+    id: bigint,
+    where: Prisma.JobIntelligenceRunWhereInput,
+    input: FailJobIntelligenceRunInput,
+    db: DbClient,
+  ) {
     const execute = async (tx: Prisma.TransactionClient) => {
       const result = await tx.jobIntelligenceRun.updateMany({
-        where: { id, status: { in: ['PENDING', 'PROCESSING'] } },
+        where: { id, ...where },
         data: {
           status: 'FAILED',
+          claimToken: null,
+          heartbeatAt: null,
           errorCode: input.errorCode,
           errorMessage: input.errorMessage,
           completedAt: input.completedAt ?? new Date(),
@@ -175,13 +260,16 @@ export class JobIntelligenceRunsRepository {
 
   async markRetryPending(
     id: bigint,
+    claimToken: string,
     input: { errorCode: string; errorMessage: string },
     db: DbClient = this.prisma,
   ) {
     const result = await db.jobIntelligenceRun.updateMany({
-      where: { id, status: 'PROCESSING' },
+      where: { id, status: 'PROCESSING', claimToken },
       data: {
         status: 'PENDING',
+        claimToken: null,
+        heartbeatAt: null,
         startedAt: null,
         completedAt: null,
         errorCode: input.errorCode,
@@ -191,27 +279,24 @@ export class JobIntelligenceRunsRepository {
     return result.count === 1;
   }
 
-  async resetProcessingToPending(id: bigint, db: DbClient = this.prisma) {
-    const result = await db.jobIntelligenceRun.updateMany({
-      where: { id, status: 'PROCESSING' },
-      data: { status: 'PENDING', startedAt: null, completedAt: null },
-    });
-    return result.count === 1;
-  }
-
+  /**
+   * Bulk reset of PROCESSING runs whose liveness anchor
+   * COALESCE(heartbeat_at, started_at, created_at) is at or before `cutoff`.
+   * Staleness is evaluated by the UPDATE, never from an earlier read.
+   */
   async resetStaleProcessingToPending(
     cutoff: Date,
     db: DbClient = this.prisma,
   ): Promise<string[]> {
     const rows = await db.jobIntelligenceRun.updateManyAndReturn({
-      where: {
-        status: 'PROCESSING',
-        OR: [
-          { startedAt: { lte: cutoff } },
-          { startedAt: null, createdAt: { lte: cutoff } },
-        ],
+      where: { status: 'PROCESSING', ...staleWhere(cutoff) },
+      data: {
+        status: 'PENDING',
+        claimToken: null,
+        heartbeatAt: null,
+        startedAt: null,
+        completedAt: null,
       },
-      data: { status: 'PENDING', startedAt: null, completedAt: null },
       select: { publicId: true },
     });
     return rows.map((row) => row.publicId);

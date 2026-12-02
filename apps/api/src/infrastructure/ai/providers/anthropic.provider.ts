@@ -205,6 +205,7 @@ export class AnthropicProvider {
       timeoutMs: request.timeoutMs,
       label: request.label,
       requestId: request.requestId,
+      signal: request.signal,
     });
     return this.readMessage(payload);
   }

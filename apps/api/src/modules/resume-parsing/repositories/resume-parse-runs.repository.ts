@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
 import { NotificationPublisher } from '../../notifications/notification.publisher';
 import { OPERATIONAL_NOTIFICATION_CODES } from '../../notifications/notification-event.input';
@@ -34,6 +35,23 @@ export interface FailResumeParseRunInput {
   errorCode: string;
   errorMessage: string;
   completedAt?: Date;
+}
+
+export interface ClaimedResumeParseRun {
+  id: bigint;
+  publicId: string;
+  claimToken: string;
+  startedAt: Date;
+}
+
+function staleWhere(cutoff: Date): Prisma.ResumeParseRunWhereInput {
+  return {
+    OR: [
+      { heartbeatAt: { lte: cutoff } },
+      { heartbeatAt: null, startedAt: { lte: cutoff } },
+      { heartbeatAt: null, startedAt: null, createdAt: { lte: cutoff } },
+    ],
+  };
 }
 
 @Injectable()
@@ -200,16 +218,23 @@ export class ResumeParseRunsRepository {
     });
   }
 
-  async markProcessing(
-    id: bigint,
-    startedAt: Date = new Date(),
+  /**
+   * Atomic PENDING -> PROCESSING. The returned token fences every later write
+   * of this worker; null when the run is not claimable (owned, done, missing).
+   */
+  async claim(
+    publicId: string,
     db: DbClient = this.prisma,
-  ): Promise<boolean> {
-    const result = await db.resumeParseRun.updateMany({
-      where: { id, status: 'PENDING' },
+  ): Promise<ClaimedResumeParseRun | null> {
+    const claimToken = randomUUID();
+    const now = new Date();
+    const rows = await db.resumeParseRun.updateManyAndReturn({
+      where: { publicId, status: 'PENDING' },
       data: {
         status: 'PROCESSING',
-        startedAt,
+        claimToken,
+        heartbeatAt: now,
+        startedAt: now,
         completedAt: null,
         errorCode: null,
         progressStage: 'READING',
@@ -218,16 +243,51 @@ export class ResumeParseRunsRepository {
         progressCounts: {},
         errorMessage: null,
       },
+      select: { id: true, publicId: true },
+    });
+    const row = rows[0];
+    return row
+      ? { id: row.id, publicId: row.publicId, claimToken, startedAt: now }
+      : null;
+  }
+
+  async heartbeat(
+    id: bigint,
+    claimToken: string,
+    db: DbClient = this.prisma,
+  ): Promise<boolean> {
+    const result = await db.resumeParseRun.updateMany({
+      where: { id, status: 'PROCESSING', claimToken },
+      data: { heartbeatAt: new Date() },
     });
     return result.count === 1;
   }
 
   /**
-   * Monotonic: only raises progress of a PROCESSING run (`parts` = finished
-   * analysis parts at that moment). Returns whether it changed.
+   * Row-locks the run while this worker still owns it. Call first inside a
+   * transaction that writes child rows so a recovered run cannot be mixed
+   * with this worker's results.
+   */
+  async lockClaim(
+    id: bigint,
+    claimToken: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    const rows = await tx.$queryRaw<Array<{ id: bigint }>>`
+      SELECT id FROM resume_parse_runs
+      WHERE id = ${id} AND status = 'PROCESSING'
+        AND claim_token = ${claimToken}::uuid
+      FOR UPDATE`;
+    return rows.length === 1;
+  }
+
+  /**
+   * Monotonic: only raises progress of a run this worker owns (`parts` =
+   * finished analysis parts at that moment). Returns whether it changed.
    */
   async markProgress(
     id: bigint,
+    claimToken: string,
     stage: ResumeAnalysisStage,
     percent: number,
     parts: readonly ResumeAnalysisPart[] = [],
@@ -239,6 +299,7 @@ export class ResumeParseRunsRepository {
       where: {
         id,
         status: 'PROCESSING',
+        claimToken,
         OR: [{ progressPercent: null }, { progressPercent: { lt: clamped } }],
       },
       data: {
@@ -253,13 +314,16 @@ export class ResumeParseRunsRepository {
 
   async markSucceeded(
     id: bigint,
+    claimToken: string,
     input: CompleteResumeParseRunInput,
     db: DbClient = this.prisma,
   ): Promise<boolean> {
     const result = await db.resumeParseRun.updateMany({
-      where: { id, status: 'PROCESSING' },
+      where: { id, status: 'PROCESSING', claimToken },
       data: {
         status: 'SUCCEEDED',
+        claimToken: null,
+        heartbeatAt: null,
         rawText: input.rawText,
         detectedLanguage: input.detectedLanguage ?? null,
         completedAt: input.completedAt ?? new Date(),
@@ -276,16 +340,57 @@ export class ResumeParseRunsRepository {
     return result.count === 1;
   }
 
-  async markFailed(
+  /** Fails a run this worker owns. */
+  markFailed(
+    id: bigint,
+    claimToken: string,
+    input: FailResumeParseRunInput,
+    db: DbClient = this.prisma,
+  ): Promise<boolean> {
+    return this.failWhere(id, { status: 'PROCESSING', claimToken }, input, db);
+  }
+
+  /** Fails a run nobody has claimed yet (precondition failures before work). */
+  markFailedUnclaimed(
     id: bigint,
     input: FailResumeParseRunInput,
     db: DbClient = this.prisma,
   ): Promise<boolean> {
+    return this.failWhere(id, { status: 'PENDING' }, input, db);
+  }
+
+  /**
+   * Supersedes an in-flight run whose liveness anchor is at or before
+   * `cutoff`; staleness is re-checked by the UPDATE itself, so a run that
+   * heartbeated meanwhile is left alone.
+   */
+  markStaleFailed(
+    id: bigint,
+    cutoff: Date,
+    input: FailResumeParseRunInput,
+    db: DbClient = this.prisma,
+  ): Promise<boolean> {
+    return this.failWhere(
+      id,
+      { status: { in: ['PENDING', 'PROCESSING'] }, ...staleWhere(cutoff) },
+      input,
+      db,
+    );
+  }
+
+  private failWhere(
+    id: bigint,
+    where: Prisma.ResumeParseRunWhereInput,
+    input: FailResumeParseRunInput,
+    db: DbClient,
+  ): Promise<boolean> {
     const execute = async (tx: Prisma.TransactionClient) => {
       const result = await tx.resumeParseRun.updateMany({
-        where: { id, status: { in: ['PENDING', 'PROCESSING'] } },
+        where: { id, ...where },
         data: {
           status: 'FAILED',
+          claimToken: null,
+          heartbeatAt: null,
           errorCode: input.errorCode,
           errorMessage: input.errorMessage,
           completedAt: input.completedAt ?? new Date(),
@@ -327,13 +432,16 @@ export class ResumeParseRunsRepository {
 
   async markRetryPending(
     id: bigint,
+    claimToken: string,
     input: { errorCode: string; errorMessage: string },
     db: DbClient = this.prisma,
   ): Promise<boolean> {
     const result = await db.resumeParseRun.updateMany({
-      where: { id, status: 'PROCESSING' },
+      where: { id, status: 'PROCESSING', claimToken },
       data: {
         status: 'PENDING',
+        claimToken: null,
+        heartbeatAt: null,
         startedAt: null,
         completedAt: null,
         errorCode: input.errorCode,
@@ -345,37 +453,21 @@ export class ResumeParseRunsRepository {
     return result.count === 1;
   }
 
-  async resetProcessingToPending(
-    id: bigint,
-    db: DbClient = this.prisma,
-  ): Promise<boolean> {
-    const result = await db.resumeParseRun.updateMany({
-      where: { id, status: 'PROCESSING' },
-      data: {
-        status: 'PENDING',
-        startedAt: null,
-        completedAt: null,
-        progressStage: null,
-        progressPercent: null,
-      },
-    });
-    return result.count === 1;
-  }
-
+  /**
+   * Bulk reset of PROCESSING runs whose liveness anchor
+   * COALESCE(heartbeat_at, started_at, created_at) is at or before `cutoff`.
+   * Staleness is evaluated by the UPDATE, never from an earlier read.
+   */
   async resetStaleProcessingToPending(
     cutoff: Date,
     db: DbClient = this.prisma,
   ): Promise<string[]> {
     const rows = await db.resumeParseRun.updateManyAndReturn({
-      where: {
-        status: 'PROCESSING',
-        OR: [
-          { startedAt: { lte: cutoff } },
-          { startedAt: null, createdAt: { lte: cutoff } },
-        ],
-      },
+      where: { status: 'PROCESSING', ...staleWhere(cutoff) },
       data: {
         status: 'PENDING',
+        claimToken: null,
+        heartbeatAt: null,
         startedAt: null,
         completedAt: null,
         progressStage: null,

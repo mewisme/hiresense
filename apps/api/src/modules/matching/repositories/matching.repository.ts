@@ -144,11 +144,15 @@ export class MatchingRepository {
 
   /**
    * Initial automatic analysis recovery: active applications whose current
-   * result is missing or belongs to another (older/non-hybrid) pipeline code,
-   * and that have no run (of any status) for the exact
+   * result is missing, belongs to another (older/non-hybrid) pipeline code or
+   * to another snapshot than the one the application would be analysed on, and
+   * that have no run (of any status) for the exact
    * application/job/parse/active-pipeline tuple. A new hybrid pipeline code
    * therefore re-analyzes applications still pointing at the previous hybrid
    * runs in reconciler batches; previous runs are kept as immutable history.
+   * A SUCCEEDED run for the tuple means the pointer only needs repair (see
+   * `findApplicationsNeedingCurrentRepair`), so the tuple guard keeps those
+   * out of this scan without a broader per-pipeline success guard.
    */
   findApplicationsMissingHybridRun(
     limit: number,
@@ -187,12 +191,8 @@ export class MatchingRepository {
         AND (
           a.current_match_run_id IS NULL
           OR current_pipeline.code <> ${MATCHING_HYBRID_PIPELINE_CODE}
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM application_match_runs AS done
-          WHERE done.application_id = a.id
-            AND done.pipeline_version_id = pipeline.id
-            AND done.status = 'SUCCEEDED'
+          OR current_run.job_version_id <> a.job_version_id
+          OR current_run.resume_parse_run_id <> parse.id
         )
         AND NOT EXISTS (
           SELECT 1 FROM application_match_runs AS tuple_run
@@ -204,6 +204,50 @@ export class MatchingRepository {
       ORDER BY a.id
       LIMIT ${limit}
     `);
+  }
+
+  /**
+   * Applications whose current match pointer is missing or points to another
+   * snapshot (job version or parse run) although an already SUCCEEDED run of
+   * the active hybrid pipeline exists for exactly the pinned snapshot. These
+   * only need the pointer repaired, never a new run or a reparse. Withdrawn
+   * and terminal applications are excluded.
+   */
+  async findApplicationsNeedingCurrentRepair(limit: number): Promise<bigint[]> {
+    const rows = await this.prisma.$queryRaw<Array<{ id: bigint }>>(Prisma.sql`
+      SELECT a.id
+      FROM applications AS a
+      JOIN recruitment_stages AS stage ON stage.id = a.current_stage_id
+      LEFT JOIN application_match_runs AS current_run
+        ON current_run.id = a.current_match_run_id
+      LEFT JOIN ai_pipeline_versions AS current_pipeline
+        ON current_pipeline.id = current_run.pipeline_version_id
+      WHERE a.withdrawn_at IS NULL
+        AND stage.is_terminal = false
+        AND a.resume_parse_run_id IS NOT NULL
+        AND (
+          current_run.id IS NULL
+          OR current_pipeline.code <> ${MATCHING_HYBRID_PIPELINE_CODE}
+          OR current_run.job_version_id <> a.job_version_id
+          OR current_run.resume_parse_run_id <> a.resume_parse_run_id
+        )
+        AND EXISTS (
+          SELECT 1
+          FROM application_match_runs AS candidate
+          JOIN ai_pipeline_versions AS candidate_pipeline
+            ON candidate_pipeline.id = candidate.pipeline_version_id
+          WHERE candidate.application_id = a.id
+            AND candidate.status = 'SUCCEEDED'
+            AND candidate.job_version_id = a.job_version_id
+            AND candidate.resume_parse_run_id = a.resume_parse_run_id
+            AND candidate_pipeline.is_active
+            AND candidate_pipeline.code = ${MATCHING_HYBRID_PIPELINE_CODE}
+            AND candidate_pipeline.pipeline_type = ${MATCHING_PIPELINE_TYPE}
+        )
+      ORDER BY a.id
+      LIMIT ${limit}
+    `);
+    return rows.map((row) => row.id);
   }
 
   /**

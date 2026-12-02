@@ -527,7 +527,7 @@ describe('CvJobAssessmentService', () => {
   });
 
   it('reports no input when no concrete model profile is ready', async () => {
-    const { service, engine } = setup();
+    const { engine } = setup();
     engine.getProfile.mockResolvedValue({
       state: 'LOADING',
       configuredFingerprint: 'c'.repeat(64),

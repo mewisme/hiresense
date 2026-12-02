@@ -15,6 +15,7 @@ import type {
 import { AiClientError } from '../../infrastructure/ai/ai-client.error';
 import type { ConfigService } from '@nestjs/config';
 import type { AiInferenceService } from '../../infrastructure/ai/ai-inference.service';
+import type { AiRunPolicyService } from '../../infrastructure/ai/ai-run-policy.service';
 import { recommendationHash } from '../../infrastructure/ai/recommendation-validation';
 import type { EmbeddingPersistenceService } from '../../infrastructure/embeddings/embedding-persistence.service';
 import type { AsyncJobQueueService } from '../../infrastructure/queue/async-job-queue.service';
@@ -262,6 +263,16 @@ function harness(jobCount = 1) {
                 (row.status === 'SUCCEEDED' && row.expiresAt > new Date())),
           ),
       );
+    },
+    async findNonTerminal(candidateId: bigint) {
+      const row = [...state.rows]
+        .reverse()
+        .find(
+          (entry) =>
+            entry.candidateProfileId === candidateId &&
+            ['PENDING', 'PROCESSING'].includes(entry.status),
+        );
+      return row ? { id: row.id, publicId: row.publicId } : null;
     },
     async findOwned(id: string, candidateId: bigint) {
       return snapshot(
@@ -640,6 +651,7 @@ function harness(jobCount = 1) {
     } as unknown as AsyncJobQueueService,
     realtime as unknown as DomainRealtimePublisher,
     pairAssessments as unknown as CvJobAssessmentService,
+    { heartbeatIntervalMs: () => 10_000 } as unknown as AiRunPolicyService,
   );
   return { state, service, realtime };
 }
@@ -698,6 +710,24 @@ describe('CandidateJobRecommendationsService durable behavior', () => {
     expect(state.generations).toEqual([]);
     expect(first.run.coverage.eligibleTotal).toBe(1);
   });
+  it('rejects a different request while another run of the candidate is still non-terminal', async () => {
+    const { state, service } = harness();
+    const first = await service.createRun(10n, {});
+    await expect(
+      service.createRun(10n, { employmentType: 'FULL_TIME' }),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: 'RECOMMENDATION_RUN_IN_PROGRESS',
+        runId: first.run.id,
+      },
+    });
+    expect(state.rows).toHaveLength(1);
+    await service.processQueuedRun(first.run.id);
+    const next = await service.createRun(10n, { employmentType: 'FULL_TIME' });
+    expect(next.reused).toBe(false);
+    expect(state.rows).toHaveLength(2);
+  });
   it('keeps committed pending work recoverable when enqueue fails', async () => {
     const { state, service } = harness();
     state.queueUnavailable = true;
@@ -729,6 +759,7 @@ describe('CandidateJobRecommendationsService durable behavior', () => {
     const { state, service } = harness();
     const first = await service.createRun(10n, {});
     state.parse!.rawText += '\nOperate production services.';
+    state.rows[0]!.status = 'FAILED';
     const sourceChanged = await service.createRun(10n, {});
     expect(sourceChanged.run.id).not.toBe(first.run.id);
     state.manifest = [
@@ -740,6 +771,7 @@ describe('CandidateJobRecommendationsService durable behavior', () => {
         publishedAt: new Date().toISOString(),
       },
     ];
+    state.rows.at(-1)!.status = 'FAILED';
     const corpusChanged = await service.createRun(10n, {});
     expect(corpusChanged.run.id).not.toBe(sourceChanged.run.id);
     expect((await service.getRun(10n, first.run.id)).stale).toBe(true);
@@ -1060,6 +1092,8 @@ it('invalidates retrieval work when occupational query context changes without c
       ],
     },
   };
+  // One non-terminal run per candidate: the first run is no longer in flight.
+  state.rows[0]!.status = 'FAILED';
   const changed = await service.createRun(10n, {});
   expect(changed.reused).toBe(false);
   expect(changed.run.id).not.toBe(initial.run.id);

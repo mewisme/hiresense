@@ -17,6 +17,10 @@ import {
 import { AiClientError } from '../../infrastructure/ai/ai-client.error';
 import { PdfDocumentService } from '../../infrastructure/ai/pdf-document.service';
 import { AiRunPolicyService } from '../../infrastructure/ai/ai-run-policy.service';
+import {
+  RunClaimLostError,
+  RunHeartbeat,
+} from '../../infrastructure/ai/run-heartbeat';
 import { AiPipelineVersionsRepository } from '../../infrastructure/ai/repositories/ai-pipeline-versions.repository';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { DomainRealtimePublisher } from '../../infrastructure/realtime/domain-realtime.publisher';
@@ -43,7 +47,10 @@ import {
 import { ResumesRepository } from '../resumes/repositories/resumes.repository';
 import { ResumeEducationsRepository } from './repositories/resume-educations.repository';
 import { ResumeExperiencesRepository } from './repositories/resume-experiences.repository';
-import { ResumeParseRunsRepository } from './repositories/resume-parse-runs.repository';
+import {
+  ResumeParseRunsRepository,
+  type ClaimedResumeParseRun,
+} from './repositories/resume-parse-runs.repository';
 import {
   ResumeParsingSourceRepository,
   type LockedResumeParsingSource,
@@ -130,6 +137,8 @@ export class ResumeParsingService {
         false,
       );
     if (run.status === 'SUCCEEDED' || run.status === 'FAILED') return;
+    // An owned run is recovered by the reconciler, never taken over here.
+    if (run.status === 'PROCESSING') return;
 
     // New parser semantics must never run under an older pipeline identity.
     const activePipeline =
@@ -148,21 +157,14 @@ export class ResumeParsingService {
             code: 'PARSER_PIPELINE_NOT_CONFIGURED',
             message: 'Processing configuration is unavailable',
           };
-      const failedNow = await this.resumeParseRunsRepository.markFailed(
-        run.id,
-        {
+      const failedNow =
+        await this.resumeParseRunsRepository.markFailedUnclaimed(run.id, {
           errorCode: failure.code,
           errorMessage: failure.message,
-        },
-      );
+        });
       if (failedNow) await this.realtime.resumeParseChanged(run.publicId);
       throw new QueuedWorkloadError(failure.code, failure.message, false);
     }
-    if (
-      run.status === 'PROCESSING' &&
-      (await this.resumeParseRunsRepository.resetProcessingToPending(run.id))
-    )
-      await this.realtime.resumeParseChanged(run.publicId);
 
     const source =
       await this.resumeParsingSourceRepository.findAvailableResumeVersionById(
@@ -173,23 +175,16 @@ export class ResumeParsingService {
         code: 'SOURCE_FILE_UNAVAILABLE',
         message: 'Resume source file is no longer available',
       };
-      const failedNow = await this.resumeParseRunsRepository.markFailed(
-        run.id,
-        {
+      const failedNow =
+        await this.resumeParseRunsRepository.markFailedUnclaimed(run.id, {
           errorCode: failure.code,
           errorMessage: failure.message,
-        },
-      );
+        });
       if (failedNow) await this.realtime.resumeParseChanged(run.publicId);
       throw new QueuedWorkloadError(failure.code, failure.message, false);
     }
 
-    await this.processRun(
-      run.id,
-      run.publicId,
-      source,
-      options.finalAttempt ?? false,
-    );
+    await this.processRun(run.publicId, source, options.finalAttempt ?? false);
   }
 
   async getLatestForCandidate(
@@ -441,10 +436,13 @@ export class ResumeParsingService {
         ? this.aiRunPolicyService.isStale(latest)
         : false;
 
+      let supersededStale = false;
       if (latest && staleInFlight) {
         const failure = this.aiRunPolicyService.staleFailure();
-        await this.resumeParseRunsRepository.markFailed(
+        // The UPDATE re-checks staleness, so a run that is alive is kept.
+        supersededStale = await this.resumeParseRunsRepository.markStaleFailed(
           latest.id,
+          this.aiRunPolicyService.staleCutoff(),
           { errorCode: failure.code, errorMessage: failure.message },
           tx,
         );
@@ -452,7 +450,7 @@ export class ResumeParsingService {
 
       if (
         latest &&
-        !staleInFlight &&
+        !supersededStale &&
         (['PENDING', 'PROCESSING'].includes(latest.status) ||
           (!force && latest.status === 'SUCCEEDED'))
       ) {
@@ -498,19 +496,27 @@ export class ResumeParsingService {
   }
 
   private async processRun(
-    parseRunId: bigint,
     runPublicId: string,
     source: LockedResumeParsingSource,
     finalAttempt: boolean,
   ): Promise<void> {
-    const startedAt = new Date();
+    const claimed = await this.resumeParseRunsRepository.claim(runPublicId);
+    if (!claimed) return;
+    const { id: parseRunId, claimToken, startedAt } = claimed;
+    const heartbeat = new RunHeartbeat(
+      this.aiRunPolicyService.heartbeatIntervalMs(),
+      () => this.resumeParseRunsRepository.heartbeat(parseRunId, claimToken),
+      (error) =>
+        this.logger.warn({
+          event: 'resume_parse_heartbeat_failed',
+          runPublicId,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+          message:
+            'Heartbeat write failed; ownership is re-verified by the next heartbeat and fenced final writes',
+        }),
+    );
 
     try {
-      const processing = await this.resumeParseRunsRepository.markProcessing(
-        parseRunId,
-        startedAt,
-      );
-      if (!processing) return;
       await this.realtime.resumeParseChanged(runPublicId);
 
       const stored = await this.fileStorageService.open(source.fileObjectId);
@@ -521,7 +527,8 @@ export class ResumeParsingService {
         filename: source.originalFilename,
         contentType: source.mimeType,
       });
-      await this.reportProgress(parseRunId, runPublicId, 'ANALYZING', 15);
+      heartbeat.assertOwned();
+      await this.reportProgress(claimed, 'ANALYZING', 15);
       const dictionary =
         await this.resumeSkillExtractionService.prepareDictionary();
       let lastParts: ResumeAnalysisPart[] = [];
@@ -541,9 +548,9 @@ export class ResumeParsingService {
           (fraction, completedParts, counts) => {
             lastParts = completedParts;
             lastCounts = counts;
+            if (heartbeat.lost) return;
             void this.reportProgress(
-              parseRunId,
-              runPublicId,
+              claimed,
               'ANALYZING',
               15 + Math.round(fraction * 75),
               completedParts,
@@ -551,6 +558,7 @@ export class ResumeParsingService {
             );
           },
         );
+      heartbeat.assertOwned();
       const skills = this.resumeSkillExtractionService.resolveMatches(
         intelligence.skills,
         dictionary.canonicalById,
@@ -564,8 +572,7 @@ export class ResumeParsingService {
       ];
 
       await this.reportProgress(
-        parseRunId,
-        runPublicId,
+        claimed,
         'SAVING',
         92,
         // Arrival order first; parts reported by no call (local path) follow.
@@ -575,6 +582,7 @@ export class ResumeParsingService {
         ],
         lastCounts,
       );
+      heartbeat.assertOwned();
 
       // Storage is non-fatal: matching depends on the relational rows only.
       let saved: SavedResumeProfileObject | null = null;
@@ -598,6 +606,16 @@ export class ResumeParsingService {
 
       try {
         await this.prisma.$transaction(async (tx) => {
+          // Child rows and pointers are written only while this worker owns
+          // the run; the row lock excludes a concurrent recovery.
+          if (
+            !(await this.resumeParseRunsRepository.lockClaim(
+              parseRunId,
+              claimToken,
+              tx,
+            ))
+          )
+            throw new RunClaimLostError();
           await this.resumeSkillsRepository.createMany(
             parseRunId,
             skills.map((skill) => ({
@@ -662,6 +680,7 @@ export class ResumeParsingService {
 
           const succeeded = await this.resumeParseRunsRepository.markSucceeded(
             parseRunId,
+            claimToken,
             {
               rawText: textExtraction.text,
               rawOutput: {
@@ -683,10 +702,7 @@ export class ResumeParsingService {
             tx,
           );
 
-          if (!succeeded)
-            throw new Error(
-              'Resume parse run could not enter SUCCEEDED status',
-            );
+          if (!succeeded) throw new RunClaimLostError();
 
           await this.resumesRepository.applySuggestedNameForParseRun(
             parseRunId,
@@ -699,23 +715,31 @@ export class ResumeParsingService {
         throw error;
       }
     } catch (error) {
+      // A fenced-out worker never writes state; the reconciler owns recovery.
+      if (error instanceof RunClaimLostError) return;
       const failure = this.resolveFailure(error);
+      const input = { errorCode: failure.code, errorMessage: failure.message };
       const changed =
         failure.retryable && !finalAttempt
-          ? await this.resumeParseRunsRepository.markRetryPending(parseRunId, {
-              errorCode: failure.code,
-              errorMessage: failure.message,
-            })
-          : await this.resumeParseRunsRepository.markFailed(parseRunId, {
-              errorCode: failure.code,
-              errorMessage: failure.message,
-            });
-      if (changed) await this.realtime.resumeParseChanged(runPublicId);
+          ? await this.resumeParseRunsRepository.markRetryPending(
+              parseRunId,
+              claimToken,
+              input,
+            )
+          : await this.resumeParseRunsRepository.markFailed(
+              parseRunId,
+              claimToken,
+              input,
+            );
+      if (!changed) return;
+      await this.realtime.resumeParseChanged(runPublicId);
       throw new QueuedWorkloadError(
         failure.code,
         failure.message,
         failure.retryable,
       );
+    } finally {
+      heartbeat.stop();
     }
     // Reached only when the outer try completed: the success transaction has
     // committed, so readers now see the parsed snapshot.
@@ -724,8 +748,7 @@ export class ResumeParsingService {
 
   /** Best-effort: progress is cosmetic and must never fail a parse. */
   private async reportProgress(
-    parseRunId: bigint,
-    runPublicId: string,
+    claimed: ClaimedResumeParseRun,
     stage: ResumeAnalysisStage,
     percent: number,
     parts: readonly ResumeAnalysisPart[] = [],
@@ -734,14 +757,15 @@ export class ResumeParsingService {
     try {
       if (
         await this.resumeParseRunsRepository.markProgress(
-          parseRunId,
+          claimed.id,
+          claimed.claimToken,
           stage,
           percent,
           parts,
           counts,
         )
       )
-        await this.realtime.resumeParseChanged(runPublicId);
+        await this.realtime.resumeParseChanged(claimed.publicId);
     } catch (error) {
       this.logger.warn(
         `Resume parse progress was not recorded: ${
@@ -789,6 +813,10 @@ export class ResumeParsingService {
           'OCR_RUNTIME_LOADING',
           'OCR_BUSY',
           'OCR_TIMEOUT',
+          'PDF_BUSY',
+          'PDF_WORKER_TIMEOUT',
+          'PDF_WORKER_FAILED',
+          'PDF_UNAVAILABLE',
         ].includes(error.code),
       };
     }

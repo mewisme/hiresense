@@ -72,8 +72,11 @@ export class PdfDocumentService {
 
     const route = this.aiInference.ocrRoute();
     const remote = route.primary !== 'local';
-    // Local OCR keeps the fast path: usable native text never loads OCR.
-    if (!remote && native.text) return this.nativeOnly(native);
+    // Local OCR reads only the pages without native text; a document whose every
+    // page has native text never loads OCR.
+    const emptyPages = this.pagesWithoutNativeText(native);
+    if (!remote && native.text && emptyPages.length === 0)
+      return this.nativeOnly(native);
     if (!native.hasImages) return this.nativeOnly(native);
 
     const budgetMs = remote
@@ -109,6 +112,7 @@ export class PdfDocumentService {
         input,
         native,
         'all',
+        undefined,
         manifest,
         deadline,
         warnings,
@@ -119,11 +123,21 @@ export class PdfDocumentService {
       input,
       native,
       'largest',
+      emptyPages,
       null,
       deadline,
       warnings,
       metadata,
     );
+  }
+
+  /** Absolute 1-based pages that have no native text after normalisation. */
+  private pagesWithoutNativeText(native: PdfNativeText): number[] {
+    const withText = new Set(native.pages.map((span) => span.page));
+    const pages: number[] = [];
+    for (let page = 1; page <= native.pageCount; page++)
+      if (!withText.has(page)) pages.push(page);
+    return pages;
   }
 
   private nativeOnly(native: PdfNativeText): PdfDocumentExtraction {
@@ -229,6 +243,7 @@ export class PdfDocumentService {
     input: ExtractResumeTextInput,
     native: PdfNativeText,
     selection: 'all' | 'largest',
+    pageNumbers: number[] | undefined,
     manifest: PdfImageManifest | null,
     deadline: number,
     warnings: string[],
@@ -238,7 +253,7 @@ export class PdfDocumentService {
     try {
       const left = this.timeLeft(deadline);
       const response = await this.aiClient.ocrPdfLocal(
-        { ...input, imageSelection: selection },
+        { ...input, imageSelection: selection, pageNumbers },
         metadata,
         Math.min(
           (await this.aiClient.getLocalLimits(metadata)).ocr.timeoutMs,
@@ -264,10 +279,12 @@ export class PdfDocumentService {
     warnings.push(`LOCAL_OCR_FAILED_${localError.code}`);
     const images =
       manifest ?? (await this.aiClient.getPdfImageManifest(input, metadata));
-    const chosen =
-      selection === 'largest'
-        ? images.images.filter((image) => image.largest)
-        : images.images;
+    const selectedPages = pageNumbers ? new Set(pageNumbers) : null;
+    const chosen = images.images.filter(
+      (image) =>
+        (selection === 'all' || image.largest) &&
+        (!selectedPages || selectedPages.has(image.page)),
+    );
     if (chosen.length === 0) throw localError;
     const perPage = new Map<number, string[]>();
     for (const image of chosen) {

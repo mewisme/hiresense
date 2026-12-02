@@ -13,6 +13,7 @@ import {
   Res,
   StreamableFile,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { ParsePublicIdPipe } from '../../common/pipes/parse-public-id.pipe';
@@ -38,10 +39,11 @@ import {
   createResumeObjectKey,
   RESUME_STORAGE_BUCKET,
 } from './utils/resume-object-key.util';
+import { validateResumePdf } from './utils/resume-file.util';
 import {
-  RESUME_MAX_FILE_SIZE_BYTES,
-  validateResumePdf,
-} from './utils/resume-file.util';
+  createMultipartLimits,
+  MultipartBodySizeGuard,
+} from '../../common/multipart-admission';
 
 @Controller('resumes')
 @Auth('CANDIDATE')
@@ -53,10 +55,9 @@ export class ResumesController {
   ) {}
 
   @Post()
+  @UseGuards(MultipartBodySizeGuard)
   @UseInterceptors(
-    FileInterceptor('file', {
-      limits: { files: 1, fileSize: RESUME_MAX_FILE_SIZE_BYTES },
-    }),
+    FileInterceptor('file', { limits: createMultipartLimits({ fields: 1 }) }),
   )
   async create(
     @CurrentUser() user: AuthenticatedUser,
@@ -103,10 +104,9 @@ export class ResumesController {
   }
 
   @Post(':resumeId/versions')
+  @UseGuards(MultipartBodySizeGuard)
   @UseInterceptors(
-    FileInterceptor('file', {
-      limits: { files: 1, fileSize: RESUME_MAX_FILE_SIZE_BYTES },
-    }),
+    FileInterceptor('file', { limits: createMultipartLimits({ fields: 0 }) }),
   )
   async addVersion(
     @CurrentUser() user: AuthenticatedUser,

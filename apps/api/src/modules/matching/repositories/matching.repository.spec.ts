@@ -1,4 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
+import type { Prisma } from '../../../generated/prisma/client';
 import type { PrismaService } from '../../../infrastructure/database/prisma.service';
 import { MatchingRepository } from './matching.repository';
 
@@ -188,5 +189,48 @@ describe('MatchingRepository.adoptLatestProfiledParseRun', () => {
       f.repository.adoptLatestProfiledParseRun(10n),
     ).resolves.toBeNull();
     expect(f.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('MatchingRepository current-pointer scans', () => {
+  function createScanRepository(rows: unknown[] = []) {
+    const queryRaw = jest.fn(async (_query: Prisma.Sql) => rows);
+    const repository = new MatchingRepository({
+      $queryRaw: queryRaw,
+    } as unknown as PrismaService);
+    return { repository, queryRaw };
+  }
+
+  it('judges the current run by snapshot and keeps only the tuple guard in the missing-run scan', async () => {
+    const { repository, queryRaw } = createScanRepository();
+    await repository.findApplicationsMissingHybridRun(200);
+    const { sql } = queryRaw.mock.calls[0]![0];
+    expect(sql).toContain('current_run.job_version_id <> a.job_version_id');
+    expect(sql).toContain('current_run.resume_parse_run_id <> parse.id');
+    expect(sql).toContain('tuple_run.resume_parse_run_id = parse.id');
+    // The broad "any SUCCEEDED run of the active pipeline" guard is gone.
+    expect(sql).not.toContain('AS done');
+  });
+
+  it('selects only open, pinned applications with a SUCCEEDED run of the exact snapshot', async () => {
+    const { repository, queryRaw } = createScanRepository([
+      { id: 4n },
+      { id: 6n },
+    ]);
+    await expect(
+      repository.findApplicationsNeedingCurrentRepair(200),
+    ).resolves.toEqual([4n, 6n]);
+    const { sql, values } = queryRaw.mock.calls[0]![0];
+    expect(sql).toContain('a.withdrawn_at IS NULL');
+    expect(sql).toContain('stage.is_terminal = false');
+    expect(sql).toContain('a.resume_parse_run_id IS NOT NULL');
+    expect(sql).toContain("candidate.status = 'SUCCEEDED'");
+    expect(sql).toContain('candidate.job_version_id = a.job_version_id');
+    expect(sql).toContain(
+      'candidate.resume_parse_run_id = a.resume_parse_run_id',
+    );
+    expect(sql).toContain('candidate_pipeline.is_active');
+    expect(sql).toContain('LIMIT');
+    expect(values).toContain(200);
   });
 });

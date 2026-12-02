@@ -1,4 +1,8 @@
-import type { EmbeddingProfileIdentity, EmbeddingTask } from '@hiresense/types';
+import type {
+  AiRequestMetadata,
+  EmbeddingProfileIdentity,
+  EmbeddingTask,
+} from '@hiresense/types';
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { AiInferenceService } from '../ai/ai-inference.service';
 import { EmbeddingRepository } from './embedding.repository';
@@ -30,8 +34,10 @@ export class EmbeddingPersistenceService {
     return this.aiClient.getEmbeddingProfile();
   }
 
-  async prepareProfile(): Promise<EmbeddingProfileIdentity> {
-    const profile = await this.aiClient.getEmbeddingProfile(undefined, true);
+  async prepareProfile(
+    metadata?: AiRequestMetadata,
+  ): Promise<EmbeddingProfileIdentity> {
+    const profile = await this.aiClient.getEmbeddingProfile(metadata, true);
     if (profile.outputDimension !== 1024)
       throw new InternalServerErrorException(
         'Recommendation embeddings require dimension 1024',
@@ -58,6 +64,7 @@ export class EmbeddingPersistenceService {
     units: readonly EmbeddingUnit[],
     task: EmbeddingTask,
     profile: EmbeddingProfileIdentity,
+    metadata?: AiRequestMetadata,
   ): Promise<EmbeddingRecordRef[]> {
     if (units.length === 0) return [];
     const identities = units.map((unit) => ({
@@ -79,6 +86,7 @@ export class EmbeddingPersistenceService {
         missing.map((item) => item.unit.text),
         task,
         profile,
+        metadata,
       );
       const persisted = await this.repository.persist(
         owner,
@@ -196,6 +204,7 @@ export class EmbeddingPersistenceService {
     texts: readonly string[],
     task: EmbeddingTask,
     profile: EmbeddingProfileIdentity,
+    metadata?: AiRequestMetadata,
   ) {
     const embeddings: Array<{ inputHash: string; vector: number[] }> = [];
     for (
@@ -203,10 +212,13 @@ export class EmbeddingPersistenceService {
       index < texts.length;
       index += EMBEDDING_REQUEST_BATCH_SIZE
     ) {
-      const response = await this.aiClient.embed({
-        texts: texts.slice(index, index + EMBEDDING_REQUEST_BATCH_SIZE),
-        task,
-      });
+      const response = await this.aiClient.embed(
+        {
+          texts: texts.slice(index, index + EMBEDDING_REQUEST_BATCH_SIZE),
+          task,
+        },
+        metadata,
+      );
       this.assertSameProfile(profile, response.profile);
       if (response.task !== task)
         throw new InternalServerErrorException('Embedding task mismatch');

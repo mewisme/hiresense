@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it, jest } from '@jest/globals';
 import { joinLines } from '../../common/utils/lines';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
@@ -29,6 +30,8 @@ const jobId = 'Job000000001';
 const jobVersionId = 'Version000001';
 const pipelineId = 30n;
 const skillId = 'Skill0000001';
+const CLAIM_TOKEN = '22222222-2222-4222-8222-222222222222';
+const STALE_CUTOFF = new Date('2026-01-01T00:00:00.000Z');
 
 const source = {
   id: 20n,
@@ -141,6 +144,7 @@ function createService(
     role?: string;
     hasMembership?: boolean;
     memberUserId?: bigint;
+    heartbeatMs?: number;
   } = {},
 ) {
   const tx = {};
@@ -192,11 +196,20 @@ function createService(
       completedAt: null,
     }),
   );
-  const markProcessing = jest.fn(async () => true);
+  const claim = jest.fn<(publicId: string) => Promise<unknown>>(async () => ({
+    id: 50n,
+    publicId: 'IntelRun0001',
+    claimToken: CLAIM_TOKEN,
+    startedAt: new Date(),
+  }));
+  const heartbeat = jest.fn<(id: bigint, token: string) => Promise<boolean>>(
+    async () => true,
+  );
   const markSucceeded = jest.fn(async () => true);
   const markFailed = jest.fn(async () => true);
+  const markFailedUnclaimed = jest.fn(async () => true);
+  const markStaleFailed = jest.fn(async () => true);
   const markRetryPending = jest.fn(async () => true);
-  const resetProcessingToPending = jest.fn(async () => true);
   let createdRun: ReturnType<typeof run> | null = null;
   create.mockImplementation(async (input: Record<string, unknown>) => {
     createdRun = run({
@@ -230,7 +243,12 @@ function createService(
     {
       extract: extractJobIntelligence,
     } as unknown as JobIntelligenceExtractorService,
-    { isStale, staleFailure } as unknown as AiRunPolicyService,
+    {
+      isStale,
+      staleFailure,
+      staleCutoff: () => STALE_CUTOFF,
+      heartbeatIntervalMs: () => options.heartbeatMs ?? 30_000,
+    } as unknown as AiRunPolicyService,
     { enqueueJobIntelligence } as unknown as AsyncJobQueueService,
     { findActiveByCodeAndType } as unknown as AiPipelineVersionsRepository,
     { prepare: prepareDictionary } as unknown as SkillDictionaryService,
@@ -246,11 +264,13 @@ function createService(
       findLatestByJobVersionAndPipeline,
       findLatestByJobVersionId,
       create,
-      markProcessing,
+      claim,
+      heartbeat,
+      markFailedUnclaimed,
+      markStaleFailed,
       markSucceeded,
       markFailed,
       markRetryPending,
-      resetProcessingToPending,
       findByIdWithPipeline,
       findByPublicIdWithPipeline,
     } as unknown as JobIntelligenceRunsRepository,
@@ -271,11 +291,13 @@ function createService(
       findLatestByJobVersionAndPipeline,
       findLatestByJobVersionId,
       create,
-      markProcessing,
+      claim,
+      heartbeat,
+      markFailedUnclaimed,
+      markStaleFailed,
       markSucceeded,
       markFailed,
       markRetryPending,
-      resetProcessingToPending,
       findByIdWithPipeline,
       findByPublicIdWithPipeline,
       extractJobIntelligence,
@@ -358,8 +380,9 @@ describe('JobIntelligenceService', () => {
     await expect(
       service.analyze(companyId, jobId, jobVersionId, actor),
     ).resolves.toMatchObject({ reused: false });
-    expect(mocks.markFailed).toHaveBeenCalledWith(
+    expect(mocks.markStaleFailed).toHaveBeenCalledWith(
       stale.id,
+      STALE_CUTOFF,
       {
         errorCode: 'AI_RUN_STALE',
         errorMessage: 'AI run exceeded the recovery threshold',
@@ -381,8 +404,9 @@ describe('JobIntelligenceService', () => {
     mocks.isStale.mockReturnValue(true);
 
     await service.analyze(companyId, jobId, jobVersionId, actor);
-    expect(mocks.markFailed).toHaveBeenCalledWith(
+    expect(mocks.markStaleFailed).toHaveBeenCalledWith(
       stale.id,
+      STALE_CUTOFF,
       expect.objectContaining({ errorCode: 'AI_RUN_STALE' }),
       expect.anything(),
     );
@@ -445,6 +469,7 @@ describe('JobIntelligenceService', () => {
     );
     expect(mocks.markFailed).toHaveBeenCalledWith(
       run().id,
+      CLAIM_TOKEN,
       expect.objectContaining({ errorCode: 'AI_INVALID_RESPONSE' }),
     );
   });
@@ -469,6 +494,7 @@ describe('JobIntelligenceService', () => {
     });
     expect(mocks.markFailed).toHaveBeenCalledWith(
       run().id,
+      CLAIM_TOKEN,
       expect.objectContaining({ errorCode: 'JOB_INTELLIGENCE_INPUT_INVALID' }),
     );
     expect(mocks.markRetryPending).not.toHaveBeenCalled();
@@ -491,6 +517,7 @@ describe('JobIntelligenceService', () => {
     });
     expect(mocks.markRetryPending).toHaveBeenCalledWith(
       run().id,
+      CLAIM_TOKEN,
       expect.objectContaining({ errorCode: 'JOB_INTELLIGENCE_FAILED' }),
     );
     expect(mocks.markFailed).not.toHaveBeenCalled();
@@ -513,7 +540,7 @@ describe('JobIntelligenceService', () => {
       code: 'PARSER_PIPELINE_SUPERSEDED',
       retryable: false,
     });
-    expect(mocks.markFailed).toHaveBeenCalledWith(
+    expect(mocks.markFailedUnclaimed).toHaveBeenCalledWith(
       run().id,
       expect.objectContaining({
         errorCode: 'PARSER_PIPELINE_SUPERSEDED',
@@ -521,7 +548,7 @@ describe('JobIntelligenceService', () => {
           'Analysis needs to be requested again after a processing update',
       }),
     );
-    expect(mocks.markProcessing).not.toHaveBeenCalled();
+    expect(mocks.claim).not.toHaveBeenCalled();
     expect(mocks.extractJobIntelligence).not.toHaveBeenCalled();
   });
 
@@ -538,7 +565,7 @@ describe('JobIntelligenceService', () => {
       code: 'PARSER_PIPELINE_NOT_CONFIGURED',
       retryable: false,
     });
-    expect(mocks.markFailed).toHaveBeenCalledWith(
+    expect(mocks.markFailedUnclaimed).toHaveBeenCalledWith(
       run().id,
       expect.objectContaining({
         errorCode: 'PARSER_PIPELINE_NOT_CONFIGURED',
@@ -644,7 +671,7 @@ describe('JobIntelligenceService', () => {
     mocks.markRetryPending.mockResolvedValue(false);
     await expect(
       service.processQueuedRun(run().publicId),
-    ).rejects.toMatchObject({ retryable: true });
+    ).resolves.toBeUndefined();
     // Only the processing hint; the lost retry write is not announced.
     expect(mocks.realtime.jobIntelligenceChanged).toHaveBeenCalledTimes(1);
   });
@@ -654,11 +681,66 @@ describe('JobIntelligenceService', () => {
     mocks.findByPublicIdWithPipeline.mockResolvedValue(
       run({ status: 'PENDING', rawOutput: null, completedAt: null }) as never,
     );
-    mocks.markProcessing.mockResolvedValue(false);
+    mocks.claim.mockResolvedValue(null);
 
     await service.processQueuedRun(run().publicId);
     expect(mocks.realtime.jobIntelligenceChanged).not.toHaveBeenCalled();
     expect(mocks.markSucceeded).not.toHaveBeenCalled();
+  });
+
+  it('does not deliver an owned PROCESSING run and writes nothing', async () => {
+    const { service, mocks } = createService();
+    mocks.findByPublicIdWithPipeline.mockResolvedValue(
+      run({
+        status: 'PROCESSING',
+        rawOutput: null,
+        completedAt: null,
+      }) as never,
+    );
+
+    await expect(
+      service.processQueuedRun(run().publicId),
+    ).resolves.toBeUndefined();
+    expect(mocks.claim).not.toHaveBeenCalled();
+    expect(mocks.markFailed).not.toHaveBeenCalled();
+    expect(mocks.markFailedUnclaimed).not.toHaveBeenCalled();
+    expect(mocks.realtime.jobIntelligenceChanged).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing once the success write finds the claim gone', async () => {
+    const { service, mocks } = createService();
+    mocks.findByPublicIdWithPipeline.mockResolvedValue(
+      run({ status: 'PENDING', rawOutput: null, completedAt: null }) as never,
+    );
+    mocks.markSucceeded.mockResolvedValue(false);
+
+    await expect(
+      service.processQueuedRun(run().publicId),
+    ).resolves.toBeUndefined();
+    expect(mocks.markFailed).not.toHaveBeenCalled();
+    expect(mocks.markRetryPending).not.toHaveBeenCalled();
+    // Only the processing hint; no success or failure hint.
+    expect(mocks.realtime.jobIntelligenceChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops before extracting once a heartbeat reports the claim lost', async () => {
+    const { service, mocks } = createService({ heartbeatMs: 2 });
+    mocks.findByPublicIdWithPipeline.mockResolvedValue(
+      run({ status: 'PENDING', rawOutput: null, completedAt: null }) as never,
+    );
+    mocks.heartbeat.mockResolvedValue(false);
+    mocks.realtime.jobIntelligenceChanged.mockImplementation(async () => {
+      await sleep(40);
+    });
+
+    await expect(
+      service.processQueuedRun(run().publicId),
+    ).resolves.toBeUndefined();
+    expect(mocks.heartbeat).toHaveBeenCalledWith(run().id, CLAIM_TOKEN);
+    expect(mocks.extractJobIntelligence).not.toHaveBeenCalled();
+    expect(mocks.markSucceeded).not.toHaveBeenCalled();
+    expect(mocks.markFailed).not.toHaveBeenCalled();
+    expect(mocks.markRetryPending).not.toHaveBeenCalled();
   });
 
   it('hints a queued run failed before processing', async () => {

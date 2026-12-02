@@ -12,6 +12,7 @@ import { AsyncJobQueueService } from '../../../infrastructure/queue/async-job-qu
 import { QueuedWorkloadError } from '../../../infrastructure/queue/queued-workload.error';
 import { DomainRealtimePublisher } from '../../../infrastructure/realtime/domain-realtime.publisher';
 import { isTransientAiErrorCode } from '../../ai-run-recovery/ai-run-recovery.constants';
+import { RunHeartbeat } from '../../../infrastructure/ai/run-heartbeat';
 import { JobVersionsRepository } from '../../jobs/repositories/job-versions.repository';
 import { CandidateJobRecommendationRunsRepository } from '../../recommendations/candidate-job-recommendation-runs.repository';
 import {
@@ -206,7 +207,7 @@ export class CvJobAssessmentService {
    */
   async getOrAssess(
     input: CvJobAssessmentInput,
-    options: { finalAttempt: boolean },
+    options: { finalAttempt: boolean; signal?: AbortSignal },
   ): Promise<ValidatedCvJobAssessment> {
     let run = await this.prepare(input);
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -230,6 +231,7 @@ export class CvJobAssessmentService {
             jobEvidence: input.jobEvidence,
           },
           options.finalAttempt,
+          options.signal,
         );
         if (!result)
           throw new AiClientError('LLM_BUSY', 'Assessment is in progress', 429);
@@ -472,38 +474,32 @@ export class CvJobAssessmentService {
     run: CvJobAssessmentRun & { claimToken: string },
     sources: StoredSources,
     finalAttempt: boolean,
+    outer?: AbortSignal,
   ): Promise<ValidatedCvJobAssessment | null> {
-    let lostClaim = false;
-    let beating = false;
     const staleMs = this.config.get<number>('ai.staleRunAfterMs') ?? 30_000;
     const interval = Math.max(1, Math.min(10_000, Math.floor(staleMs / 3)));
-    const heartbeat = setInterval(() => {
-      if (beating || lostClaim) return;
-      beating = true;
-      void this.runs
-        .heartbeat(run.id, run.claimToken)
-        .then((owned) => {
-          if (!owned) lostClaim = true;
-        })
-        .catch((error: unknown) => {
-          this.logger.warn({
-            event: 'cv_job_assessment_heartbeat_failed',
-            runPublicId: run.publicId,
-            errorName: error instanceof Error ? error.name : 'UnknownError',
-            message:
-              'Heartbeat write failed; ownership is re-verified by the next heartbeat and fenced final writes',
-          });
-        })
-        .finally(() => {
-          beating = false;
-        });
-    }, interval);
-    heartbeat.unref();
+    const heartbeat = new RunHeartbeat(
+      interval,
+      () => this.runs.heartbeat(run.id, run.claimToken),
+      (error) =>
+        this.logger.warn({
+          event: 'cv_job_assessment_heartbeat_failed',
+          runPublicId: run.publicId,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+          message:
+            'Heartbeat write failed; ownership is re-verified by the next heartbeat and fenced final writes',
+        }),
+    );
     try {
       const result = await this.engine.assess(
         sources.request,
         sources.resumeEvidence,
         sources.jobEvidence,
+        {
+          signal: outer
+            ? AbortSignal.any([heartbeat.signal, outer])
+            : heartbeat.signal,
+        },
       );
       if (!same(result.assessment.profile, run.expectedProfile)) {
         throw new AiClientError(
@@ -511,7 +507,7 @@ export class CvJobAssessmentService {
           'Model profile changed during assessment',
         );
       }
-      if (lostClaim) return null;
+      if (heartbeat.lost) return null;
       const persisted = await this.runs.markSucceeded(
         run.id,
         run.claimToken,
@@ -522,7 +518,15 @@ export class CvJobAssessmentService {
       const stored = await this.runs.findById(run.id);
       return { ...result, run: stored ?? run };
     } catch (error) {
-      if (lostClaim) return null;
+      if (heartbeat.lost) return null;
+      if (outer?.aborted) {
+        // The caller's own claim changed: hand this run back instead of failing it.
+        await this.runs.markRetryPending(run.id, run.claimToken, {
+          errorCode: 'AI_ABORTED',
+          errorMessage: SAFE_MESSAGE,
+        });
+        return null;
+      }
       const code = safeCode(error);
       const failure = { errorCode: code, errorMessage: SAFE_MESSAGE };
       const transient = isTransientCvJobAssessmentCode(code);
@@ -534,7 +538,7 @@ export class CvJobAssessmentService {
         ? error
         : new AiClientError(code, SAFE_MESSAGE);
     } finally {
-      clearInterval(heartbeat);
+      heartbeat.stop();
     }
   }
 }

@@ -5,7 +5,10 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import type { AiPipelineVersion } from '../../generated/prisma/client';
+import type {
+  AiPipelineVersion,
+  ApplicationMatchRun,
+} from '../../generated/prisma/client';
 import { AiClientError } from '../../infrastructure/ai/ai-client.error';
 import { AsyncJobQueueService } from '../../infrastructure/queue/async-job-queue.service';
 import type { DomainRealtimePublisher } from '../../infrastructure/realtime/domain-realtime.publisher';
@@ -129,6 +132,9 @@ function createService(code = MATCHING_BASELINE_PIPELINE_CODE) {
     return true;
   });
   const createOrReusePending = jest.fn(async () => ({ ...run, status }));
+  const requeueNonTransientFailed = jest.fn(
+    async (): Promise<ApplicationMatchRun | null> => null,
+  );
   const findApplicationPublicId = jest.fn(async () => application.publicId);
   const realtime = { applicationChanged: jest.fn(async () => undefined) };
   const findApplicationSource = jest
@@ -162,6 +168,12 @@ function createService(code = MATCHING_BASELINE_PIPELINE_CODE) {
   const findApplicationsMissingHybridRun = jest
     .fn<MatchingRepository['findApplicationsMissingHybridRun']>()
     .mockResolvedValue([]);
+  const findApplicationsNeedingCurrentRepair = jest
+    .fn<MatchingRepository['findApplicationsNeedingCurrentRepair']>()
+    .mockResolvedValue([]);
+  const repairCurrent = jest
+    .fn<ApplicationMatchRunsRepository['repairCurrent']>()
+    .mockResolvedValue(false);
   const findApplicationsNeedingSnapshotRepin = jest
     .fn<MatchingRepository['findApplicationsNeedingSnapshotRepin']>()
     .mockResolvedValue([]);
@@ -186,11 +198,14 @@ function createService(code = MATCHING_BASELINE_PIPELINE_CODE) {
       persistSucceeded,
       createOrReusePending,
       findApplicationPublicId,
+      repairCurrent,
+      requeueNonTransientFailed,
     } as unknown as ApplicationMatchRunsRepository,
     {
       findApplicationSource,
       findApplicationsMissingHybridRun,
       findApplicationsNeedingSnapshotRepin,
+      findApplicationsNeedingCurrentRepair,
       findActivePipelineByCodeAndType,
       findPipelineByCodeAndType,
       resolveSnapshotParseRunId,
@@ -212,7 +227,11 @@ function createService(code = MATCHING_BASELINE_PIPELINE_CODE) {
     } as unknown as ApplicationSemanticSkillMatchingService,
     { enqueueApplicationMatching } as unknown as AsyncJobQueueService,
     { getSnapshot } as unknown as JobSkillRequirementsService,
-    { getOrThrow: jest.fn(() => 30_000) } as unknown as ConfigService,
+    {
+      getOrThrow: jest.fn((key: string) =>
+        key === 'queue.recovery' ? { maxAttempts: 3 } : 30_000,
+      ),
+    } as unknown as ConfigService,
     realtime as unknown as DomainRealtimePublisher,
   );
   return {
@@ -234,6 +253,9 @@ function createService(code = MATCHING_BASELINE_PIPELINE_CODE) {
     findApplicationSource,
     findApplicationsMissingHybridRun,
     findApplicationsNeedingSnapshotRepin,
+    findApplicationsNeedingCurrentRepair,
+    repairCurrent,
+    requeueNonTransientFailed,
     resolveSnapshotParseRunId,
     adoptLatestProfiledParseRun,
     findByPublicIdWithPipeline,
@@ -288,6 +310,34 @@ describe('ApplicationMatchingService durable lifecycle', () => {
       expect.objectContaining({ resumeParseRunId: 3n }),
     );
     expect(f.findLatestSucceededByResumeVersionId).not.toHaveBeenCalled();
+  });
+
+  it('re-queues a FAILED run on explicit retry through the bounded recovery counter', async () => {
+    const f = createService();
+    f.setStatus('FAILED');
+    f.requeueNonTransientFailed.mockResolvedValueOnce({
+      ...f.run,
+      status: 'PENDING',
+    } as never);
+    const run = await f.service.enqueue(f.application, 'hybrid', {
+      userInitiated: true,
+    });
+    expect(f.requeueNonTransientFailed).toHaveBeenCalledWith(f.run.id, 3);
+    expect(run.status).toBe('PENDING');
+    expect(f.enqueueApplicationMatching).toHaveBeenCalledWith(f.run.publicId);
+  });
+
+  it('leaves a FAILED run untouched when the retry cap is spent or the call is automatic', async () => {
+    const f = createService();
+    f.setStatus('FAILED');
+    f.requeueNonTransientFailed.mockResolvedValueOnce(null);
+    const capped = await f.service.enqueue(f.application, 'hybrid', {
+      userInitiated: true,
+    });
+    expect(capped.status).toBe('FAILED');
+    await f.service.enqueue(f.application, 'hybrid');
+    expect(f.requeueNonTransientFailed).toHaveBeenCalledTimes(1);
+    expect(f.enqueueApplicationMatching).not.toHaveBeenCalled();
   });
 
   it('fails without queueing when no parse run can serve as snapshot or no pipeline is active', async () => {
@@ -352,7 +402,10 @@ describe('ApplicationMatchingService durable lifecycle', () => {
       if (code === MATCHING_BASELINE_PIPELINE_CODE)
         expect(f.baselineCalculate).toHaveBeenCalledWith(expected);
       if (code === MATCHING_SEMANTIC_PIPELINE_CODE)
-        expect(f.semanticCalculate).toHaveBeenCalledWith(expected);
+        expect(f.semanticCalculate).toHaveBeenCalledWith(
+          expected,
+          expect.any(AbortSignal),
+        );
       if (code === MATCHING_HYBRID_PIPELINE_CODE) {
         expect(f.findPipelineByCodeAndType).toHaveBeenCalledWith(
           MATCHING_BASELINE_PIPELINE_CODE,
@@ -362,17 +415,20 @@ describe('ApplicationMatchingService durable lifecycle', () => {
           MATCHING_SEMANTIC_PIPELINE_CODE,
           'MATCHING',
         );
-        expect(f.hybridCalculate).toHaveBeenCalledWith({
-          ...expected,
-          baselinePipeline: expect.objectContaining({
-            id: 11n,
-            isActive: false,
-          }),
-          semanticPipeline: expect.objectContaining({
-            id: 12n,
-            isActive: false,
-          }),
-        });
+        expect(f.hybridCalculate).toHaveBeenCalledWith(
+          {
+            ...expected,
+            baselinePipeline: expect.objectContaining({
+              id: 11n,
+              isActive: false,
+            }),
+            semanticPipeline: expect.objectContaining({
+              id: 12n,
+              isActive: false,
+            }),
+          },
+          expect.any(AbortSignal),
+        );
       }
       expect(f.persistSucceeded).toHaveBeenCalledWith(10n, token, persistence, {
         makeCurrent: code === MATCHING_HYBRID_PIPELINE_CODE,
@@ -644,6 +700,22 @@ describe('ApplicationMatchingService durable lifecycle', () => {
     await expect(f.service.enqueueMissingHybridRuns(200)).resolves.toBe(2);
     expect(f.findApplicationsNeedingSnapshotRepin).toHaveBeenCalledWith(200);
     expect(f.createOrReusePending).toHaveBeenCalledTimes(2);
+  });
+
+  it('repairs current pointers from existing runs and isolates per-application failures', async () => {
+    const f = createService();
+    f.findApplicationsNeedingCurrentRepair.mockResolvedValueOnce([1n, 7n, 9n]);
+    f.repairCurrent
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(new Error('database unavailable'))
+      .mockResolvedValueOnce(false);
+    await expect(f.service.repairCurrentMatchRuns(200)).resolves.toBe(1);
+    expect(f.findApplicationsNeedingCurrentRepair).toHaveBeenCalledWith(200);
+    expect(f.repairCurrent.mock.calls).toEqual([[1n], [7n], [9n]]);
+    // Only the repaired application is announced; nothing is enqueued.
+    expect(f.findApplicationPublicId).toHaveBeenCalledTimes(1);
+    expect(f.createOrReusePending).not.toHaveBeenCalled();
+    expect(f.enqueueApplicationMatching).not.toHaveBeenCalled();
   });
 
   it('re-bases only applications of the parsed CV after a successful parse and ignores failed runs', async () => {

@@ -121,6 +121,7 @@ export class OpenAiCompatibleProvider {
       timeoutMs: request.timeoutMs,
       label: request.label,
       requestId: request.requestId,
+      signal: request.signal,
     });
     return this.readChoice(payload);
   }
@@ -174,6 +175,7 @@ export class OpenAiCompatibleProvider {
         timeoutMs: Math.max(1, deadline - performance.now()),
         label,
         requestId: request.requestId,
+        signal: request.signal,
       });
       vectors.push(...this.readEmbeddings(payload, batch.length, request));
     }

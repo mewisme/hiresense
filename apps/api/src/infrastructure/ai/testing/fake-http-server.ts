@@ -36,6 +36,7 @@ export class FakeHttpServer {
   ) {}
 
   static async start(handler: FakeHandler): Promise<FakeHttpServer> {
+    // eslint-disable-next-line prefer-const -- assigned after the handler closure that reads it is created
     let instance: FakeHttpServer | undefined;
     const server = createServer((req, res) => {
       const parts: Buffer[] = [];

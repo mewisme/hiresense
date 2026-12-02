@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Controller, Get, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
+import { RateLimitPublicBrowse } from '../../common/decorators/rate-limit-public-browse.decorator';
 import { PublicJobsQueryDto } from './dto/public-jobs-query.dto';
 import { PublicDiscoveryService } from './public-discovery.service';
 
@@ -11,6 +12,7 @@ export class PublicDiscoveryController {
   ) {}
 
   @Get('job-facets')
+  @RateLimitPublicBrowse()
   async getJobFacets(
     @Query() query: PublicJobsQueryDto,
     @Res({ passthrough: true }) res: Response,

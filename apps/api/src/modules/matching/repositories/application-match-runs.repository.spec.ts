@@ -1,5 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
+import type { Prisma } from '../../../generated/prisma/client';
 import type { CalculatedApplicationMatch } from '../types/application-matching-execution.type';
 import { ApplicationMatchRunsRepository } from './application-match-runs.repository';
 
@@ -38,24 +39,50 @@ const payload: CalculatedApplicationMatch = {
 function createRepository(
   options: {
     owned?: boolean;
-    latestParseId?: bigint;
+    ownerMissing?: boolean;
+    pinnedParseId?: bigint | null;
     active?: boolean;
     code?: string;
-    current?: { id: bigint; createdAt: Date } | null;
+    current?: {
+      id: bigint;
+      createdAt: Date;
+      resumeParseRunId?: bigint;
+    } | null;
+    repairCandidate?: { id: bigint } | null;
+    app?: Record<string, unknown>;
   } = {},
 ) {
-  const queryRaw = jest.fn(async () =>
+  const queryRaw = jest.fn(async (_query: Prisma.Sql) =>
     options.owned === false ? [] : [{ id: 10n }],
   );
   const componentCreateMany = jest.fn(async () => ({ count: 1 }));
   const skillCreateMany = jest.fn(async () => ({ count: 1 }));
   const update = jest.fn(async () => run);
   const updateMany = jest.fn(async () => ({ count: 1 }));
-  const findUnique = jest.fn<() => Promise<unknown>>().mockResolvedValue(null);
+  const findUnique = jest
+    .fn<() => Promise<unknown>>()
+    .mockResolvedValue(options.ownerMissing ? null : { applicationId: 1n });
   const create = jest.fn(async () => run);
   const findFirst = jest.fn(async () => run);
   const applicationUpdate = jest.fn(async () => ({ id: 1n }));
   const applicationFindUnique = jest.fn(async () => ({ currentMatchRun: run }));
+  const current = options.current
+    ? { jobVersionId: 2n, resumeParseRunId: 3n, ...options.current }
+    : null;
+  const applicationRow = {
+    id: 1n,
+    jobVersionId: 2n,
+    resumeVersionId: 6n,
+    resumeParseRunId:
+      options.pinnedParseId === undefined ? 3n : options.pinnedParseId,
+    withdrawnAt: null,
+    currentStage: { isTerminal: false },
+    currentMatchRun: current && {
+      ...current,
+      pipelineVersion: { code: 'matching-hybrid-v3' },
+    },
+    ...options.app,
+  };
   const tx = {
     $queryRaw: queryRaw,
     matchScoreComponent: { createMany: componentCreateMany },
@@ -67,19 +94,16 @@ function createRepository(
         ...run,
         pipelineVersion: { config: { pinned: true } },
       })),
+      findFirst: jest.fn(async () =>
+        options.repairCandidate === undefined ? null : options.repairCandidate,
+      ),
     },
     application: {
       update: applicationUpdate,
-      findUniqueOrThrow: jest.fn(async () => ({
-        id: 1n,
-        jobVersionId: 2n,
-        resumeVersionId: 6n,
-        currentMatchRun: options.current ?? null,
-      })),
+      findUniqueOrThrow: jest.fn(async () => applicationRow),
+      findUnique: jest.fn(async () => applicationRow),
     },
-    resumeParseRun: {
-      findFirst: jest.fn(async () => ({ id: options.latestParseId ?? 3n })),
-    },
+    resumeParseRun: { findFirst: jest.fn(async () => null) },
     aiPipelineVersion: {
       findUnique: jest.fn(async () => ({
         isActive: options.active ?? true,
@@ -218,7 +242,7 @@ describe('ApplicationMatchRunsRepository', () => {
   });
 
   it.each([
-    { latestParseId: 99n },
+    { pinnedParseId: 99n },
     { active: false },
     { code: 'matching-baseline-v1' },
     { code: 'matching-semantic-v1.1' },
@@ -238,6 +262,48 @@ describe('ApplicationMatchRunsRepository', () => {
     },
   );
 
+  it('compares the application pin, not the latest parse, and lets a newer current of another snapshot yield', async () => {
+    const f = createRepository({
+      pinnedParseId: 3n,
+      current: {
+        id: 11n,
+        createdAt: new Date(now.getTime() + 1000),
+        resumeParseRunId: 77n,
+      },
+    });
+    await expect(
+      f.repository.persistSucceeded(10n, token, payload, { makeCurrent: true }),
+    ).resolves.toBe(true);
+    expect(f.tx.resumeParseRun.findFirst).not.toHaveBeenCalled();
+    expect(f.applicationUpdate).toHaveBeenCalledWith({
+      where: { id: 1n },
+      data: { currentMatchRunId: 10n },
+    });
+  });
+
+  it('locks applications before application_match_runs and reads the owner first', async () => {
+    const f = createRepository();
+    await f.repository.persistSucceeded(10n, token, payload, {
+      makeCurrent: true,
+    });
+    expect(f.findUnique).toHaveBeenCalledWith({
+      where: { id: 10n },
+      select: { applicationId: true },
+    });
+    const locks = f.queryRaw.mock.calls.map((call) => call[0].sql);
+    expect(locks).toHaveLength(2);
+    expect(locks[0]).toContain('FROM applications');
+    expect(locks[1]).toContain('FROM application_match_runs');
+  });
+
+  it('does not touch the application when the run no longer exists', async () => {
+    const f = createRepository({ ownerMissing: true });
+    await expect(
+      f.repository.persistSucceeded(10n, token, payload, { makeCurrent: true }),
+    ).resolves.toBe(false);
+    expect(f.queryRaw).not.toHaveBeenCalled();
+  });
+
   it('propagates transaction failure instead of reporting successful publication', async () => {
     const f = createRepository();
     f.componentCreateMany.mockRejectedValueOnce(new Error('write failure'));
@@ -246,6 +312,60 @@ describe('ApplicationMatchRunsRepository', () => {
     ).rejects.toThrow('write failure');
     expect(f.update).not.toHaveBeenCalled();
     expect(f.applicationUpdate).not.toHaveBeenCalled();
+  });
+
+  describe('repairCurrent', () => {
+    it('re-points a missing current at the newest SUCCEEDED hybrid run of the pin', async () => {
+      const f = createRepository({ repairCandidate: { id: 12n } });
+      await expect(f.repository.repairCurrent(1n)).resolves.toBe(true);
+      expect(f.tx.applicationMatchRun.findFirst).toHaveBeenCalledWith({
+        where: {
+          applicationId: 1n,
+          status: 'SUCCEEDED',
+          jobVersionId: 2n,
+          resumeParseRunId: 3n,
+          pipelineVersion: {
+            isActive: true,
+            code: 'matching-hybrid-v3',
+            pipelineType: 'MATCHING',
+          },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true },
+      });
+      expect(f.applicationUpdate).toHaveBeenCalledWith({
+        where: { id: 1n },
+        data: { currentMatchRunId: 12n },
+      });
+      expect(f.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { name: 'withdrawn', app: { withdrawnAt: now } },
+      { name: 'terminal', app: { currentStage: { isTerminal: true } } },
+      { name: 'unpinned', app: { resumeParseRunId: null } },
+      {
+        name: 'already compatible',
+        app: {
+          currentMatchRun: {
+            id: 9n,
+            jobVersionId: 2n,
+            resumeParseRunId: 3n,
+            pipelineVersion: { code: 'matching-hybrid-v3' },
+          },
+        },
+      },
+    ])('leaves a $name application untouched', async ({ app }) => {
+      const f = createRepository({ repairCandidate: { id: 12n }, app });
+      await expect(f.repository.repairCurrent(1n)).resolves.toBe(false);
+      expect(f.applicationUpdate).not.toHaveBeenCalled();
+    });
+
+    it('does nothing without a matching SUCCEEDED run', async () => {
+      const f = createRepository({ repairCandidate: null });
+      await expect(f.repository.repairCurrent(1n)).resolves.toBe(false);
+      expect(f.applicationUpdate).not.toHaveBeenCalled();
+    });
   });
 
   it('claims only pending runs with fresh ownership and full pinned config', async () => {
@@ -384,5 +504,56 @@ describe('ApplicationMatchRunsRepository', () => {
         }),
       }),
     );
+  });
+});
+
+describe('ApplicationMatchRunsRepository.requeueNonTransientFailed', () => {
+  function setup(row: { attempts: number; gave_up: boolean } | undefined) {
+    const queryRaw = jest.fn(async () => (row ? [row] : []));
+    const executeRaw = jest.fn(async () => 1);
+    const update = jest.fn(async () => ({ ...run, status: 'PENDING' }));
+    const tx = {
+      $queryRaw: queryRaw,
+      $executeRaw: executeRaw,
+      applicationMatchRun: { update },
+    };
+    const repository = new ApplicationMatchRunsRepository({
+      $transaction: async (callback: (client: typeof tx) => Promise<unknown>) =>
+        callback(tx),
+    } as unknown as PrismaService);
+    return { repository, queryRaw, executeRaw, update };
+  }
+
+  it('re-queues the same row and spends one recovery attempt', async () => {
+    const f = setup({ attempts: 1, gave_up: false });
+    await expect(
+      f.repository.requeueNonTransientFailed(10n, 3),
+    ).resolves.toEqual({ ...run, status: 'PENDING' });
+    expect(f.executeRaw).toHaveBeenCalledTimes(1);
+    const values = (f.executeRaw.mock.calls[0] as unknown[]).slice(1);
+    expect(values).toContain(2);
+    expect(f.update).toHaveBeenCalledWith({
+      where: { id: 10n },
+      data: expect.objectContaining({
+        status: 'PENDING',
+        claimToken: null,
+        heartbeatAt: null,
+        startedAt: null,
+        completedAt: null,
+      }),
+    });
+  });
+
+  it.each([
+    ['the attempt cap is reached', { attempts: 3, gave_up: false }],
+    ['recovery gave up on it', { attempts: 0, gave_up: true }],
+    ['it is not a FAILED non-transient run', undefined],
+  ])('leaves the run untouched when %s', async (_name, row) => {
+    const f = setup(row);
+    await expect(
+      f.repository.requeueNonTransientFailed(10n, 3),
+    ).resolves.toBeNull();
+    expect(f.executeRaw).not.toHaveBeenCalled();
+    expect(f.update).not.toHaveBeenCalled();
   });
 });

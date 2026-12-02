@@ -9,7 +9,11 @@ import { Injectable, Optional } from '@nestjs/common';
 import { NotificationPublisher } from '../../notifications/notification.publisher';
 import { OPERATIONAL_NOTIFICATION_CODES } from '../../notifications/notification-event.input';
 import { Prisma } from '../../../generated/prisma/client';
-import { MATCHING_HYBRID_PIPELINE_CODE } from '../constants/matching.constants';
+import { TRANSIENT_AI_ERROR_CODES } from '../../ai-run-recovery/ai-run-recovery.constants';
+import {
+  MATCHING_HYBRID_PIPELINE_CODE,
+  MATCHING_PIPELINE_TYPE,
+} from '../constants/matching.constants';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 
 const applicationMatchRunResultInclude = {
@@ -113,6 +117,54 @@ export class ApplicationMatchRunsRepository {
   findByIdempotencyKey(idempotencyKey: string) {
     return this.prisma.applicationMatchRun.findUnique({
       where: { idempotencyKey },
+    });
+  }
+
+  /**
+   * Explicit user retry of a FAILED run whose error is not transient (the
+   * automatic recovery only revives transient ones). Re-queues the same row
+   * under its row lock and spends one slot of the shared recovery attempt
+   * counter; a run at the cap, or one recovery gave up on, stays FAILED.
+   * Returns the PENDING run, or null when it was not re-queued.
+   */
+  async requeueNonTransientFailed(
+    id: bigint,
+    maxAttempts: number,
+  ): Promise<ApplicationMatchRun | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<
+        Array<{ attempts: number; gave_up: boolean }>
+      >`
+        SELECT COALESCE(x.attempts, 0)::int AS attempts,
+               (x.gave_up_at IS NOT NULL) AS gave_up
+        FROM application_match_runs r
+        LEFT JOIN ai_run_recoveries x
+          ON x.run_type = 'APPLICATION_MATCH' AND x.run_id = r.id
+        WHERE r.id = ${id} AND r.status = 'FAILED'
+          AND NOT (COALESCE(r.error_code, '') = ANY(${[...TRANSIENT_AI_ERROR_CODES]}::text[]))
+        FOR UPDATE OF r`;
+      const row = rows[0];
+      if (!row || row.gave_up || row.attempts >= maxAttempts) return null;
+      await tx.$executeRaw`
+        INSERT INTO ai_run_recoveries
+          (run_type, run_id, attempts, last_error_code, last_attempt_at, next_attempt_at)
+        VALUES ('APPLICATION_MATCH', ${id}, ${row.attempts + 1}, 'USER_REQUEUE', now(), NULL)
+        ON CONFLICT (run_type, run_id) DO UPDATE SET
+          attempts = EXCLUDED.attempts,
+          last_error_code = EXCLUDED.last_error_code,
+          last_attempt_at = now(),
+          next_attempt_at = NULL,
+          updated_at = now()`;
+      return tx.applicationMatchRun.update({
+        where: { id },
+        data: {
+          status: 'PENDING',
+          claimToken: null,
+          heartbeatAt: null,
+          startedAt: null,
+          completedAt: null,
+        },
+      });
     });
   }
 
@@ -249,108 +301,203 @@ export class ApplicationMatchRunsRepository {
     });
   }
 
-  persistSucceeded(
+  async persistSucceeded(
     id: bigint,
     claimToken: string,
     input: CalculatedApplicationMatch,
     options: { makeCurrent: boolean },
   ): Promise<boolean> {
-    return this.withClaim(id, claimToken, async (tx) => {
-      const { overallScore, components, skillResults } = input;
-      if (components.length > 0) {
-        await tx.matchScoreComponent.createMany({
-          data: components.map((component) => ({
-            matchRunId: id,
-            componentCode: component.componentCode,
-            rawScore:
-              component.rawScore == null
-                ? null
-                : new Prisma.Decimal(component.rawScore),
-            weight: new Prisma.Decimal(component.weight),
-            weightedScore:
-              component.weightedScore == null
-                ? null
-                : new Prisma.Decimal(component.weightedScore),
-            ...(component.details !== undefined
-              ? { details: component.details }
-              : {}),
-          })),
-        });
-      }
-
-      if (skillResults.length > 0) {
-        await tx.matchSkillResult.createMany({
-          data: skillResults.map((result) => ({
-            matchRunId: id,
-            jobVersionSkillId: result.jobVersionSkillId,
-            resumeSkillId: result.resumeSkillId,
-            status: result.status,
-            similarityScore:
-              result.similarityScore == null
-                ? null
-                : new Prisma.Decimal(result.similarityScore),
-            evidenceText: result.evidenceText,
-          })),
-        });
-      }
-      const run = await tx.applicationMatchRun.update({
+    // The owning application never changes for a run, so it is read before any
+    // lock and locked first, keeping the applications -> runs lock order.
+    let lockApplicationId: bigint | undefined;
+    if (options.makeCurrent) {
+      const owner = await this.prisma.applicationMatchRun.findUnique({
         where: { id },
-        data: {
-          status: 'SUCCEEDED',
-          overallScore:
-            overallScore == null ? null : new Prisma.Decimal(overallScore),
-          completedAt: new Date(),
-          claimToken: null,
-          heartbeatAt: null,
-          errorCode: null,
-          errorMessage: null,
+        select: { applicationId: true },
+      });
+      if (!owner) return false;
+      lockApplicationId = owner.applicationId;
+    }
+    return this.withClaim(
+      id,
+      claimToken,
+      async (tx) => {
+        const { overallScore, components, skillResults } = input;
+        if (components.length > 0) {
+          await tx.matchScoreComponent.createMany({
+            data: components.map((component) => ({
+              matchRunId: id,
+              componentCode: component.componentCode,
+              rawScore:
+                component.rawScore == null
+                  ? null
+                  : new Prisma.Decimal(component.rawScore),
+              weight: new Prisma.Decimal(component.weight),
+              weightedScore:
+                component.weightedScore == null
+                  ? null
+                  : new Prisma.Decimal(component.weightedScore),
+              ...(component.details !== undefined
+                ? { details: component.details }
+                : {}),
+            })),
+          });
+        }
+
+        if (skillResults.length > 0) {
+          await tx.matchSkillResult.createMany({
+            data: skillResults.map((result) => ({
+              matchRunId: id,
+              jobVersionSkillId: result.jobVersionSkillId,
+              resumeSkillId: result.resumeSkillId,
+              status: result.status,
+              similarityScore:
+                result.similarityScore == null
+                  ? null
+                  : new Prisma.Decimal(result.similarityScore),
+              evidenceText: result.evidenceText,
+            })),
+          });
+        }
+        const run = await tx.applicationMatchRun.update({
+          where: { id },
+          data: {
+            status: 'SUCCEEDED',
+            overallScore:
+              overallScore == null ? null : new Prisma.Decimal(overallScore),
+            completedAt: new Date(),
+            claimToken: null,
+            heartbeatAt: null,
+            errorCode: null,
+            errorMessage: null,
+          },
+        });
+        if (!options.makeCurrent) return;
+        await this.promoteIfEligible(tx, run);
+      },
+      lockApplicationId,
+    );
+  }
+
+  /**
+   * Re-points `applications.current_match_run_id` for an application whose
+   * current run is missing or belongs to another snapshot, using the newest
+   * already-SUCCEEDED hybrid run of the exact pinned job version + parse run.
+   * Re-evaluated under the application lock; history is never rewritten and
+   * withdrawn/terminal applications are left alone. Returns whether it moved.
+   */
+  repairCurrent(applicationId: bigint): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw(
+        Prisma.sql`SELECT id FROM applications WHERE id = ${applicationId} FOR UPDATE`,
+      );
+      const application = await tx.application.findUnique({
+        where: { id: applicationId },
+        include: {
+          currentMatchRun: { include: { pipelineVersion: true } },
+          currentStage: true,
         },
       });
-      if (!options.makeCurrent) return;
-      await tx.$queryRaw(
-        Prisma.sql`SELECT id FROM applications WHERE id = ${run.applicationId} FOR UPDATE`,
-      );
-      const application = await tx.application.findUniqueOrThrow({
-        where: { id: run.applicationId },
-        include: { currentMatchRun: true },
-      });
-      const [parse, pipeline] = await Promise.all([
-        tx.resumeParseRun.findFirst({
-          where: {
-            resumeVersionId: application.resumeVersionId,
-            status: 'SUCCEEDED',
-          },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        }),
-        tx.aiPipelineVersion.findUnique({
-          where: { id: run.pipelineVersionId },
-        }),
-      ]);
-      const current = application.currentMatchRun;
       if (
-        application.jobVersionId !== run.jobVersionId ||
-        parse?.id !== run.resumeParseRunId ||
-        !pipeline?.isActive ||
-        pipeline.code !== MATCHING_HYBRID_PIPELINE_CODE ||
-        (current &&
-          (current.createdAt > run.createdAt ||
-            (current.createdAt.getTime() === run.createdAt.getTime() &&
-              current.id > run.id)))
+        !application ||
+        application.withdrawnAt !== null ||
+        application.currentStage.isTerminal ||
+        application.resumeParseRunId === null ||
+        (application.currentMatchRun &&
+          application.currentMatchRun.pipelineVersion.code ===
+            MATCHING_HYBRID_PIPELINE_CODE &&
+          this.isSnapshotCompatible(application, application.currentMatchRun))
       )
-        return;
-      await tx.application.update({
-        where: { id: application.id },
-        data: { currentMatchRunId: id },
+        return false;
+      const candidate = await tx.applicationMatchRun.findFirst({
+        where: {
+          applicationId,
+          status: 'SUCCEEDED',
+          jobVersionId: application.jobVersionId,
+          resumeParseRunId: application.resumeParseRunId,
+          pipelineVersion: {
+            isActive: true,
+            code: MATCHING_HYBRID_PIPELINE_CODE,
+            pipelineType: MATCHING_PIPELINE_TYPE,
+          },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true },
       });
+      if (!candidate) return false;
+      await tx.application.update({
+        where: { id: applicationId },
+        data: { currentMatchRunId: candidate.id },
+      });
+      return true;
     });
   }
 
+  /**
+   * Makes `run` the application's current run when it matches the pinned
+   * snapshot and is not older than a current run of that same snapshot. The
+   * caller already holds the application row lock.
+   */
+  private async promoteIfEligible(
+    tx: Prisma.TransactionClient,
+    run: ApplicationMatchRun,
+  ): Promise<void> {
+    const [application, pipeline] = await Promise.all([
+      tx.application.findUniqueOrThrow({
+        where: { id: run.applicationId },
+        include: { currentMatchRun: true },
+      }),
+      tx.aiPipelineVersion.findUnique({
+        where: { id: run.pipelineVersionId },
+      }),
+    ]);
+    const current = application.currentMatchRun;
+    if (
+      application.jobVersionId !== run.jobVersionId ||
+      application.resumeParseRunId !== run.resumeParseRunId ||
+      !pipeline?.isActive ||
+      pipeline.code !== MATCHING_HYBRID_PIPELINE_CODE ||
+      // A newer current run only wins when it is for the same snapshot; a
+      // current run for another snapshot never blocks the pinned one.
+      (current &&
+        this.isSnapshotCompatible(application, current) &&
+        (current.createdAt > run.createdAt ||
+          (current.createdAt.getTime() === run.createdAt.getTime() &&
+            current.id > run.id)))
+    )
+      return;
+    await tx.application.update({
+      where: { id: application.id },
+      data: { currentMatchRunId: run.id },
+    });
+  }
+
+  private isSnapshotCompatible(
+    application: { jobVersionId: bigint; resumeParseRunId: bigint | null },
+    run: { jobVersionId: bigint; resumeParseRunId: bigint },
+  ): boolean {
+    return (
+      application.jobVersionId === run.jobVersionId &&
+      application.resumeParseRunId === run.resumeParseRunId
+    );
+  }
+
+  /**
+   * Row-locks the run while this worker owns it. With `lockApplicationId` the
+   * application row is locked first (applications -> application_match_runs),
+   * the same order every other writer of the pointer uses.
+   */
   private withClaim(
     id: bigint,
     claimToken: string,
     callback: (tx: Prisma.TransactionClient) => Promise<void>,
+    lockApplicationId?: bigint,
   ): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
+      if (lockApplicationId !== undefined)
+        await tx.$queryRaw(
+          Prisma.sql`SELECT id FROM applications WHERE id = ${lockApplicationId} FOR UPDATE`,
+        );
       const rows = await tx.$queryRaw<Array<{ id: bigint }>>(Prisma.sql`
         SELECT id FROM application_match_runs WHERE id = ${id} AND status = 'PROCESSING'
           AND claim_token = ${claimToken}::uuid FOR UPDATE

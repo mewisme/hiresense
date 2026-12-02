@@ -229,6 +229,7 @@ describe('ApplicationSemanticSkillMatchingService', () => {
       ],
       'retrieval_query',
       embeddingProfile,
+      undefined,
     );
     expect(ensure).toHaveBeenCalledWith(
       expect.objectContaining({ sourceType: 'RESUME_PARSE_RUN' }),
@@ -248,6 +249,7 @@ describe('ApplicationSemanticSkillMatchingService', () => {
       ]),
       'retrieval_document',
       embeddingProfile,
+      undefined,
     );
     expect(findBestCosineMatches).toHaveBeenCalledTimes(1);
   });
@@ -377,6 +379,7 @@ describe('ApplicationSemanticSkillMatchingService', () => {
         matchedThreshold: 0.7,
         partialThreshold: 0.6,
       }),
+      undefined,
     );
   });
 

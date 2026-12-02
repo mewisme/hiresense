@@ -1,4 +1,5 @@
 import type {
+  AiRequestMetadata,
   EmbeddingProfileIdentity,
   SemanticEvidence,
 } from '@hiresense/types';
@@ -84,12 +85,16 @@ export class ApplicationSemanticSkillMatchingService {
     private readonly semanticEvidenceMatcher: SemanticEvidenceMatcherService,
   ) {}
 
-  async calculate({
-    application,
-    requirements,
-    parseRun,
-    pipeline,
-  }: ApplicationMatchingInputs): Promise<ApplicationSemanticCalculation> {
+  async calculate(
+    {
+      application,
+      requirements,
+      parseRun,
+      pipeline,
+    }: ApplicationMatchingInputs,
+    signal?: AbortSignal,
+  ): Promise<ApplicationSemanticCalculation> {
+    const metadata = signal ? { signal } : undefined;
     const pipelineConfig = this.readPipelineConfig(pipeline.config);
     const exact = this.baselineSkillMatchingService.score(
       requirements.skills,
@@ -130,28 +135,32 @@ export class ApplicationSemanticSkillMatchingService {
           })),
           evidence,
           pipelineConfig,
+          metadata,
         );
       } catch (error) {
         if (
           error instanceof InternalServerErrorException &&
           !error.message.startsWith('Semantic matching embedding profile')
         ) {
-          const aiSemantic = await this.semanticEvidenceMatcher.match({
-            requirements: missing.map((item) => ({
-              id: `job-skill:${item.jobVersionSkillId}`,
-              text:
-                requirementById.get(item.jobVersionSkillId)?.name ??
-                item.skillId.toString(),
-              kind: 'SKILL' as const,
-            })),
-            evidence: evidence.map((item) => ({
-              id: item.id,
-              text: item.text,
-              kind: item.kind,
-            })),
-            matchedThreshold: pipelineConfig.matchedThreshold,
-            partialThreshold: pipelineConfig.partialThreshold,
-          });
+          const aiSemantic = await this.semanticEvidenceMatcher.match(
+            {
+              requirements: missing.map((item) => ({
+                id: `job-skill:${item.jobVersionSkillId}`,
+                text:
+                  requirementById.get(item.jobVersionSkillId)?.name ??
+                  item.skillId.toString(),
+                kind: 'SKILL' as const,
+              })),
+              evidence: evidence.map((item) => ({
+                id: item.id,
+                text: item.text,
+                kind: item.kind,
+              })),
+              matchedThreshold: pipelineConfig.matchedThreshold,
+              partialThreshold: pipelineConfig.partialThreshold,
+            },
+            metadata,
+          );
           this.assertCompatibleEmbeddingProfile(
             aiSemantic.profile,
             pipelineConfig.embeddingProfile,
@@ -360,11 +369,12 @@ export class ApplicationSemanticSkillMatchingService {
     requirements: readonly { id: bigint; text: string }[],
     evidence: readonly SemanticEvidence[],
     config: SemanticPipelineConfig,
+    metadata?: AiRequestMetadata,
   ): Promise<{
     profile: EmbeddingProfileIdentity;
     results: PersistedSemanticMatchResult[];
   }> {
-    const profile = await this.embeddingPersistence.prepareProfile();
+    const profile = await this.embeddingPersistence.prepareProfile(metadata);
     this.assertCompatibleEmbeddingProfile(profile, config.embeddingProfile);
     const queryRecords = await this.embeddingPersistence.ensure(
       { sourceType: 'JOB_VERSION', jobVersionId, resumeParseRunId: null },
@@ -375,6 +385,7 @@ export class ApplicationSemanticSkillMatchingService {
       })),
       'retrieval_query',
       profile,
+      metadata,
     );
     if (evidence.length === 0)
       return {
@@ -398,6 +409,7 @@ export class ApplicationSemanticSkillMatchingService {
       })),
       'retrieval_document',
       profile,
+      metadata,
     );
     const matches = await this.embeddingPersistence.findBestCosineMatches(
       queryRecords.map((item) => item.id),

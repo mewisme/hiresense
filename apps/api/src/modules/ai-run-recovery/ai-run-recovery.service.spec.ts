@@ -33,9 +33,11 @@ function build(options: {
       type === 'RESUME_PARSE' ? [1n] : [],
     ),
     getAttempts: jest.fn(async () => 0),
+    lockStale: jest.fn(async () => true),
     recordAttempt: jest.fn(async () => 1),
     markStaleExhausted: jest.fn(async () => 'pub000000001'),
     markGaveUp: jest.fn(async () => undefined),
+    resetStaleToPending: jest.fn(async () => 'pub000000001'),
     findDueFailed: jest.fn(async () => []),
     requeueFailed: jest.fn(async () => true),
     findUnparsedResumeVersions: jest.fn(async () => []),
@@ -102,6 +104,7 @@ describe('AiRunRecoveryService', () => {
       'RESUME_PARSE',
       1n,
       expect.stringContaining('3'),
+      expect.any(Date),
       expect.anything(),
     );
     expect(repo.markGaveUp).toHaveBeenCalledWith(
@@ -137,6 +140,7 @@ describe('AiRunRecoveryService', () => {
       'CV_JOB_ASSESSMENT',
       7n,
       expect.any(String),
+      expect.any(Date),
       expect.anything(),
     );
     expect(repo.markGaveUp).toHaveBeenCalledWith(
@@ -152,20 +156,115 @@ describe('AiRunRecoveryService', () => {
     );
   });
 
-  it('only records an attempt for a stale run under the cap', async () => {
-    const { service, repo, notifications, realtimeRuns, realtime } = build({});
-    const result = await service.recoverStale(new Date());
+  it('spends an attempt and resets the stale run to PENDING in the same transaction', async () => {
+    const { service, repo, notifications, realtimeRuns, realtime, tx } = build({
+      repo: { resetStaleToPending: jest.fn(async () => 'pub000000001') },
+    });
+    const cutoff = new Date();
+    const result = await service.recoverStale(cutoff);
     expect(result).toEqual({ exhausted: 0, reset: 1 });
     expect(repo.recordAttempt).toHaveBeenCalledWith(
       'RESUME_PARSE',
       1n,
       { errorCode: 'AI_RUN_STALE', attemptsAfter: 1, nextAttemptAt: null },
-      expect.anything(),
+      tx,
+    );
+    expect(repo.resetStaleToPending).toHaveBeenCalledWith(
+      'RESUME_PARSE',
+      1n,
+      cutoff,
+      tx,
     );
     expect(repo.markStaleExhausted).not.toHaveBeenCalled();
     expect(notifications.recordEvent).not.toHaveBeenCalled();
-    expect(realtimeRuns.runChanged).not.toHaveBeenCalled();
+    expect(realtimeRuns.runChanged).toHaveBeenCalledWith(
+      'RESUME_PARSE',
+      'pub000000001',
+    );
     expect(realtime.adminChanged).not.toHaveBeenCalled();
+  });
+
+  it('rolls the spent attempt back when the PENDING reset fails', async () => {
+    const { service } = build({
+      repo: {
+        resetStaleToPending: jest.fn(async () => {
+          throw new Error('reset failed');
+        }),
+      },
+    });
+    await expect(service.recoverStale(new Date())).rejects.toThrow(
+      'reset failed',
+    );
+  });
+
+  it('keeps scanning full batches until no stale run is left', async () => {
+    const findStaleProcessing = jest
+      .fn<(type: string) => Promise<bigint[]>>()
+      .mockImplementation(async (type) => {
+        if (type !== 'RESUME_PARSE') return [];
+        return findStaleProcessing.mock.calls.filter(
+          ([t]) => t === 'RESUME_PARSE',
+        ).length === 1
+          ? [1n, 2n]
+          : [3n];
+      });
+    const { service, repo } = build({
+      recovery: { batchSize: 2 },
+      repo: {
+        findStaleProcessing,
+        resetStaleToPending: jest.fn(async () => 'pub'),
+      },
+    });
+    expect(await service.recoverStale(new Date())).toEqual({
+      exhausted: 0,
+      reset: 3,
+    });
+    expect(repo.recordAttempt).toHaveBeenCalledTimes(3);
+  });
+
+  it('skips a run that heartbeated after the scan without attempts or notifications', async () => {
+    const { service, repo, notifications, realtimeRuns, metrics } = build({
+      repo: {
+        lockStale: jest.fn(async () => false),
+        getAttempts: jest.fn(async () => 3),
+      },
+    });
+    const cutoff = new Date('2026-02-02T00:00:00.000Z');
+    expect(await service.recoverStale(cutoff)).toEqual({
+      exhausted: 0,
+      reset: 0,
+    });
+    expect(repo.lockStale).toHaveBeenCalledWith(
+      'RESUME_PARSE',
+      1n,
+      cutoff,
+      expect.anything(),
+    );
+    expect(repo.recordAttempt).not.toHaveBeenCalled();
+    expect(repo.markStaleExhausted).not.toHaveBeenCalled();
+    expect(repo.markGaveUp).not.toHaveBeenCalled();
+    expect(notifications.recordEvent).not.toHaveBeenCalled();
+    expect(realtimeRuns.runChanged).not.toHaveBeenCalled();
+    expect(metrics.observeRunRecovery).toHaveBeenCalledWith(
+      'RESUME_PARSE',
+      'stale_reset',
+      0,
+    );
+  });
+
+  it('does not record give-up when the exhausting UPDATE no longer matches', async () => {
+    const { service, repo, notifications } = build({
+      repo: {
+        getAttempts: jest.fn(async () => 3),
+        markStaleExhausted: jest.fn(async () => null),
+      },
+    });
+    expect(await service.recoverStale(new Date())).toEqual({
+      exhausted: 0,
+      reset: 0,
+    });
+    expect(repo.markGaveUp).not.toHaveBeenCalled();
+    expect(notifications.recordEvent).not.toHaveBeenCalled();
   });
 
   it('re-queues due failed runs with exponential backoff and gives up exhausted ones', async () => {

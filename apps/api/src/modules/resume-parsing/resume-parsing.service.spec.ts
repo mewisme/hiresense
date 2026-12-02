@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { describe, expect, it, jest } from '@jest/globals';
 import type { PdfDocumentService } from '../../infrastructure/ai/pdf-document.service';
@@ -56,12 +57,17 @@ const savedProfile = {
 const resumeId = 'Resume000001';
 const resumeVersionId = 'Version000001';
 const candidateProfileId = 6n;
+const CLAIM_TOKEN = '11111111-1111-4111-8111-111111111111';
+const STALE_CUTOFF = new Date('2026-01-01T00:00:00.000Z');
 
-function createService(latest: {
-  id: bigint;
-  publicId: string;
-  status: string;
-}) {
+function createService(
+  latest: {
+    id: bigint;
+    publicId: string;
+    status: string;
+  },
+  options: { heartbeatMs?: number } = {},
+) {
   const transaction = jest.fn(async (callback: (tx: object) => unknown) =>
     callback({}),
   );
@@ -74,10 +80,14 @@ function createService(latest: {
     pipelineVersionId: pipeline.id,
     pipelineVersion: pipeline,
   }));
-  const markProcessing = jest.fn();
+  const claim = jest.fn();
+  const heartbeat = jest.fn();
+  const lockClaim = jest.fn();
   const markProgress = jest.fn();
   const markSucceeded = jest.fn();
   const markFailed = jest.fn();
+  const markFailedUnclaimed = jest.fn();
+  const markStaleFailed = jest.fn();
   const markRetryPending = jest.fn();
   const findLatestSummariesByResumeVersionIds = jest.fn<
     () => Promise<unknown[]>
@@ -86,7 +96,6 @@ function createService(latest: {
     () => Promise<unknown[]>
   >(async () => []);
   const findRunById = jest.fn<() => Promise<unknown>>(async () => null);
-  const resetProcessingToPending = jest.fn();
   const extractPdf = jest.fn();
   const processDocument = jest.fn();
   const prepareDictionary = jest.fn();
@@ -118,13 +127,21 @@ function createService(latest: {
 
   findLatestByResumeVersionAndPipeline.mockResolvedValue(latest as never);
   findByIdWithResult.mockResolvedValue(latest as never);
-  markProcessing.mockResolvedValue(true as never);
+  claim.mockResolvedValue({
+    id: latest.id,
+    publicId: latest.publicId,
+    claimToken: CLAIM_TOKEN,
+    startedAt: new Date(),
+  } as never);
+  heartbeat.mockResolvedValue(true as never);
+  lockClaim.mockResolvedValue(true as never);
   // Progress is cosmetic; false = nothing changed, so no realtime hint is added.
   markProgress.mockResolvedValue(false as never);
   markSucceeded.mockResolvedValue(true as never);
   markFailed.mockResolvedValue(true as never);
+  markFailedUnclaimed.mockResolvedValue(true as never);
+  markStaleFailed.mockResolvedValue(true as never);
   markRetryPending.mockResolvedValue(true as never);
-  resetProcessingToPending.mockResolvedValue(true as never);
 
   const applySuggestedName = jest.fn(async () => undefined);
   const txClient = {};
@@ -133,7 +150,12 @@ function createService(latest: {
     { $transaction: transaction } as unknown as PrismaService,
     { extract: extractPdf } as unknown as PdfDocumentService,
     { process: processDocument } as unknown as ResumeDocumentProcessor,
-    { isStale, staleFailure } as unknown as AiRunPolicyService,
+    {
+      isStale,
+      staleFailure,
+      staleCutoff: () => STALE_CUTOFF,
+      heartbeatIntervalMs: () => options.heartbeatMs ?? 30_000,
+    } as unknown as AiRunPolicyService,
     { enqueueResumeParse } as unknown as AsyncJobQueueService,
     { open } as unknown as FileStorageService,
     { findActiveByCodeAndType } as unknown as AiPipelineVersionsRepository,
@@ -147,12 +169,15 @@ function createService(latest: {
       create,
       findByIdWithResult,
       findByPublicIdWithPipeline,
-      markProcessing,
+      claim,
+      heartbeat,
+      lockClaim,
       markProgress,
       markSucceeded,
       markFailed,
+      markFailedUnclaimed,
+      markStaleFailed,
       markRetryPending,
-      resetProcessingToPending,
       findLatestSummariesByResumeVersionIds,
       findLatestProfiledSucceededByResumeVersionIds,
       findById: findRunById,
@@ -192,12 +217,10 @@ function createService(latest: {
     create,
     findByIdWithResult,
     findByPublicIdWithPipeline,
-    markProcessing,
     markProgress,
     markSucceeded,
     markFailed,
     markRetryPending,
-    resetProcessingToPending,
     findLatestSummariesByResumeVersionIds,
     findLatestProfiledSucceededByResumeVersionIds,
     findRunById,
@@ -222,6 +245,11 @@ function createService(latest: {
     isStale,
     findActiveByCodeAndType,
     staleFailure,
+    claim,
+    heartbeat,
+    lockClaim,
+    markFailedUnclaimed,
+    markStaleFailed,
     applySuggestedName,
   };
 }
@@ -266,13 +294,13 @@ describe('ResumeParsingService reparse lifecycle', () => {
       publicId: 'ParseRun00001',
       status: 'SUCCEEDED',
     };
-    const { service, create, markProcessing } = createService(current);
+    const { service, create, claim } = createService(current);
 
     await expect(
       service.parseForCandidate(resumeId, resumeVersionId, candidateProfileId),
     ).resolves.toEqual({ parseRun: current, reused: true });
     expect(create).not.toHaveBeenCalled();
-    expect(markProcessing).not.toHaveBeenCalled();
+    expect(claim).not.toHaveBeenCalled();
   });
 
   it('creates a new run when a successful version is explicitly reparsed', async () => {
@@ -317,7 +345,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
       publicId: 'ParseRun00001',
       status: 'PROCESSING',
     };
-    const { service, create, markProcessing } = createService(processing);
+    const { service, create, claim } = createService(processing);
 
     await expect(
       service.parseForCandidate(resumeId, resumeVersionId, candidateProfileId, {
@@ -325,7 +353,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
       }),
     ).resolves.toEqual({ parseRun: processing, reused: true });
     expect(create).not.toHaveBeenCalled();
-    expect(markProcessing).not.toHaveBeenCalled();
+    expect(claim).not.toHaveBeenCalled();
   });
 
   it('fails a stale in-flight run and replaces it with a new run', async () => {
@@ -354,8 +382,9 @@ describe('ResumeParsingService reparse lifecycle', () => {
         candidateProfileId,
       ),
     ).resolves.toEqual({ parseRun: next, reused: false });
-    expect(mocks.markFailed).toHaveBeenCalledWith(
+    expect(mocks.markStaleFailed).toHaveBeenCalledWith(
       stale.id,
+      STALE_CUTOFF,
       {
         errorCode: 'AI_RUN_STALE',
         errorMessage: 'AI run exceeded the recovery threshold',
@@ -364,7 +393,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
     );
     expect(mocks.create).toHaveBeenCalledTimes(1);
     expect(mocks.enqueueResumeParse).toHaveBeenCalledWith(next.publicId);
-    expect(mocks.markProcessing).not.toHaveBeenCalled();
+    expect(mocks.claim).not.toHaveBeenCalled();
   });
 
   it('processes a queued parse run and commits derived results atomically', async () => {
@@ -405,12 +434,15 @@ describe('ResumeParsingService reparse lifecycle', () => {
     await expect(
       mocks.service.processQueuedRun(pending.publicId),
     ).resolves.toBeUndefined();
-    expect(mocks.markProcessing).toHaveBeenCalledWith(
+    expect(mocks.claim).toHaveBeenCalledWith(pending.publicId);
+    expect(mocks.lockClaim).toHaveBeenCalledWith(
       pending.id,
-      expect.any(Date),
+      CLAIM_TOKEN,
+      expect.anything(),
     );
     expect(mocks.markSucceeded).toHaveBeenCalledWith(
       pending.id,
+      CLAIM_TOKEN,
       expect.objectContaining({ detectedLanguage: 'en' }),
       expect.anything(),
     );
@@ -446,7 +478,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
     const pending = { id: 11n, publicId: 'ParseRun00020', status: 'PENDING' };
     const mocks = createService(pending);
     arrangeSuccessfulProfileRun(mocks);
-    mocks.markSucceeded.mockResolvedValue(false as never);
+    mocks.createSkills.mockRejectedValue(new Error('db down') as never);
 
     await expect(
       mocks.service.processQueuedRun(pending.publicId),
@@ -466,6 +498,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
     expect(mocks.createProfilePointer).not.toHaveBeenCalled();
     expect(mocks.markSucceeded).toHaveBeenCalledWith(
       pending.id,
+      CLAIM_TOKEN,
       expect.objectContaining({
         warnings: expect.arrayContaining(['PROFILE_NOT_STORED']),
       }),
@@ -482,6 +515,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
 
     expect(mocks.markSucceeded).toHaveBeenCalledWith(
       pending.id,
+      CLAIM_TOKEN,
       expect.objectContaining({
         rawOutput: expect.objectContaining({
           suggestedName: 'Backend Developer – Node.js',
@@ -514,15 +548,15 @@ describe('ResumeParsingService reparse lifecycle', () => {
     );
   });
 
-  it('does not touch the name when the run cannot enter SUCCEEDED', async () => {
+  it('does not touch the name when the claim is lost before the commit', async () => {
     const pending = { id: 15n, publicId: 'ParseRun00024', status: 'PENDING' };
     const mocks = createService(pending);
     arrangeSuccessfulProfileRun(mocks);
-    mocks.markSucceeded.mockResolvedValue(false as never);
+    mocks.lockClaim.mockResolvedValue(false as never);
 
     await expect(
       mocks.service.processQueuedRun(pending.publicId),
-    ).rejects.toMatchObject({ code: 'RESUME_PARSING_FAILED' });
+    ).resolves.toBeUndefined();
     expect(mocks.applySuggestedName).not.toHaveBeenCalled();
   });
 
@@ -546,6 +580,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
 
     expect(mocks.markSucceeded).toHaveBeenCalledWith(
       pending.id,
+      CLAIM_TOKEN,
       expect.objectContaining({
         rawOutput: expect.objectContaining({
           intelligence: expect.objectContaining({
@@ -590,6 +625,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
 
     expect(mocks.markSucceeded).toHaveBeenCalledWith(
       pending.id,
+      CLAIM_TOKEN,
       expect.objectContaining({
         rawOutput: expect.objectContaining({ inference: { llm, ocr } }),
       }),
@@ -626,6 +662,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
     });
     expect(mocks.markRetryPending).toHaveBeenCalledWith(
       pending.id,
+      CLAIM_TOKEN,
       expect.objectContaining({ errorCode: 'AI_UNAVAILABLE' }),
     );
     expect(mocks.markFailed).not.toHaveBeenCalled();
@@ -656,6 +693,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
         finalAttempt ? mocks.markFailed : mocks.markRetryPending,
       ).toHaveBeenCalledWith(
         pending.id,
+        CLAIM_TOKEN,
         expect.objectContaining({ errorCode: 'OCR_RUNTIME_LOADING' }),
       );
       expect(
@@ -689,6 +727,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
           finalAttempt ? mocks.markFailed : mocks.markRetryPending,
         ).toHaveBeenCalledWith(
           pending.id,
+          CLAIM_TOKEN,
           expect.objectContaining({ errorCode: code }),
         );
         expect(
@@ -727,12 +766,12 @@ describe('ResumeParsingService reparse lifecycle', () => {
       code: 'PARSER_PIPELINE_SUPERSEDED',
       retryable: false,
     });
-    expect(mocks.markFailed).toHaveBeenCalledWith(pending.id, {
+    expect(mocks.markFailedUnclaimed).toHaveBeenCalledWith(pending.id, {
       errorCode: 'PARSER_PIPELINE_SUPERSEDED',
       errorMessage:
         'Analysis needs to be requested again after a processing update',
     });
-    expect(mocks.markProcessing).not.toHaveBeenCalled();
+    expect(mocks.claim).not.toHaveBeenCalled();
     expect(mocks.extractPdf).not.toHaveBeenCalled();
   });
 
@@ -746,7 +785,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
       code: 'PARSER_PIPELINE_NOT_CONFIGURED',
       retryable: false,
     });
-    expect(mocks.markFailed).toHaveBeenCalledWith(pending.id, {
+    expect(mocks.markFailedUnclaimed).toHaveBeenCalledWith(pending.id, {
       errorCode: 'PARSER_PIPELINE_NOT_CONFIGURED',
       errorMessage: 'Processing configuration is unavailable',
     });
@@ -780,6 +819,7 @@ describe('ResumeParsingService reparse lifecycle', () => {
     });
     expect(mocks.markFailed).toHaveBeenCalledWith(
       pending.id,
+      CLAIM_TOKEN,
       expect.objectContaining({ errorCode: 'SOURCE_FILE_EMPTY' }),
     );
     expect(mocks.markRetryPending).not.toHaveBeenCalled();
@@ -919,7 +959,7 @@ describe('ResumeParsingService realtime hints', () => {
   it('does not hint success when the result transaction fails', async () => {
     const mocks = createService(pendingRun);
     arrangeSuccessfulProfileRun(mocks);
-    mocks.markSucceeded.mockResolvedValue(false as never);
+    mocks.createSkills.mockRejectedValue(new Error('db down') as never);
 
     await expect(
       mocks.service.processQueuedRun(pendingRun.publicId),
@@ -933,11 +973,68 @@ describe('ResumeParsingService realtime hints', () => {
 
   it('does not hint when this worker lost the claim', async () => {
     const mocks = createService(pendingRun);
-    mocks.markProcessing.mockResolvedValue(false as never);
+    mocks.claim.mockResolvedValue(null as never);
 
     await mocks.service.processQueuedRun(pendingRun.publicId);
     expect(mocks.realtime.resumeParseChanged).not.toHaveBeenCalled();
     expect(mocks.markFailed).not.toHaveBeenCalled();
+  });
+
+  it('neither writes nor hints when the claim is lost before the result commits', async () => {
+    const mocks = createService(pendingRun);
+    arrangeSuccessfulProfileRun(mocks);
+    mocks.lockClaim.mockResolvedValue(false as never);
+
+    await expect(
+      mocks.service.processQueuedRun(pendingRun.publicId),
+    ).resolves.toBeUndefined();
+    expect(mocks.createSkills).not.toHaveBeenCalled();
+    expect(mocks.markSucceeded).not.toHaveBeenCalled();
+    expect(mocks.markFailed).not.toHaveBeenCalled();
+    expect(mocks.markRetryPending).not.toHaveBeenCalled();
+    expect(mocks.removeProfile).toHaveBeenCalledWith(savedProfile.fileObjectId);
+    // Only the processing hint; no success or failure hint.
+    expect(mocks.realtime.resumeParseChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not deliver an owned PROCESSING run and writes nothing', async () => {
+    const mocks = createService({ ...pendingRun, status: 'PROCESSING' });
+
+    await expect(
+      mocks.service.processQueuedRun(pendingRun.publicId),
+    ).resolves.toBeUndefined();
+    expect(mocks.claim).not.toHaveBeenCalled();
+    expect(mocks.markFailed).not.toHaveBeenCalled();
+    expect(mocks.markFailedUnclaimed).not.toHaveBeenCalled();
+    expect(mocks.realtime.resumeParseChanged).not.toHaveBeenCalled();
+  });
+
+  it('stops every persist step once a heartbeat reports the claim lost', async () => {
+    const mocks = createService(pendingRun, { heartbeatMs: 2 });
+    arrangeSuccessfulProfileRun(mocks);
+    mocks.heartbeat.mockResolvedValue(false as never);
+    mocks.extractPdf.mockImplementation((async () => {
+      await sleep(40);
+      return {
+        text: 'Resume',
+        pageCount: 1,
+        textLength: 6,
+        warnings: [],
+        pages: [],
+        links: [],
+        ocrIdentity: null,
+      };
+    }) as never);
+
+    await expect(
+      mocks.service.processQueuedRun(pendingRun.publicId),
+    ).resolves.toBeUndefined();
+    expect(mocks.heartbeat).toHaveBeenCalledWith(pendingRun.id, CLAIM_TOKEN);
+    expect(mocks.processDocument).not.toHaveBeenCalled();
+    expect(mocks.saveProfile).not.toHaveBeenCalled();
+    expect(mocks.markSucceeded).not.toHaveBeenCalled();
+    expect(mocks.markFailed).not.toHaveBeenCalled();
+    expect(mocks.markRetryPending).not.toHaveBeenCalled();
   });
 
   it('does not hint a failure write that changed no row', async () => {
@@ -953,8 +1050,8 @@ describe('ResumeParsingService realtime hints', () => {
 
     await expect(
       mocks.service.processQueuedRun(pendingRun.publicId),
-    ).rejects.toMatchObject({ code: 'AI_UNAVAILABLE' });
-    // Only the markProcessing hint.
+    ).resolves.toBeUndefined();
+    // Only the processing hint.
     expect(mocks.realtime.resumeParseChanged).toHaveBeenCalledTimes(1);
   });
 });

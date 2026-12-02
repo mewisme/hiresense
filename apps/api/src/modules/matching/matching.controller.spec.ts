@@ -81,7 +81,7 @@ describe('MatchingController actor forwarding', () => {
     'passes admin actor before enqueuing %s',
     async (method, pipeline) => {
       const application = { id: 4n };
-      const requireRecruiterApplicationAccess = jest.fn(
+      const requireRecruiterApplicationManage = jest.fn(
         async () => application,
       );
       const enqueue = jest.fn(async () => ({
@@ -90,20 +90,22 @@ describe('MatchingController actor forwarding', () => {
         createdAt: new Date('2026-11-13T00:00:00.000Z'),
       }));
       const controller = new MatchingController(
-        { requireRecruiterApplicationAccess } as unknown as MatchingService,
+        { requireRecruiterApplicationManage } as unknown as MatchingService,
         { enqueue } as unknown as ApplicationMatchingService,
       );
       await expect(
         controller[method](actor, 'Company00001', 'Applicat0001'),
       ).resolves.toMatchObject({ pipeline });
-      expect(requireRecruiterApplicationAccess).toHaveBeenCalledWith(
+      expect(requireRecruiterApplicationManage).toHaveBeenCalledWith(
         'Company00001',
         'Applicat0001',
         actor,
       );
-      expect(enqueue).toHaveBeenCalledWith(application, pipeline);
+      expect(enqueue).toHaveBeenCalledWith(application, pipeline, {
+        userInitiated: true,
+      });
       expect(
-        requireRecruiterApplicationAccess.mock.invocationCallOrder[0],
+        requireRecruiterApplicationManage.mock.invocationCallOrder[0],
       ).toBeLessThan(enqueue.mock.invocationCallOrder[0]);
     },
   );
@@ -111,18 +113,18 @@ describe('MatchingController actor forwarding', () => {
   it.each(['run', 'runSemantic', 'runHybrid'] as const)(
     'does not enqueue %s for a wrong-company application',
     async (method) => {
-      const requireRecruiterApplicationAccess = jest.fn(async () => {
+      const requireRecruiterApplicationManage = jest.fn(async () => {
         throw new NotFoundException('Application not found');
       });
       const enqueue = jest.fn();
       const controller = new MatchingController(
-        { requireRecruiterApplicationAccess } as unknown as MatchingService,
+        { requireRecruiterApplicationManage } as unknown as MatchingService,
         { enqueue } as unknown as ApplicationMatchingService,
       );
       await expect(
         controller[method](actor, 'Company00001', 'OtherApp0001'),
       ).rejects.toBeInstanceOf(NotFoundException);
-      expect(requireRecruiterApplicationAccess).toHaveBeenCalledWith(
+      expect(requireRecruiterApplicationManage).toHaveBeenCalledWith(
         'Company00001',
         'OtherApp0001',
         actor,

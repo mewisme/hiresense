@@ -304,6 +304,27 @@ describe('AiClientService PDF tool transport', () => {
       },
     ).formData();
     expect(form.get('imageSelection')).toBe('largest');
+    expect(form.get('pageNumbers')).toBeNull();
     expect(server.requests[0]?.url).toBe('/v2/tools/ocr/pdf');
+  });
+
+  it('sends the page selection as a JSON array field', async () => {
+    const { server, client } = await setup(() => ({
+      json: { text: '', provider: 'tesseract', warnings: [], pages: [] },
+    }));
+    await client.ocrPdfLocal({
+      ...file,
+      imageSelection: 'largest',
+      pageNumbers: [2, 5],
+    });
+    const form = await new Response(
+      new Uint8Array(server.requests[0]?.body ?? []),
+      {
+        headers: {
+          'content-type': server.requests[0]?.headers['content-type'] ?? '',
+        },
+      },
+    ).formData();
+    expect(form.get('pageNumbers')).toBe('[2,5]');
   });
 });

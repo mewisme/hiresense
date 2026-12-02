@@ -11,6 +11,7 @@ import type {
 } from '@hiresense/types';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -22,6 +23,8 @@ import {
   type CandidateJobRecommendationItem,
 } from '../../generated/prisma/client';
 import { joinLines } from '../../common/utils/lines';
+import { AiRunPolicyService } from '../../infrastructure/ai/ai-run-policy.service';
+import { RunHeartbeat } from '../../infrastructure/ai/run-heartbeat';
 import { recommendationHash } from '../../infrastructure/ai/recommendation-validation';
 import { EmbeddingPersistenceService } from '../../infrastructure/embeddings/embedding-persistence.service';
 import { DomainRealtimePublisher } from '../../infrastructure/realtime/domain-realtime.publisher';
@@ -198,6 +201,7 @@ export class CandidateJobRecommendationsService {
     private readonly queue: AsyncJobQueueService,
     private readonly realtime: DomainRealtimePublisher,
     private readonly pairAssessments: CvJobAssessmentService,
+    private readonly aiRunPolicy: AiRunPolicyService,
   ) {}
 
   async createRun(
@@ -293,6 +297,15 @@ export class CandidateJobRecommendationsService {
           enqueue: existing.status === 'PENDING',
         };
       }
+      // At most one non-terminal run per candidate; the candidate row is locked.
+      const inFlight = await this.runs.findNonTerminal(candidate.id, tx);
+      if (inFlight)
+        throw new ConflictException({
+          code: 'RECOMMENDATION_RUN_IN_PROGRESS',
+          message:
+            'Another recommendation run is still in progress. Wait for it to finish.',
+          runId: inFlight.publicId,
+        });
       const created = await this.runs.create(
         {
           candidateProfileId: candidate.id,
@@ -537,33 +550,22 @@ export class CandidateJobRecommendationsService {
     if (!run || !run.claimToken) return;
     await this.realtime.recommendationChanged(publicId);
     const token = run.claimToken;
-    let lostClaim = false;
-    let heartbeatBusy = false;
+    const runId = run.id;
+    const heartbeat = new RunHeartbeat(
+      this.aiRunPolicy.heartbeatIntervalMs(),
+      () => this.runs.heartbeat(runId, token),
+      (error) =>
+        this.logger.warn({
+          event: 'recommendation_heartbeat_failed',
+          runPublicId: publicId,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+          message:
+            'Heartbeat write failed; ownership is re-verified by the next heartbeat and fenced final writes',
+        }),
+    );
     const requireClaim = (owned: boolean) => {
-      if (!owned || lostClaim) throw new LostClaim();
+      if (!owned || heartbeat.lost) throw new LostClaim();
     };
-    const heartbeat = setInterval(() => {
-      if (heartbeatBusy || lostClaim) return;
-      heartbeatBusy = true;
-      void this.runs
-        .heartbeat(run!.id, token)
-        .then((owned) => {
-          if (!owned) lostClaim = true;
-        })
-        .catch((error: unknown) => {
-          this.logger.warn({
-            event: 'recommendation_heartbeat_failed',
-            runPublicId: publicId,
-            errorName: error instanceof Error ? error.name : 'UnknownError',
-            message:
-              'Heartbeat write failed; ownership is re-verified by the next heartbeat and fenced final writes',
-          });
-        })
-        .finally(() => {
-          heartbeatBusy = false;
-        });
-    }, 10_000);
-    heartbeat.unref();
     try {
       run = await this.workerSource(run);
       // A run queued before backend generation must never be judged under the new prompt.
@@ -642,8 +644,9 @@ export class CandidateJobRecommendationsService {
         );
       const jobs = new Map(jobSources.map((job) => [job.id, job]));
       const profileMetadata = await this.assessment
-        .getProfile(undefined, true)
+        .getProfile({ signal: heartbeat.signal }, true)
         .catch((error: unknown) => {
+          if (heartbeat.lost) throw new LostClaim();
           if (MODEL_FATAL[safeCode(error)]) throw error;
           return null;
         });
@@ -672,7 +675,7 @@ export class CandidateJobRecommendationsService {
       }
       let assessmentUnavailable: string | null = null;
       for (const item of items) {
-        if (lostClaim) throw new LostClaim();
+        if (heartbeat.lost) throw new LostClaim();
         if (item.assessmentStatus === 'FAILED') continue;
         const job = jobs.get(item.jobVersionId);
         if (!job) fail('RECOMMENDATION_CORPUS_CHANGED');
@@ -731,6 +734,7 @@ export class CandidateJobRecommendationsService {
               ? await this.pairAssessments.getCached(pair)
               : await this.pairAssessments.getOrAssess(pair, {
                   finalAttempt: !!options.finalAttempt,
+                  signal: heartbeat.signal,
                 });
           }
           if (!result) {
@@ -769,6 +773,7 @@ export class CandidateJobRecommendationsService {
           await this.realtime.recommendationChanged(publicId);
         } catch (error) {
           if (error instanceof LostClaim) throw error;
+          if (heartbeat.lost) throw new LostClaim();
           const code = safeCode(error);
           if (
             MODEL_FATAL[code] ||
@@ -864,7 +869,7 @@ export class CandidateJobRecommendationsService {
       );
       await this.realtime.recommendationChanged(publicId);
     } catch (error) {
-      if (error instanceof LostClaim || lostClaim) return;
+      if (error instanceof LostClaim || heartbeat.lost) return;
       const code = safeCode(error);
       if (RETRYABLE[code] && !options.finalAttempt) {
         requireClaim(
@@ -890,7 +895,7 @@ export class CandidateJobRecommendationsService {
       );
       await this.realtime.recommendationChanged(publicId);
     } finally {
-      clearInterval(heartbeat);
+      heartbeat.stop();
     }
   }
 

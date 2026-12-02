@@ -40,6 +40,7 @@ import type {
 import { AnthropicProvider } from './providers/anthropic.provider';
 import { OpenAiCompatibleProvider } from './providers/openai-compatible.provider';
 import type { RemoteChatEndpoint } from './providers/remote-provider.types';
+import { abortedError } from './remote-http.client';
 import { ApiCooldown, ConcurrencyLimiter } from './remote-policy.util';
 
 export type RemoteCapability = 'llm' | 'ocr' | 'embeddings';
@@ -295,6 +296,7 @@ export class AiInferenceService {
   ): Promise<InferenceGenerationResult> {
     if (!this.llm.enabled)
       throw new AiClientError('LLM_DISABLED', 'LLM assessment is disabled');
+    if (metadata?.signal?.aborted) throw abortedError();
     const route = this.llmRoute();
     const deadline =
       performance.now() +
@@ -421,6 +423,7 @@ export class AiInferenceService {
         structuredOutput: this.llm.remote.structuredOutput,
         timeoutMs,
         requestId: this.requestId(metadata),
+        signal: metadata?.signal,
       });
       return {
         text: result.text,
@@ -510,6 +513,7 @@ export class AiInferenceService {
     metadata?: AiRequestMetadata,
   ): Promise<EmbeddingResponse> {
     this.assertEmbeddingsEnabled();
+    if (metadata?.signal?.aborted) throw abortedError();
     const route = this.embeddingRoute();
     const attempts: InferenceTarget[] = route.fallback
       ? [route.primary, route.fallback]
@@ -551,6 +555,7 @@ export class AiInferenceService {
       normalize: this.embedding.normalize,
       timeoutMs: this.embedding.remote.timeoutMs,
       requestId: this.requestId(metadata),
+      signal: metadata?.signal,
     });
     return {
       profile,

@@ -17,6 +17,7 @@ import type {
   ApplicationMatchingInputs,
   CalculatedApplicationMatch,
 } from './types/application-matching-execution.type';
+import { RunHeartbeat } from '../../infrastructure/ai/run-heartbeat';
 import { AsyncJobQueueService } from '../../infrastructure/queue/async-job-queue.service';
 import { QueuedWorkloadError } from '../../infrastructure/queue/queued-workload.error';
 import { ResumeParseRunsRepository } from '../resume-parsing/repositories/resume-parse-runs.repository';
@@ -74,6 +75,7 @@ export class ApplicationMatchingService {
   async enqueue(
     application: ApplicationMatchingTarget,
     type: MatchingType = 'hybrid',
+    options: { userInitiated?: boolean } = {},
   ) {
     const pipelineCode = PIPELINE_CODE_BY_TYPE[type];
     const pipeline =
@@ -91,13 +93,25 @@ export class ApplicationMatchingService {
         'Application resume has no successful parse result',
       );
     const idempotencyKey = `application-match-v2:${application.id}:${application.jobVersionId}:${parseRunId}:${pipeline.id}`;
-    const run = await this.applicationMatchRunsRepository.createOrReusePending({
+    let run = await this.applicationMatchRunsRepository.createOrReusePending({
       applicationId: application.id,
       resumeParseRunId: parseRunId,
       jobVersionId: application.jobVersionId,
       pipelineVersionId: pipeline.id,
       idempotencyKey,
     });
+    if (options.userInitiated && run.status === 'FAILED') {
+      // A non-transient failure is terminal for the automatic recovery, which
+      // would otherwise leave the idempotency key stuck on FAILED forever. An
+      // explicit retry re-queues the same row, bounded by the recovery cap.
+      const requeued =
+        await this.applicationMatchRunsRepository.requeueNonTransientFailed(
+          run.id,
+          this.config.getOrThrow<{ maxAttempts: number }>('queue.recovery')
+            .maxAttempts,
+        );
+      if (requeued) run = requeued;
+    }
     if (run.status === 'PENDING') {
       // The PENDING run is committed even if queue publication fails below.
       await this.publishApplication(application.id, 'matching');
@@ -118,7 +132,40 @@ export class ApplicationMatchingService {
     if (!adopted) return null;
     // The pin moved and is committed; announce it even if enqueue then fails.
     await this.publishApplication(application.id, 'resume-analysis');
-    return this.enqueue(application, 'hybrid');
+    return this.enqueue(application, 'hybrid', { userInitiated: true });
+  }
+
+  /**
+   * Bounded repair of `current_match_run_id` for applications whose current
+   * result is missing or for another snapshot while a SUCCEEDED hybrid run for
+   * the exact pinned snapshot exists. Only moves the pointer: no run is
+   * rewritten, nothing is re-analysed and terminal/withdrawn applications are
+   * skipped. Failures are isolated per application.
+   */
+  async repairCurrentMatchRuns(limit = 200): Promise<number> {
+    const candidates =
+      await this.matchingRepository.findApplicationsNeedingCurrentRepair(limit);
+    let repaired = 0;
+    for (const applicationId of candidates) {
+      try {
+        if (
+          !(await this.applicationMatchRunsRepository.repairCurrent(
+            applicationId,
+          ))
+        )
+          continue;
+        repaired += 1;
+        await this.publishApplication(applicationId, 'matching');
+      } catch (error) {
+        this.logger.warn({
+          event: 'application_match_current_repair_failed',
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+          message:
+            'Current match pointer repair failed; retrying on the next reconcile',
+        });
+      }
+    }
+    return repaired;
   }
 
   /**
@@ -207,9 +254,6 @@ export class ApplicationMatchingService {
       return;
     }
     await this.publishApplication(run.applicationId, 'matching');
-    let lostClaim = false;
-    let stopped = false;
-    let timer: NodeJS.Timeout | undefined;
     const interval = Math.max(
       1,
       Math.min(
@@ -217,55 +261,42 @@ export class ApplicationMatchingService {
         Math.floor(this.config.getOrThrow<number>('ai.staleRunAfterMs') / 3),
       ),
     );
-    const beat = async () => {
-      try {
-        if (
-          !(await this.applicationMatchRunsRepository.heartbeat(
-            run.id,
-            run.claimToken,
-          ))
-        )
-          lostClaim = true;
-      } catch (error) {
+    const heartbeat = new RunHeartbeat(
+      interval,
+      () =>
+        this.applicationMatchRunsRepository.heartbeat(run.id, run.claimToken),
+      (error) =>
         this.logger.warn({
           event: 'application_match_heartbeat_failed',
           runPublicId: run.publicId,
           errorName: error instanceof Error ? error.name : 'UnknownError',
           message:
             'Heartbeat write failed; ownership is re-verified by the next heartbeat and fenced final writes',
-        });
-      }
-      if (!stopped && !lostClaim)
-        timer = setTimeout(() => {
-          void beat();
-        }, interval);
-    };
-    timer = setTimeout(() => {
-      void beat();
-    }, interval);
+        }),
+    );
     try {
       const inputs = await this.loadInputs(run);
-      if (lostClaim) return;
+      if (heartbeat.lost) return;
       let result: { persistence: CalculatedApplicationMatch };
       switch (run.pipelineVersion.code) {
         case MATCHING_BASELINE_PIPELINE_CODE:
           result = this.applicationBaselineMatchingService.calculate(inputs);
           break;
         case MATCHING_SEMANTIC_PIPELINE_CODE:
-          result =
-            await this.applicationSemanticSkillMatchingService.calculate(
-              inputs,
-            );
+          result = await this.applicationSemanticSkillMatchingService.calculate(
+            inputs,
+            heartbeat.signal,
+          );
           break;
         case MATCHING_HYBRID_PIPELINE_CODE: {
           const dependencies = await this.loadHybridDependencies(
             run.pipelineVersion.config,
           );
-          if (lostClaim) return;
-          result = await this.applicationHybridMatchingService.calculate({
-            ...inputs,
-            ...dependencies,
-          });
+          if (heartbeat.lost) return;
+          result = await this.applicationHybridMatchingService.calculate(
+            { ...inputs, ...dependencies },
+            heartbeat.signal,
+          );
           break;
         }
         default:
@@ -275,7 +306,7 @@ export class ApplicationMatchingService {
             false,
           );
       }
-      if (lostClaim) return;
+      if (heartbeat.lost) return;
       const persisted =
         await this.applicationMatchRunsRepository.persistSucceeded(
           run.id,
@@ -290,7 +321,7 @@ export class ApplicationMatchingService {
         await this.publishApplication(run.applicationId, 'matching');
       return;
     } catch (error) {
-      if (lostClaim) return;
+      if (heartbeat.lost) return;
       const failure = this.classifyFailure(error);
       const retryable = failure.retryable && options.finalAttempt === false;
       const input = { errorCode: failure.code, errorMessage: failure.message };
@@ -309,8 +340,7 @@ export class ApplicationMatchingService {
       await this.publishApplication(run.applicationId, 'matching');
       throw new QueuedWorkloadError(failure.code, failure.message, retryable);
     } finally {
-      stopped = true;
-      clearTimeout(timer);
+      heartbeat.stop();
     }
   }
 

@@ -35,6 +35,19 @@ export interface CreateJobVersionInput {
   salaryMax?: Prisma.Decimal | null;
   salaryCurrency?: string | null;
   applicationDeadline?: Date | null;
+  seniorityLevel?: string | null;
+  seniorityLabel?: string | null;
+  openings?: number | null;
+  genderRequirement?: string | null;
+  ageMin?: number | null;
+  ageMax?: number | null;
+  requirementTags?: string[];
+  salaryNegotiable?: boolean;
+  salaryPeriod?: string | null;
+  salaryBasis?: string | null;
+  workingTime?: string[];
+  howToApply?: string[];
+  managementExperienceMonths?: number | null;
   createdByUserId: bigint;
 }
 
@@ -443,9 +456,15 @@ export class JobVersionsRepository {
     });
   }
 
-  /** Freeze IDs and content hashes from one snapshot, without transferring JD text. */
+  /**
+   * Freeze IDs and content hashes from one snapshot, without transferring JD
+   * text. The corpus is the `limit` most recently published eligible versions
+   * (published_at DESC, id DESC); entries are returned ordered by id so the
+   * manifest and its hash stay deterministic for a given eligible set.
+   */
   async findRecommendationCorpusManifest(
     query: RecommendationCorpusQuery,
+    limit: number,
   ): Promise<RecommendationCorpusManifestEntry[]> {
     return this.prisma.$transaction(
       async (db) => {
@@ -453,9 +472,12 @@ export class JobVersionsRepository {
         const eligible = await db.jobVersion.findMany({
           where: this.createCandidateRecommendationWhere(query),
           select: { id: true },
-          orderBy: { id: 'asc' },
+          orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+          take: limit,
         });
         if (eligible.length === 0) return [];
+        // One array parameter: the corpus size can never hit the bind limit.
+        const ids = eligible.map(({ id }) => id.toString());
         // Static sorted keys and JSON string encoding exactly match recommendationHash.
         // Never strip whitespace: it is part of the authoritative source strings.
         const rows = await db.$queryRaw<
@@ -477,7 +499,7 @@ export class JobVersionsRepository {
                    'UTF8'
                  )), 'hex') AS "sourceHash"
           FROM job_versions v
-          WHERE v.id IN (${Prisma.join(eligible.map(({ id }) => id))})
+          WHERE v.id = ANY(${ids}::text[]::bigint[])
           ORDER BY v.id ASC
         `);
         return rows.map((row) => ({
@@ -586,9 +608,71 @@ export class JobVersionsRepository {
         salaryMax: input.salaryMax ?? null,
         salaryCurrency: input.salaryCurrency ?? null,
         applicationDeadline: input.applicationDeadline ?? null,
+        seniorityLevel: input.seniorityLevel ?? null,
+        seniorityLabel: input.seniorityLabel ?? null,
+        openings: input.openings ?? null,
+        genderRequirement: input.genderRequirement ?? null,
+        ageMin: input.ageMin ?? null,
+        ageMax: input.ageMax ?? null,
+        requirementTags: input.requirementTags ?? [],
+        salaryNegotiable: input.salaryNegotiable ?? false,
+        salaryPeriod: input.salaryPeriod ?? null,
+        salaryBasis: input.salaryBasis ?? null,
+        workingTime: input.workingTime ?? [],
+        howToApply: input.howToApply ?? [],
+        managementExperienceMonths: input.managementExperienceMonths ?? null,
         createdByUserId: input.createdByUserId,
       },
     });
+  }
+
+  /** Copies category, industry and benefit-tag rows to a new version (new IDs, same ordinals). */
+  async cloneTaxonomy(
+    fromJobVersionId: bigint,
+    toJobVersionId: bigint,
+    db: DbClient = this.prisma,
+  ): Promise<void> {
+    const [categories, industries, benefitTags] = await Promise.all([
+      db.jobVersionCategory.findMany({
+        where: { jobVersionId: fromJobVersionId },
+        orderBy: { ordinal: 'asc' },
+      }),
+      db.jobVersionIndustry.findMany({
+        where: { jobVersionId: fromJobVersionId },
+        orderBy: { ordinal: 'asc' },
+      }),
+      db.jobVersionBenefitTag.findMany({
+        where: { jobVersionId: fromJobVersionId },
+        orderBy: { ordinal: 'asc' },
+      }),
+    ]);
+    if (categories.length > 0)
+      await db.jobVersionCategory.createMany({
+        data: categories.map((item) => ({
+          jobVersionId: toJobVersionId,
+          ordinal: item.ordinal,
+          level1CategoryId: item.level1CategoryId,
+          level2CategoryId: item.level2CategoryId,
+          level3CategoryId: item.level3CategoryId,
+        })),
+      });
+    if (industries.length > 0)
+      await db.jobVersionIndustry.createMany({
+        data: industries.map((item) => ({
+          jobVersionId: toJobVersionId,
+          industryId: item.industryId,
+          ordinal: item.ordinal,
+        })),
+      });
+    if (benefitTags.length > 0)
+      await db.jobVersionBenefitTag.createMany({
+        data: benefitTags.map((item) => ({
+          jobVersionId: toJobVersionId,
+          benefitTagId: item.benefitTagId,
+          kind: item.kind,
+          ordinal: item.ordinal,
+        })),
+      });
   }
 
   updateDraft(

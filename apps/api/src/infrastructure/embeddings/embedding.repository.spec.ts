@@ -2,6 +2,7 @@ import type { EmbeddingProfileIdentity } from '@hiresense/types';
 import { describe, expect, it, jest } from '@jest/globals';
 import type { PrismaService } from '../database/prisma.service';
 import type { MetricsService } from '../metrics/metrics.service';
+import type { Prisma } from '../../generated/prisma/client';
 import { EmbeddingRepository } from './embedding.repository';
 
 const profile: EmbeddingProfileIdentity = {
@@ -36,6 +37,33 @@ describe('EmbeddingRepository', () => {
       ).rejects.toThrow('limit must be between 1 and 50');
     }
     expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('sends the recommendation corpus as two array parameters, never one bind per job', async () => {
+    const queryRaw = jest.fn(async (_query: Prisma.Sql) => []);
+    const observeDatabaseQuery = jest.fn();
+    const repository = new EmbeddingRepository(
+      { $queryRaw: queryRaw } as unknown as PrismaService,
+      { observeDatabaseQuery } as unknown as MetricsService,
+    );
+    const candidates = Array.from({ length: 40_000 }, (_, index) => ({
+      jobVersionId: BigInt(index + 1),
+      sourceHash: 'd'.repeat(64),
+    }));
+    await repository.findRecommendationNeighbors(
+      1n,
+      candidates,
+      { ...profile, outputDimension: 1024 },
+      50,
+    );
+    const query = queryRaw.mock.calls[0]![0];
+    expect(query.sql).toContain('unnest(');
+    expect(query.sql).not.toContain('VALUES');
+    const arrays = query.values.filter(Array.isArray);
+    expect(arrays).toHaveLength(2);
+    expect(arrays[0]).toHaveLength(40_000);
+    expect(arrays[0]![0]).toBe('1');
+    expect(query.values.length).toBeLessThan(40);
   });
 
   it('locks the embedding owner before replacing the current record', async () => {

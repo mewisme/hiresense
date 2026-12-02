@@ -66,15 +66,16 @@ export class ApplicationHybridMatchingService {
 
   async calculate(
     inputs: HybridApplicationMatchingInputs,
+    signal?: AbortSignal,
   ): Promise<ApplicationHybridCalculation> {
     const baseline = this.applicationBaselineMatchingService.calculate({
       ...inputs,
       pipeline: inputs.baselinePipeline,
     });
-    const semantic = await this.loadSemantic({
-      ...inputs,
-      pipeline: inputs.semanticPipeline,
-    });
+    const semantic = await this.loadSemantic(
+      { ...inputs, pipeline: inputs.semanticPipeline },
+      signal,
+    );
     if (semantic.result) this.assertSameSources(baseline, semantic.result);
     const result = this.combine(
       baseline,
@@ -252,19 +253,22 @@ export class ApplicationHybridMatchingService {
     return { overall, components, sourceIdentity };
   }
 
-  private async loadSemantic(inputs: ApplicationMatchingInputs) {
+  private async loadSemantic(
+    inputs: ApplicationMatchingInputs,
+    signal?: AbortSignal,
+  ) {
     try {
       return {
-        result:
-          await this.applicationSemanticSkillMatchingService.calculate(inputs),
+        result: await this.applicationSemanticSkillMatchingService.calculate(
+          inputs,
+          signal,
+        ),
         unavailable: null,
       };
     } catch (error) {
       if (
         error instanceof AiClientError &&
-        (error.code === 'AI_UNAVAILABLE' ||
-          error.code === 'AI_TIMEOUT' ||
-          error.code === 'EMBEDDINGS_DISABLED')
+        error.code === 'EMBEDDINGS_DISABLED'
       )
         return {
           result: null,

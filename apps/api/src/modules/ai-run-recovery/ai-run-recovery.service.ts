@@ -44,6 +44,7 @@ const UNPARSED_MIN_AGE_MS = 120_000;
 const AI_READY_TIMEOUT_MS = 3_000;
 const HOUR_MS = 3_600_000;
 const IDLE_ROW_RETENTION_MS = 30 * 24 * HOUR_MS;
+const MAX_STALE_ROUNDS = 20;
 
 @Injectable()
 export class AiRunRecoveryService {
@@ -66,8 +67,11 @@ export class AiRunRecoveryService {
   }
 
   /**
-   * Gives up on PROCESSING runs that keep going stale. Runs under the cap are
-   * left for the reconciler's bulk stale reset.
+   * Handles PROCESSING runs that went stale. Under the row lock a run either
+   * spends one recovery attempt and returns to PENDING in the same
+   * transaction (so an attempt always buys a restart), or fails for good once
+   * it exceeds the cap. The reconciler's bulk reset only sweeps what this
+   * pass did not cover (recovery disabled, scan failure).
    */
   async recoverStale(
     cutoff: Date,
@@ -76,55 +80,81 @@ export class AiRunRecoveryService {
     if (!this.recovery.enabled) return result;
     const { maxAttempts, batchSize } = this.recovery;
     for (const type of STALE_TYPES) {
-      const ids = await this.repository.findStaleProcessing(
-        type,
-        cutoff,
-        batchSize,
-      );
       let exhausted = 0;
       let reset = 0;
-      for (const id of ids) {
-        const exhaustedRunId = await this.prisma.$transaction(async (tx) => {
-          const attemptsAfter =
-            (await this.repository.getAttempts(type, id, tx)) + 1;
-          await this.repository.recordAttempt(
-            type,
-            id,
-            { errorCode: 'AI_RUN_STALE', attemptsAfter, nextAttemptAt: null },
-            tx,
-          );
-          if (attemptsAfter <= maxAttempts) return null;
-          const publicId = await this.repository.markStaleExhausted(
-            type,
-            id,
-            `AI run exceeded ${maxAttempts} automatic recovery attempts`,
-            tx,
-          );
-          if (!publicId) return null;
-          await this.repository.markGaveUp(type, id, 'STALE_EXHAUSTED', tx);
-          // Private preview runs have no PROCESSING_FAILED notification.
-          if (type !== 'CV_JOB_ASSESSMENT') {
-            const sourceType = NOTIFICATION_SOURCE[type];
-            await this.notifications.recordEvent(
-              {
-                eventKey: `processing-failed/${sourceType}/${publicId}`,
-                type: 'PROCESSING_FAILED',
-                payload: {
-                  sourceType,
-                  runPublicId: publicId,
-                  errorCode: 'AI_RUN_STALE',
-                },
-              },
+      for (let round = 0; round < MAX_STALE_ROUNDS; round += 1) {
+        const ids = await this.repository.findStaleProcessing(
+          type,
+          cutoff,
+          batchSize,
+        );
+        for (const id of ids) {
+          const outcome = await this.prisma.$transaction(
+            async (
               tx,
-            );
-          }
-          return publicId;
-        });
-        if (exhaustedRunId) {
-          exhausted += 1;
-          await this.realtimeRuns.runChanged(type, exhaustedRunId);
-          await this.realtime.adminChanged('notification-operations');
-        } else reset += 1;
+            ): Promise<{ publicId: string; exhausted: boolean } | null> => {
+              // Re-checked under the row lock: a run that heartbeated after
+              // the scan costs no attempt and writes nothing.
+              if (!(await this.repository.lockStale(type, id, cutoff, tx)))
+                return null;
+              const attemptsAfter =
+                (await this.repository.getAttempts(type, id, tx)) + 1;
+              await this.repository.recordAttempt(
+                type,
+                id,
+                {
+                  errorCode: 'AI_RUN_STALE',
+                  attemptsAfter,
+                  nextAttemptAt: null,
+                },
+                tx,
+              );
+              if (attemptsAfter <= maxAttempts) {
+                const resetId = await this.repository.resetStaleToPending(
+                  type,
+                  id,
+                  cutoff,
+                  tx,
+                );
+                return resetId ? { publicId: resetId, exhausted: false } : null;
+              }
+              const publicId = await this.repository.markStaleExhausted(
+                type,
+                id,
+                `AI run exceeded ${maxAttempts} automatic recovery attempts`,
+                cutoff,
+                tx,
+              );
+              if (!publicId) return null;
+              await this.repository.markGaveUp(type, id, 'STALE_EXHAUSTED', tx);
+              // Private preview runs have no PROCESSING_FAILED notification.
+              if (type !== 'CV_JOB_ASSESSMENT') {
+                const sourceType = NOTIFICATION_SOURCE[type];
+                await this.notifications.recordEvent(
+                  {
+                    eventKey: `processing-failed/${sourceType}/${publicId}`,
+                    type: 'PROCESSING_FAILED',
+                    payload: {
+                      sourceType,
+                      runPublicId: publicId,
+                      errorCode: 'AI_RUN_STALE',
+                    },
+                  },
+                  tx,
+                );
+              }
+              return { publicId, exhausted: true };
+            },
+          );
+          if (!outcome) continue;
+          await this.realtimeRuns.runChanged(type, outcome.publicId);
+          if (outcome.exhausted) {
+            exhausted += 1;
+            await this.realtime.adminChanged('notification-operations');
+          } else reset += 1;
+        }
+        // Handled rows leave PROCESSING; a short batch means nothing is left.
+        if (ids.length < batchSize) break;
       }
       this.metrics.observeRunRecovery(type, 'stale_exhausted', exhausted);
       this.metrics.observeRunRecovery(type, 'stale_reset', reset);

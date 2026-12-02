@@ -141,6 +141,7 @@ const AMBIGUOUS_DEGREE_PATTERNS: Record<string, string> = {
 };
 
 // Python str.splitlines() separators.
+// eslint-disable-next-line no-control-regex -- intentional \x1c-\x1e separators
 const LINE_BREAK = /\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]/;
 
 type SourceEntry = readonly [JobIntelligenceSourceField, string];

@@ -43,6 +43,21 @@ export class AiRunRecoveryRepository {
     return Prisma.raw(RUN_TABLES[type]);
   }
 
+  /**
+   * The single stale definition shared by selection, row lock and mutation:
+   * a PROCESSING run is stale when its liveness anchor is at or before the
+   * cutoff. Parse and job-intelligence runs heartbeat like match runs.
+   */
+  private stalePredicate(type: RunTableType, cutoff: Date): Prisma.Sql {
+    if (
+      type === 'RESUME_PARSE' ||
+      type === 'JOB_INTELLIGENCE' ||
+      type === 'APPLICATION_MATCH'
+    )
+      return Prisma.sql`(COALESCE(heartbeat_at, started_at, created_at) <= ${cutoff})`;
+    return Prisma.sql`heartbeat_at <= ${cutoff}`;
+  }
+
   async findStaleProcessing(
     type: AiRecoveryRunType,
     cutoff: Date,
@@ -53,19 +68,31 @@ export class AiRunRecoveryRepository {
       throw new Error('findStaleProcessing does not support this run type');
     }
     const table = this.table(type);
-    let predicate: Prisma.Sql;
-    if (type === 'RESUME_PARSE' || type === 'JOB_INTELLIGENCE') {
-      predicate = Prisma.sql`(started_at <= ${cutoff} OR (started_at IS NULL AND created_at <= ${cutoff}))`;
-    } else if (type === 'APPLICATION_MATCH') {
-      predicate = Prisma.sql`(heartbeat_at <= ${cutoff} OR (heartbeat_at IS NULL AND started_at <= ${cutoff}) OR (heartbeat_at IS NULL AND started_at IS NULL AND created_at <= ${cutoff}))`;
-    } else {
-      predicate = Prisma.sql`heartbeat_at <= ${cutoff}`;
-    }
+    const predicate = this.stalePredicate(type, cutoff);
     const rows = await db.$queryRaw<Array<{ id: bigint }>>`
       SELECT id FROM ${table}
       WHERE status = 'PROCESSING' AND ${predicate}
       ORDER BY id LIMIT ${take}`;
     return rows.map((row) => row.id);
+  }
+
+  /**
+   * Row-locks a run only if it is still stale (re-evaluated under the lock),
+   * so a run that heartbeated after selection is skipped without side effects.
+   */
+  async lockStale(
+    type: RunTableType,
+    runId: bigint,
+    cutoff: Date,
+    db: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    const table = this.table(type);
+    const predicate = this.stalePredicate(type, cutoff);
+    const rows = await db.$queryRaw<Array<{ id: bigint }>>`
+      SELECT id FROM ${table}
+      WHERE id = ${runId} AND status = 'PROCESSING' AND ${predicate}
+      FOR UPDATE`;
+    return rows.length === 1;
   }
 
   async recordAttempt(
@@ -120,15 +147,27 @@ export class AiRunRecoveryRepository {
         updated_at = now()`;
   }
 
+  /**
+   * Fails a run that is still stale at UPDATE time. Returns the public id only
+   * when this call changed the row; a run that heartbeated meanwhile is left
+   * untouched and yields null.
+   */
   async markStaleExhausted(
     type: RunTableType,
     runId: bigint,
     message: string,
+    cutoff: Date,
     db: Db = this.prisma,
   ): Promise<string | null> {
     const table = this.table(type);
+    const predicate = this.stalePredicate(type, cutoff);
     let extra = Prisma.empty;
-    if (type === 'APPLICATION_MATCH' || type === 'CV_JOB_ASSESSMENT') {
+    if (
+      type === 'APPLICATION_MATCH' ||
+      type === 'CV_JOB_ASSESSMENT' ||
+      type === 'RESUME_PARSE' ||
+      type === 'JOB_INTELLIGENCE'
+    ) {
       extra = Prisma.sql`, claim_token = NULL, heartbeat_at = NULL`;
     } else if (type === 'CANDIDATE_RECOMMENDATION') {
       extra = Prisma.sql`, phase = 'COMPLETE', claim_token = NULL, completion = NULL`;
@@ -137,7 +176,39 @@ export class AiRunRecoveryRepository {
       UPDATE ${table}
       SET status = 'FAILED', error_code = 'AI_RUN_STALE',
           error_message = ${message}, completed_at = now() ${extra}
-      WHERE id = ${runId} AND status = 'PROCESSING'
+      WHERE id = ${runId} AND status = 'PROCESSING' AND ${predicate}
+      RETURNING public_id`;
+    return rows[0]?.public_id ?? null;
+  }
+
+  /**
+   * Returns a still-stale PROCESSING run to PENDING with the same column
+   * semantics as the per-repository bulk resets. Called in the transaction
+   * that spent the recovery attempt so the attempt always buys a restart.
+   */
+  async resetStaleToPending(
+    type: RunTableType,
+    runId: bigint,
+    cutoff: Date,
+    db: Db = this.prisma,
+  ): Promise<string | null> {
+    const table = this.table(type);
+    const predicate = this.stalePredicate(type, cutoff);
+    let extra = Prisma.empty;
+    if (
+      type === 'RESUME_PARSE' ||
+      type === 'JOB_INTELLIGENCE' ||
+      type === 'APPLICATION_MATCH'
+    ) {
+      extra = Prisma.sql`, started_at = NULL`;
+    } else if (type === 'CANDIDATE_RECOMMENDATION') {
+      extra = Prisma.sql`, completion = NULL`;
+    }
+    const rows = await db.$queryRaw<Array<{ public_id: string }>>`
+      UPDATE ${table}
+      SET status = 'PENDING', claim_token = NULL, heartbeat_at = NULL,
+          completed_at = NULL ${extra}
+      WHERE id = ${runId} AND status = 'PROCESSING' AND ${predicate}
       RETURNING public_id`;
     return rows[0]?.public_id ?? null;
   }
@@ -213,7 +284,9 @@ export class AiRunRecoveryRepository {
   ): Promise<boolean> {
     const table = this.table(type);
     const extra =
-      type === 'APPLICATION_MATCH'
+      type === 'APPLICATION_MATCH' ||
+      type === 'RESUME_PARSE' ||
+      type === 'JOB_INTELLIGENCE'
         ? Prisma.sql`, claim_token = NULL, heartbeat_at = NULL`
         : Prisma.empty;
     const count = await db.$executeRaw`

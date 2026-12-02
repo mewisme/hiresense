@@ -26,6 +26,9 @@ function createService(
     application: { id: internalApplicationId },
     history: [],
   }));
+  const getForRecruiterManage = jest.fn(async (..._args: unknown[]) => ({
+    id: internalApplicationId,
+  }));
   const getMine = jest.fn(async () => ({
     application: { id: internalApplicationId },
     history: [],
@@ -41,7 +44,11 @@ function createService(
       : options.run,
   );
   const service = new MatchingService(
-    { getForRecruiter, getMine } as unknown as ApplicationsService,
+    {
+      getForRecruiter,
+      getForRecruiterManage,
+      getMine,
+    } as unknown as ApplicationsService,
     {
       findCurrentByApplicationId,
       findByPublicIdForApplication,
@@ -50,6 +57,7 @@ function createService(
   return {
     service,
     getForRecruiter,
+    getForRecruiterManage,
     getMine,
     findCurrentByApplicationId,
     findByPublicIdForApplication,
@@ -187,7 +195,32 @@ describe('MatchingService', () => {
     },
   );
 
-  it('preserves application-view permission without adding a matching manage gate', async () => {
+  it('uses the manage lookup for run mutations and never the view lookup', async () => {
+    const { service, getForRecruiter, getForRecruiterManage } = createService();
+    await expect(
+      service.requireRecruiterApplicationManage(
+        companyId,
+        applicationId,
+        recruiter,
+      ),
+    ).resolves.toEqual({ id: internalApplicationId });
+    expect(getForRecruiterManage).toHaveBeenCalledWith(
+      companyId,
+      applicationId,
+      recruiter,
+    );
+    expect(getForRecruiter).not.toHaveBeenCalled();
+    getForRecruiterManage.mockRejectedValueOnce(new ForbiddenException());
+    await expect(
+      service.requireRecruiterApplicationManage(
+        companyId,
+        applicationId,
+        recruiter,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('keeps the view lookup for reads', async () => {
     const { service, getForRecruiter } = createService();
     await service.requireRecruiterApplicationAccess(
       companyId,
@@ -199,14 +232,6 @@ describe('MatchingService', () => {
       applicationId,
       recruiter,
     );
-    getForRecruiter.mockRejectedValueOnce(new ForbiddenException());
-    await expect(
-      service.requireRecruiterApplicationAccess(
-        companyId,
-        applicationId,
-        recruiter,
-      ),
-    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('does not apply system admin company access to candidate ownership', async () => {

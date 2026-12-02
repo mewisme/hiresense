@@ -7,6 +7,10 @@ import { Prisma } from '../../generated/prisma/client';
 import type { Job, JobVersion } from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { joinLines, splitLines } from '../../common/utils/lines';
+import {
+  assertApplicationDeadlineOpen,
+  isApplicationDeadlineOpen,
+} from './utils/application-deadline';
 import type { CreateJobLocationDto } from './dto/create-job-location.dto';
 import { CreateJobDto } from './dto/create-job.dto';
 import type { CreateJobSkillDto } from './dto/create-job-skill.dto';
@@ -255,10 +259,25 @@ export class JobsService {
           salaryMax: merged.salaryMax,
           salaryCurrency: merged.salaryCurrency,
           applicationDeadline: merged.applicationDeadline,
+          seniorityLevel: latest.seniorityLevel,
+          seniorityLabel: latest.seniorityLabel,
+          openings: latest.openings,
+          genderRequirement: latest.genderRequirement,
+          ageMin: latest.ageMin,
+          ageMax: latest.ageMax,
+          requirementTags: latest.requirementTags,
+          salaryNegotiable: latest.salaryNegotiable,
+          salaryPeriod: latest.salaryPeriod,
+          salaryBasis: latest.salaryBasis,
+          workingTime: latest.workingTime,
+          howToApply: latest.howToApply,
+          managementExperienceMonths: latest.managementExperienceMonths,
           createdByUserId: actor.id,
         },
         tx,
       );
+
+      await this.jobVersionsRepository.cloneTaxonomy(latest.id, version.id, tx);
 
       if (dto.skills !== undefined) {
         await this.replaceSkills(version.id, dto.skills, tx);
@@ -438,6 +457,13 @@ export class JobsService {
       if (!job.currentPublishedVersionId) {
         throw new BadRequestException('Job has no published version to reopen');
       }
+
+      const [pinned] = await this.jobVersionsRepository.findByIds(
+        [job.currentPublishedVersionId],
+        tx,
+      );
+      if (!pinned) throw new NotFoundException('Job version not found');
+      assertApplicationDeadlineOpen(pinned.applicationDeadline);
 
       const updated = await this.jobsRepository.reopenPausedOrClosed(
         job.id,
@@ -1013,10 +1039,7 @@ export class JobsService {
       throw new BadRequestException(
         'Job description is required before publishing',
       );
-    if (
-      version.applicationDeadline &&
-      version.applicationDeadline.getTime() <= Date.now()
-    )
+    if (!isApplicationDeadlineOpen(version.applicationDeadline))
       throw new BadRequestException(
         'applicationDeadline must be in the future before publishing',
       );

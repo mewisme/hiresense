@@ -5,7 +5,7 @@ export type RemoteLabel = 'LLM' | 'OCR' | 'EMBEDDING';
 /** Counted JSON response limit for remote providers and local tool JSON. */
 export const MAX_REMOTE_JSON_BYTES = 8 * 1024 * 1024;
 /** Counted limit for the lossless PNG returned by the local PDF image tool. */
-export const MAX_PNG_BYTES = 128 * 1024 * 1024;
+export const MAX_PNG_BYTES = 32 * 1024 * 1024;
 const MAX_ERROR_BODY_BYTES = 64 * 1024;
 
 function configInvalid(label: RemoteLabel, message: string): AiClientError {
@@ -84,6 +84,8 @@ export interface BoundedRequest {
   maxBytes: number;
   /** Read (bounded) the body of non-2xx responses instead of discarding it. */
   readErrorBody?: boolean;
+  /** Caller cancellation (e.g. the owning run lost its claim). */
+  signal?: AbortSignal;
 }
 
 export interface BoundedResponse {
@@ -119,6 +121,10 @@ async function readBounded(
   return Buffer.concat(chunks, total);
 }
 
+export function abortedError(): AiClientError {
+  return new AiClientError('AI_ABORTED', 'AI request was aborted');
+}
+
 function tooLarge(): AiClientError {
   return new AiClientError(
     'AI_INVALID_RESPONSE',
@@ -149,7 +155,9 @@ export async function fetchBounded(
       headers: request.headers,
       body: request.body,
       redirect: 'error',
-      signal: controller.signal,
+      signal: request.signal
+        ? AbortSignal.any([controller.signal, request.signal])
+        : controller.signal,
     });
     const ok = response.status >= 200 && response.status < 300;
     let bytes: Uint8Array = new Uint8Array(0);
@@ -162,6 +170,7 @@ export async function fetchBounded(
     return { status: response.status, ok, headers: response.headers, bytes };
   } catch (error) {
     if (error instanceof AiClientError) throw error;
+    if (request.signal?.aborted && !timedOut) throw abortedError();
     if (timedOut || (error instanceof Error && error.name === 'TimeoutError'))
       throw new AiClientError('AI_TIMEOUT', 'AI request timed out');
     throw new AiClientError('AI_UNAVAILABLE', 'AI endpoint is unavailable');
@@ -198,6 +207,7 @@ export interface RemoteJsonRequest {
   label: RemoteLabel;
   requestId?: string;
   maxBytes?: number;
+  signal?: AbortSignal;
 }
 
 /** POST JSON to a remote provider and return the validated JSON object. */
@@ -216,6 +226,7 @@ export async function postRemoteJson(
     body: JSON.stringify(request.body),
     timeoutMs: request.timeoutMs,
     maxBytes: request.maxBytes ?? MAX_REMOTE_JSON_BYTES,
+    signal: request.signal,
   });
   if (response.status !== 200)
     throw mapRemoteStatus(response.status, request.label);

@@ -4,8 +4,10 @@ import type {
 } from '@hiresense/types';
 
 const NON_STANDARD_DASHES = /[\u2010-\u2015\ufe58\ufe63\uff0d\ue088\ue089]/g;
+// eslint-disable-next-line no-misleading-character-class -- ZWNJ/ZWJ are stripped as individual code points
 const PUA_OR_ZERO_WIDTH = /[\u200b\u200c\u200d\ufeff\ue000-\uf8ff]/g;
 // Python str.splitlines() boundaries.
+// eslint-disable-next-line no-control-regex -- intentional \x1c-\x1e separators
 const LINE_BREAKS = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/;
 
 /** The single page normalisation for every PDF text source (native and OCR). */
