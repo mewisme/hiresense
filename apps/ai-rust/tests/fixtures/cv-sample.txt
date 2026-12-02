@@ -1,0 +1,22 @@
+NGUYỄN MẬU MINH
+NodeJS Backend Developer
+Email: minh.nguyen@example.com | Phone: 0901234567 | Hà Nội
+
+TÓM TẮT
+Kỹ sư phần mềm có 3 năm kinh nghiệm phát triển dịch vụ backend, tập trung vào NodeJS, NestJS và PostgreSQL.
+Quen thuộc với quy trình CI/CD, Docker và giám sát hệ thống.
+
+KINH NGHIỆM LÀM VIỆC
+Backend Developer - Tech Startup VN (2023 - nay)
+- Xây dựng REST API với ExpressJS và NestJS phục vụ 200k người dùng.
+- Tối ưu hóa truy vấn PostgreSQL và Redis caching, giảm độ trễ trung bình 40%.
+- Thiết lập pipeline CI/CD với GitHub Actions và Docker.
+
+NodeJS Intern - Công ty Phần mềm ABC (2022 - 2023)
+- Phát triển các endpoint CRUD, viết unit test với Jest.
+
+HỌC VẤN
+Cử nhân Công nghệ thông tin - Trường Đại học Công nghệ (2018 - 2022)
+
+KỸ NĂNG
+JavaScript, TypeScript, Node.js, NestJS, PostgreSQL, Redis, Docker, Git, Jest
