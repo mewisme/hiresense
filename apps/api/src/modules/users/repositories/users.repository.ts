@@ -64,14 +64,40 @@ export class UsersRepository {
     });
   }
 
-  markEmailVerified(
+  /** Locks the user row; every identity-state transition takes this first. */
+  async lockById(id: bigint, tx: Prisma.TransactionClient): Promise<boolean> {
+    const rows = await tx.$queryRaw<Array<{ id: bigint }>>(
+      Prisma.sql`SELECT id FROM users WHERE id = ${id} FOR UPDATE`,
+    );
+    return rows.length === 1;
+  }
+
+  /** Verifies the email and sets the first password in one conditional write. */
+  activateVerified(
     id: bigint,
+    passwordHash: string,
     db: Prisma.TransactionClient,
   ): Promise<{ count: number }> {
     return db.user.updateMany({
-      where: { id, status: 'PENDING_VERIFICATION' },
-      data: { status: 'ACTIVE', emailVerifiedAt: new Date() },
+      where: { id, status: 'PENDING_VERIFICATION', deletedAt: null },
+      data: { passwordHash, status: 'ACTIVE', emailVerifiedAt: new Date() },
     });
+  }
+
+  /** Replaces the password of an active, undeleted account in one conditional write. */
+  setPasswordForActive(
+    id: bigint,
+    passwordHash: string,
+    db: Prisma.TransactionClient,
+  ): Promise<{ count: number }> {
+    return db.user.updateMany({
+      where: { id, status: 'ACTIVE', deletedAt: null },
+      data: { passwordHash },
+    });
+  }
+
+  recordLogin(id: bigint, at: Date, db: Prisma.TransactionClient) {
+    return db.user.update({ where: { id }, data: { lastLoginAt: at } });
   }
 
   async lockAvatarOwnerById(

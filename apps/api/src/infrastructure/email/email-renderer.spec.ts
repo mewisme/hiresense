@@ -3,6 +3,7 @@ import type { NotificationEmailRenderInput } from './email-contracts';
 import { emailFixtures, renderFixture } from './dev/email-fixtures';
 import {
   renderNotificationEmail,
+  renderPasswordResetEmail,
   renderVerificationEmail,
 } from './email-renderer';
 
@@ -61,11 +62,44 @@ describe('email renderer fixtures', () => {
       const cta =
         fixture.template === 'verification'
           ? fixture.input.verificationUrl
-          : new URL(fixture.input.targetPath, BASE).toString();
+          : fixture.template === 'password-reset'
+            ? fixture.input.resetUrl
+            : new URL(fixture.input.targetPath, BASE).toString();
       expect(text).toContain(cta);
       expect(text).not.toMatch(/&amp;|&lt;|&gt;|&quot;|&#39;/);
     },
   );
+});
+
+describe('password reset email', () => {
+  const input = {
+    baseUrl: BASE,
+    resetUrl: `${BASE}/reset-password?token=abc_DEF-123`,
+    expiresInMinutes: 60,
+  };
+
+  it('keeps the reset link intact with the lifetime in both locales', async () => {
+    const vi = await renderPasswordResetEmail({ ...input, locale: 'vi' });
+    expect(vi.subject).toBe('Đặt lại mật khẩu HireSense');
+    expect(vi.html).toContain(`href="${input.resetUrl}"`);
+    expect(vi.text).toContain(input.resetUrl);
+    expect(vi.text).toContain('60 phút');
+
+    const en = await renderPasswordResetEmail({ ...input, locale: 'en' });
+    expect(en.subject).toBe('Reset your HireSense password');
+    expect(en.text).toContain('60 minutes');
+  });
+
+  it('rejects a link on another origin without leaking the token', async () => {
+    const code = await errorCodeOf(
+      renderPasswordResetEmail({
+        ...input,
+        locale: 'en',
+        resetUrl: 'https://evil.test/reset-password?token=secret-token',
+      }),
+    );
+    expect(code).toBe('EMAIL_TEMPLATE_INPUT_INVALID');
+  });
 });
 
 describe('verification email', () => {

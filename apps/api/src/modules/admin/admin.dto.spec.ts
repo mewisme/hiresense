@@ -11,6 +11,7 @@ import {
   AdminJobStatusDto,
   AdminJobsQueryDto,
   AdminRecruitersQueryDto,
+  AdminRecruiterRequestDecisionDto,
   AdminUserStatusDto,
   AdminUsersQueryDto,
 } from './admin.dto';
@@ -339,4 +340,33 @@ describe('Admin DTOs', () => {
     });
     expect((await validate(badActor)).length).toBeGreaterThan(0);
   });
+});
+
+describe('AdminRecruiterRequestDecisionDto', () => {
+  const base = {
+    decision: 'APPROVED',
+    confirmation: 'APPROVE',
+    reason: 'Verified company details',
+  };
+
+  it('requires the reviewed revision', async () => {
+    const missing = plainToInstance(AdminRecruiterRequestDecisionDto, base);
+    expect((await validate(missing)).length).toBeGreaterThan(0);
+    const ok = plainToInstance(AdminRecruiterRequestDecisionDto, {
+      ...base,
+      expectedRevision: 1,
+    });
+    expect(await validate(ok)).toHaveLength(0);
+  });
+
+  it.each([0, -1, 1.5, '2', null])(
+    'rejects expectedRevision %j',
+    async (expectedRevision) => {
+      const dto = plainToInstance(AdminRecruiterRequestDecisionDto, {
+        ...base,
+        expectedRevision,
+      });
+      expect((await validate(dto)).length).toBeGreaterThan(0);
+    },
+  );
 });

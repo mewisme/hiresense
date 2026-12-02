@@ -1,11 +1,14 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { SessionAuthenticatorService } from './session-authenticator.service';
 
+const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
 function session(overrides: Record<string, unknown> = {}) {
   return {
     id: 5n,
     publicId: 'session-pub1',
     revokedAt: null,
+    createdAt: new Date(Date.now() - 60_000),
     expiresAt: new Date(Date.now() + 60_000),
     user: {
       id: 1n,
@@ -25,6 +28,8 @@ function build(found: unknown) {
       sid: 'session-pub1',
       exp: Math.floor(Date.now() / 1000) + 600,
     })),
+    isSessionPastAbsoluteLifetime: (createdAt: Date, now: Date) =>
+      now.getTime() - createdAt.getTime() >= MAX_AGE_MS,
   };
   const sessions = { findByPublicIdWithUser: jest.fn(async () => found) };
   return new SessionAuthenticatorService(tokens as never, sessions as never);
@@ -45,6 +50,13 @@ describe('SessionAuthenticatorService', () => {
     ['missing', null],
     ['revoked', session({ revokedAt: new Date() })],
     ['expired', session({ expiresAt: new Date(Date.now() - 1) })],
+    [
+      'past its absolute lifetime',
+      session({
+        createdAt: new Date(Date.now() - MAX_AGE_MS - 1000),
+        expiresAt: new Date(Date.now() + 60_000),
+      }),
+    ],
   ])('rejects a %s session', async (_label, found) => {
     await expect(
       build(found).authenticateSession('session-pub1', 'user-pub-001'),

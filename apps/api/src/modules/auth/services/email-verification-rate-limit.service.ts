@@ -24,12 +24,14 @@ if globalDay == 1 then redis.call('PEXPIRE', KEYS[5], ARGV[7]) end
 return 1
 `;
 
+export type EmailLimitPurpose = 'email-verification' | 'password-reset';
+
 @Injectable()
 export class EmailVerificationRateLimitService implements OnModuleDestroy {
   private readonly logger = new Logger(EmailVerificationRateLimitService.name);
   private readonly redis: Redis | null;
   private readonly enabled: boolean;
-  private readonly prefix: string;
+  private readonly basePrefix: string;
   private readonly cooldownMs: number;
   private readonly emailHourlyLimit: number;
   private readonly emailDailyLimit: number;
@@ -37,8 +39,7 @@ export class EmailVerificationRateLimitService implements OnModuleDestroy {
   private readonly globalDailyLimit: number;
 
   constructor(config: ConfigService) {
-    this.enabled =
-      config.getOrThrow<string>('app.environment') === 'production';
+    this.enabled = !config.getOrThrow<boolean>('app.isLocal');
     this.redis = this.enabled
       ? new Redis({
           ...createRedisConnectionOptions(config),
@@ -46,7 +47,7 @@ export class EmailVerificationRateLimitService implements OnModuleDestroy {
           maxRetriesPerRequest: 1,
         })
       : null;
-    this.prefix = `${config.getOrThrow<string>('queue.prefix')}:auth:email-verification`;
+    this.basePrefix = `${config.getOrThrow<string>('queue.prefix')}:auth`;
     this.cooldownMs = config.getOrThrow<number>(
       'rateLimit.emailVerification.cooldownMs',
     );
@@ -64,19 +65,29 @@ export class EmailVerificationRateLimitService implements OnModuleDestroy {
     );
   }
 
-  async allow(email: string, ipAddress?: string): Promise<boolean> {
+  /**
+   * Consumes one delivery from the budgets of `purpose`. The per-email and
+   * per-IP budgets are separate for each purpose; the global daily cap is
+   * shared so the provider quota holds. Nothing is consumed on refusal.
+   */
+  async allow(
+    email: string,
+    ipAddress?: string,
+    purpose: EmailLimitPurpose = 'email-verification',
+  ): Promise<boolean> {
     if (!this.enabled || !this.redis) return true;
+    const prefix = `${this.basePrefix}:${purpose}`;
     const emailKey = this.hash(email.trim().toLowerCase());
     const ipKey = this.hash(ipAddress?.trim() || 'unknown');
     try {
       const result = await this.redis.eval(
         CHECK_AND_INCREMENT,
         5,
-        `${this.prefix}:cooldown:${emailKey}`,
-        `${this.prefix}:email-hour:${emailKey}`,
-        `${this.prefix}:email-day:${emailKey}`,
-        `${this.prefix}:ip-hour:${ipKey}`,
-        `${this.prefix}:global-day`,
+        `${prefix}:cooldown:${emailKey}`,
+        `${prefix}:email-hour:${emailKey}`,
+        `${prefix}:email-day:${emailKey}`,
+        `${prefix}:ip-hour:${ipKey}`,
+        `${this.basePrefix}:email-verification:global-day`,
         this.cooldownMs,
         this.emailHourlyLimit,
         this.emailDailyLimit,
@@ -88,7 +99,7 @@ export class EmailVerificationRateLimitService implements OnModuleDestroy {
       return Number(result) === 1;
     } catch {
       this.logger.warn(
-        'Email verification rate limiter unavailable; email delivery blocked',
+        'Email rate limiter unavailable; email delivery blocked',
       );
       return false;
     }

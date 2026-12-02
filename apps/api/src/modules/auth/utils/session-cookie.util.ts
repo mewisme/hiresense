@@ -1,10 +1,11 @@
 import type { Response } from 'express';
+import { isLocalEnvironment } from '../../../config/app.config';
 
 export const ACCESS_COOKIE = 'hiresense.access';
 export const REFRESH_COOKIE = 'hiresense.refresh';
 
 export function isSecureCookies(): boolean {
-  return process.env.NODE_ENV === 'production';
+  return !isLocalEnvironment();
 }
 
 export function parseCookieHeader(

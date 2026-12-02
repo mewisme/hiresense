@@ -124,7 +124,11 @@ describe('AccountService recruiter requests', () => {
     expect(create).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledWith({
       where: { id: 10n },
-      data: { requestData: { company: dto }, updatedAt: expect.any(Date) },
+      data: {
+        requestData: { company: dto },
+        revision: { increment: 1 },
+        updatedAt: expect.any(Date),
+      },
     });
     expect(result.company).toEqual(dto);
     // A changed pending request is still a visible change.

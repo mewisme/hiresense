@@ -38,6 +38,7 @@ import type {
   AdminRecruitersQueryDto,
   AdminNotificationOperationsQueryDto,
 } from './admin.dto';
+import { assertApplicationDeadlineOpen } from '../jobs/utils/application-deadline';
 import { AdminRepository } from './admin.repository';
 
 export interface RecruiterCompanySnapshot {
@@ -323,6 +324,7 @@ export class AdminService {
       items: result.items.map((request) => ({
         id: request.publicId,
         status: request.status,
+        revision: request.revision,
         company: recruiterCompanySnapshot(request.requestData),
         requester: {
           id: request.user.publicId,
@@ -383,6 +385,14 @@ export class AdminService {
         throw new BadRequestException(
           'Recruiter request has already been reviewed',
         );
+      if (request.revision !== dto.expectedRevision)
+        throw new ConflictException({
+          statusCode: 409,
+          error: 'Conflict',
+          code: 'RECRUITER_REQUEST_CHANGED',
+          message:
+            'Recruiter request changed since it was opened. Reload and review it again.',
+        });
       if (request.user.status !== 'ACTIVE' || !request.user.emailVerifiedAt)
         throw new BadRequestException(
           'Requester account must be active and verified',
@@ -875,9 +885,35 @@ export class AdminService {
           'Account cannot be disabled from its current status',
         );
 
+      if (
+        dto.status === 'DISABLED' &&
+        user.status === 'ACTIVE' &&
+        user.userRoles.some((item) => item.role.code === 'ADMIN')
+      ) {
+        await this.adminRepository.lockAdminAvailability(tx);
+        if (
+          (await this.adminRepository.countActiveAdminsExcluding(
+            internalUserId,
+            tx,
+          )) === 0
+        )
+          throw new ConflictException({
+            statusCode: 409,
+            error: 'Conflict',
+            message: 'The last active administrator cannot be disabled',
+            code: 'LAST_ACTIVE_ADMIN',
+          });
+      }
+
+      // An account that never verified its email must not skip verification by
+      // being re-enabled; it returns to the pending state instead.
+      const nextStatus: 'ACTIVE' | 'DISABLED' | 'PENDING_VERIFICATION' =
+        dto.status === 'ACTIVE' && !user.emailVerifiedAt
+          ? 'PENDING_VERIFICATION'
+          : dto.status;
       await this.adminRepository.updateUserStatus(
         internalUserId,
-        dto.status,
+        nextStatus,
         tx,
       );
       const sessionsRevoked =
@@ -899,7 +935,7 @@ export class AdminService {
           entityId: userId,
           metadata: {
             previousStatus: user.status,
-            nextStatus: dto.status,
+            nextStatus,
             reason: dto.reason,
             sessionsRevoked,
           },
@@ -907,12 +943,29 @@ export class AdminService {
         tx,
       );
 
+      const orphanedCompanyIds =
+        dto.status === 'DISABLED'
+          ? await this.adminRepository.findSoleOwnerActiveCompanyPublicIds(
+              internalUserId,
+              tx,
+            )
+          : [];
+
       return {
         id: user.publicId,
         email: user.email,
-        status: dto.status,
+        status: nextStatus,
         roles: user.userRoles.map((item) => item.role.code),
         sessionsRevoked,
+        warnings:
+          orphanedCompanyIds.length > 0
+            ? [
+                {
+                  code: 'COMPANY_WITHOUT_OWNER' as const,
+                  companyIds: orphanedCompanyIds,
+                },
+              ]
+            : [],
       };
     });
     if (dto.status === 'DISABLED') {
@@ -1044,6 +1097,14 @@ export class AdminService {
             throw new BadRequestException(
               'Cannot reinstate job for inactive or suspended company',
             );
+          }
+          if (job.currentPublishedVersionId !== null) {
+            const pinned = await this.adminRepository.findJobVersionDeadline(
+              job.currentPublishedVersionId,
+              tx,
+            );
+            if (!pinned) throw new NotFoundException('Job version not found');
+            assertApplicationDeadlineOpen(pinned.applicationDeadline);
           }
           nextStatus =
             job.currentPublishedVersionId !== null ? 'PUBLISHED' : 'DRAFT';

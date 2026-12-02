@@ -17,6 +17,13 @@ export interface VerificationEmailInput {
   expiresInHours: number;
 }
 
+export interface PasswordResetEmailInput {
+  locale: NotificationLocale;
+  baseUrl: string;
+  resetUrl: string;
+  expiresInMinutes: number;
+}
+
 export interface NotificationEmailInterview {
   startsAt: Date;
   endsAt: Date;
@@ -112,6 +119,31 @@ const interview = z
   })
   .refine((v) => v.endsAt > v.startsAt);
 
+/** A link inside an email must share the base origin and carry no credentials. */
+function refineSameOriginLink(
+  baseUrlValue: string,
+  linkValue: string,
+  path: string,
+  ctx: z.RefinementCtx,
+) {
+  const base = parseBaseUrl(baseUrlValue);
+  let target: URL | null = null;
+  try {
+    target = new URL(linkValue);
+  } catch {
+    target = null;
+  }
+  if (
+    !base ||
+    !target ||
+    target.origin !== base.origin ||
+    target.username ||
+    target.password
+  ) {
+    ctx.addIssue({ code: 'custom', path: [path], message: 'invalid' });
+  }
+}
+
 export const verificationEmailSchema = z
   .object({
     locale,
@@ -119,28 +151,25 @@ export const verificationEmailSchema = z
     verificationUrl: z.string(),
     expiresInHours: z.number().int().positive(),
   })
-  .superRefine((value, ctx) => {
-    const base = parseBaseUrl(value.baseUrl);
-    let target: URL | null = null;
-    try {
-      target = new URL(value.verificationUrl);
-    } catch {
-      target = null;
-    }
-    if (
-      !base ||
-      !target ||
-      target.origin !== base.origin ||
-      target.username ||
-      target.password
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['verificationUrl'],
-        message: 'invalid',
-      });
-    }
-  });
+  .superRefine((value, ctx) =>
+    refineSameOriginLink(
+      value.baseUrl,
+      value.verificationUrl,
+      'verificationUrl',
+      ctx,
+    ),
+  );
+
+export const passwordResetEmailSchema = z
+  .object({
+    locale,
+    baseUrl,
+    resetUrl: z.string(),
+    expiresInMinutes: z.number().int().positive(),
+  })
+  .superRefine((value, ctx) =>
+    refineSameOriginLink(value.baseUrl, value.resetUrl, 'resetUrl', ctx),
+  );
 
 export const EMAILABLE_NOTIFICATION_TYPES = [
   'APPLICATION_SUBMITTED',

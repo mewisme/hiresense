@@ -104,6 +104,52 @@ export class AuthSessionsRepository {
     return result.count === 1;
   }
 
+  /**
+   * Revokes every live session of the user (optionally sparing one) together
+   * with its push subscriptions and pending deliveries. Returns the public ids
+   * of the sessions that were revoked.
+   */
+  async revokeAllForUser(
+    userId: bigint,
+    db: Prisma.TransactionClient,
+    exceptSessionId?: bigint,
+  ): Promise<string[]> {
+    const now = new Date();
+    const where = {
+      userId,
+      revokedAt: null,
+      ...(exceptSessionId === undefined
+        ? {}
+        : { id: { not: exceptSessionId } }),
+    };
+    const sessions = await db.authSession.findMany({
+      where,
+      select: { id: true, publicId: true },
+    });
+    if (sessions.length === 0) return [];
+    const ids = sessions.map((session) => session.id);
+    await db.authSession.updateMany({
+      where: { id: { in: ids }, revokedAt: null },
+      data: { revokedAt: now },
+    });
+    const subscriptions = await db.webPushSubscription.findMany({
+      where: { sessionId: { in: ids }, revokedAt: null },
+      select: { id: true },
+    });
+    if (subscriptions.length > 0) {
+      const subscriptionIds = subscriptions.map((s) => s.id);
+      await db.webPushSubscription.updateMany({
+        where: { id: { in: subscriptionIds } },
+        data: { revokedAt: now },
+      });
+      await db.notificationDelivery.updateMany({
+        where: { subscriptionId: { in: subscriptionIds }, status: 'PENDING' },
+        data: { status: 'SKIPPED' },
+      });
+    }
+    return sessions.map((session) => session.publicId);
+  }
+
   async revoke(
     sessionId: bigint,
     userId: bigint,

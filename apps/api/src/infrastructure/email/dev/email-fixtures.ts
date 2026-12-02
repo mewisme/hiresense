@@ -1,13 +1,16 @@
 import type {
   NotificationEmailRenderInput,
+  PasswordResetEmailInput,
   RenderedEmail,
   VerificationEmailInput,
 } from '../email-contracts';
 import type { EmailLocale } from '../email-copy';
 import {
   buildNotificationEmail,
+  buildPasswordResetEmail,
   buildVerificationEmail,
   renderNotificationEmail,
+  renderPasswordResetEmail,
   renderVerificationEmail,
   type BuiltEmail,
 } from '../email-renderer';
@@ -37,6 +40,13 @@ export type EmailFixture =
       template: 'verification';
       edge: boolean;
       input: VerificationEmailInput;
+    }
+  | {
+      id: string;
+      locale: EmailLocale;
+      template: 'password-reset';
+      edge: boolean;
+      input: PasswordResetEmailInput;
     }
   | {
       id: string;
@@ -201,6 +211,18 @@ function build(): EmailFixture[] {
         expiresInHours: 24,
       },
     });
+    fixtures.push({
+      id: `password-reset-${locale}`,
+      locale,
+      template: 'password-reset',
+      edge: false,
+      input: {
+        locale,
+        baseUrl: FIXTURE_BASE_URL,
+        resetUrl: `${FIXTURE_BASE_URL}/reset-password?token=preview-token`,
+        expiresInMinutes: 60,
+      },
+    });
     for (const c of notificationCases) {
       fixtures.push({
         id: `${c.name}-${locale}`,
@@ -236,13 +258,17 @@ export function findFixture(id: string): EmailFixture {
 }
 
 export function renderFixture(fixture: EmailFixture): Promise<RenderedEmail> {
-  return fixture.template === 'verification'
-    ? renderVerificationEmail(fixture.input)
-    : renderNotificationEmail(fixture.input);
+  if (fixture.template === 'verification')
+    return renderVerificationEmail(fixture.input);
+  if (fixture.template === 'password-reset')
+    return renderPasswordResetEmail(fixture.input);
+  return renderNotificationEmail(fixture.input);
 }
 
 export function buildFixture(fixture: EmailFixture): BuiltEmail {
-  return fixture.template === 'verification'
-    ? buildVerificationEmail(fixture.input)
-    : buildNotificationEmail(fixture.input);
+  if (fixture.template === 'verification')
+    return buildVerificationEmail(fixture.input);
+  if (fixture.template === 'password-reset')
+    return buildPasswordResetEmail(fixture.input);
+  return buildNotificationEmail(fixture.input);
 }

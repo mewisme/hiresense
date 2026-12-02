@@ -7,17 +7,22 @@ import {
   Res,
   StreamableFile,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { Auth } from '../auth/decorators/auth.decorator';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type';
 import { AccountService } from './account.service';
 import { RequestRecruiterAccessDto } from './dto/request-recruiter-access.dto';
-
-const AVATAR_MAX_BYTES = 10 * 1024 * 1024;
+import { RateLimitExpensiveOperation } from '../../common/decorators/rate-limit-expensive-operation.decorator';
+import {
+  createMultipartLimits,
+  MultipartBodySizeGuard,
+} from '../../common/multipart-admission';
 
 @Controller('account')
 @Auth()
@@ -45,10 +50,10 @@ export class AccountController {
   }
 
   @Post('avatar')
+  @RateLimitExpensiveOperation()
+  @UseGuards(MultipartBodySizeGuard)
   @UseInterceptors(
-    FileInterceptor('file', {
-      limits: { fileSize: AVATAR_MAX_BYTES, files: 1 },
-    }),
+    FileInterceptor('file', { limits: createMultipartLimits({ fields: 0 }) }),
   )
   uploadAvatar(
     @CurrentUser() user: AuthenticatedUser,
@@ -59,7 +64,7 @@ export class AccountController {
   }
 
   @Post('recruiter-request')
-  @Auth('CANDIDATE')
+  @Roles('CANDIDATE')
   requestRecruiter(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: RequestRecruiterAccessDto,

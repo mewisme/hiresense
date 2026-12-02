@@ -202,4 +202,49 @@ describe('TokenService', () => {
       service.refreshTokenMatches('refresh-token', 'not-a-valid-sha256-hash'),
     ).toBe(false);
   });
+
+  describe('absolute session lifetime', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const service = (sessionMaxAge?: string) =>
+      new TokenService(
+        new JwtService(),
+        new ConfigService({
+          auth: {
+            accessTokenSecret: 'test-access-secret-1234567890-abcdef',
+            refreshTokenSecret: 'test-refresh-secret-9876543210-abcdef',
+            accessTokenTtl: '15m',
+            refreshTokenTtl: '365d',
+            ...(sessionMaxAge ? { sessionMaxAge } : {}),
+          },
+        }),
+      );
+
+    it('caps the sliding expiry at createdAt plus the configured maximum', () => {
+      const createdAt = new Date('2026-01-01T00:00:00Z');
+      const now = new Date('2026-01-29T00:00:00Z');
+      expect(service('30d').getSessionExpiresAt(createdAt, now).getTime()).toBe(
+        createdAt.getTime() + 30 * DAY,
+      );
+      expect(service('90d').getSessionExpiresAt(createdAt, now).getTime()).toBe(
+        now.getTime() + 62 * DAY,
+      );
+    });
+
+    it('reports a session older than the maximum, defaulting to 30 days', () => {
+      const createdAt = new Date('2026-01-01T00:00:00Z');
+      const sut = service();
+      expect(
+        sut.isSessionPastAbsoluteLifetime(
+          createdAt,
+          new Date(createdAt.getTime() + 30 * DAY - 1),
+        ),
+      ).toBe(false);
+      expect(
+        sut.isSessionPastAbsoluteLifetime(
+          createdAt,
+          new Date(createdAt.getTime() + 30 * DAY),
+        ),
+      ).toBe(true);
+    });
+  });
 });

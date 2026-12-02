@@ -95,8 +95,32 @@ export class UsersService {
     }
   }
 
-  markEmailVerified(id: bigint, tx: Prisma.TransactionClient) {
-    return this.usersRepository.markEmailVerified(id, tx);
+  lockById(id: bigint, tx: Prisma.TransactionClient) {
+    return this.usersRepository.lockById(id, tx);
+  }
+
+  findByIdInTransaction(id: bigint, tx: Prisma.TransactionClient) {
+    return this.usersRepository.findById(id, tx);
+  }
+
+  activateVerified(
+    id: bigint,
+    passwordHash: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    return this.usersRepository.activateVerified(id, passwordHash, tx);
+  }
+
+  setPasswordForActive(
+    id: bigint,
+    passwordHash: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    return this.usersRepository.setPasswordForActive(id, passwordHash, tx);
+  }
+
+  recordLogin(id: bigint, at: Date, tx: Prisma.TransactionClient) {
+    return this.usersRepository.recordLogin(id, at, tx);
   }
 
   lockAvatarOwnerById(id: bigint, tx: Prisma.TransactionClient) {

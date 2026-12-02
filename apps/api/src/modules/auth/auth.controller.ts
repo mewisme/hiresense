@@ -16,15 +16,30 @@ import type { Request, Response } from 'express';
 
 import { AuthService } from './auth.service';
 import type { AuthSessionResponse } from './dto/auth-response.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { ResendVerificationDto } from './dto/resend-verification.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyEmailDto } from './dto/verify-email.dto';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { Auth } from './decorators/auth.decorator';
 import type { AuthenticatedUser } from './types/authenticated-user.type';
 import { RateLimitExpensiveOperation } from '../../common/decorators/rate-limit-expensive-operation.decorator';
+import { LoginThrottledException } from './services/login-throttle.service';
 import { getRefreshTokenFromRequest } from './utils/session-cookie.util';
+
+/** Runs a credential check, advertising the wait when the throttle refuses it. */
+async function withRetryAfter<T>(res: Response, run: () => Promise<T>) {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof LoginThrottledException)
+      res.setHeader('Retry-After', String(error.retryAfterSeconds));
+    throw error;
+  }
+}
 
 @Controller('auth')
 export class AuthController {
@@ -71,10 +86,11 @@ export class AuthController {
     return this.authService.register(dto, { ipAddress });
   }
 
+  @RateLimitExpensiveOperation()
   @Post('verify-email')
   @HttpCode(HttpStatus.OK)
   verifyEmail(@Body() dto: VerifyEmailDto) {
-    return this.authService.verifyEmail(dto.token);
+    return this.authService.verifyEmail(dto.token, dto.password);
   }
 
   @Post('resend-verification')
@@ -86,6 +102,39 @@ export class AuthController {
     return this.authService.resendVerification(dto.email, ipAddress);
   }
 
+  /** Always answers `{ sent: true }`: the reply never reveals whether the email has an account. */
+  @RateLimitExpensiveOperation()
+  @Post('forgot-password')
+  @HttpCode(HttpStatus.OK)
+  forgotPassword(@Body() dto: ForgotPasswordDto, @Ip() ipAddress: string) {
+    return this.authService.forgotPassword(dto.email, ipAddress);
+  }
+
+  @RateLimitExpensiveOperation()
+  @Post('reset-password')
+  @HttpCode(HttpStatus.OK)
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto.token, dto.password);
+  }
+
+  @RateLimitExpensiveOperation()
+  @Post('change-password')
+  @Auth()
+  @HttpCode(HttpStatus.OK)
+  changePassword(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ChangePasswordDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return withRetryAfter(res, () =>
+      this.authService.changePassword(
+        user,
+        dto.currentPassword,
+        dto.newPassword,
+      ),
+    );
+  }
+
   @RateLimitExpensiveOperation()
   @Post('login')
   async login(
@@ -94,15 +143,17 @@ export class AuthController {
     @Ip() ipAddress: string,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthSessionResponse> {
-    const result = await this.authService.login(
-      dto,
-      {
-        userAgent: request.headers['user-agent'],
-        ipAddress,
-      },
-      res,
+    const result = await withRetryAfter(res, () =>
+      this.authService.login(
+        dto,
+        {
+          userAgent: request.headers['user-agent'],
+          ipAddress,
+        },
+        res,
+      ),
     );
-    return { user: result.user };
+    return { user: result.user, sessionId: result.sessionId };
   }
 
   @RateLimitExpensiveOperation()
@@ -115,8 +166,8 @@ export class AuthController {
     if (!refreshToken) {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
-    const result = await this.authService.refresh({ refreshToken }, res);
-    return { user: result.user };
+    const result = await this.authService.refresh(refreshToken, res);
+    return { user: result.user, sessionId: result.sessionId };
   }
 
   @Get('me')

@@ -178,6 +178,7 @@ export class AdminRepository {
       publicId: true,
       status: true,
       requestData: true,
+      revision: true,
       reviewedAt: true,
       decisionReason: true,
       createdAt: true,
@@ -252,6 +253,7 @@ export class AdminRepository {
         userId: true,
         roleCode: true,
         status: true,
+        revision: true,
         requestData: true,
         user: {
           select: {
@@ -272,6 +274,52 @@ export class AdminRepository {
     return rows[0]?.id ?? null;
   }
 
+  /**
+   * Serializes decisions that could remove the last active admin for the rest
+   * of the transaction. Take it after the target user's row lock.
+   */
+  async lockAdminAvailability(db: Prisma.TransactionClient) {
+    await db.$executeRaw(
+      Prisma.sql`SELECT pg_advisory_xact_lock(hashtext('admin-availability'))`,
+    );
+  }
+
+  countActiveAdminsExcluding(userId: bigint, db: DbClient = this.prisma) {
+    return db.user.count({
+      where: {
+        id: { not: userId },
+        status: 'ACTIVE',
+        deletedAt: null,
+        userRoles: { some: { role: { code: 'ADMIN' } } },
+      },
+    });
+  }
+
+  async findSoleOwnerActiveCompanyPublicIds(
+    userId: bigint,
+    db: DbClient = this.prisma,
+  ) {
+    const companies = await db.company.findMany({
+      where: {
+        status: 'ACTIVE',
+        deletedAt: null,
+        memberships: { some: { userId, role: 'OWNER', status: 'ACTIVE' } },
+        NOT: {
+          memberships: {
+            some: {
+              userId: { not: userId },
+              role: 'OWNER',
+              status: 'ACTIVE',
+            },
+          },
+        },
+      },
+      select: { publicId: true },
+      orderBy: { id: 'asc' },
+    });
+    return companies.map((company) => company.publicId);
+  }
+
   findUserOperationalById(userId: bigint, db: DbClient = this.prisma) {
     return db.user.findUnique({
       where: { id: userId },
@@ -280,6 +328,7 @@ export class AdminRepository {
         publicId: true,
         email: true,
         status: true,
+        emailVerifiedAt: true,
         userRoles: { select: { role: { select: { code: true } } } },
       },
     });
@@ -287,7 +336,7 @@ export class AdminRepository {
 
   updateUserStatus(
     userId: bigint,
-    status: 'ACTIVE' | 'DISABLED',
+    status: 'ACTIVE' | 'DISABLED' | 'PENDING_VERIFICATION',
     db: DbClient = this.prisma,
   ) {
     return db.user.update({ where: { id: userId }, data: { status } });
@@ -433,6 +482,13 @@ export class AdminRepository {
           },
         },
       },
+    });
+  }
+
+  findJobVersionDeadline(versionId: bigint, db: DbClient = this.prisma) {
+    return db.jobVersion.findUnique({
+      where: { id: versionId },
+      select: { applicationDeadline: true },
     });
   }
 

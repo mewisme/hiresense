@@ -52,6 +52,13 @@ function createService() {
   const lockUserByPublicId = jest.fn<AdminRepository['lockUserByPublicId']>();
   const findUserOperationalById =
     jest.fn<AdminRepository['findUserOperationalById']>();
+  const lockAdminAvailability =
+    jest.fn<AdminRepository['lockAdminAvailability']>();
+  const countActiveAdminsExcluding =
+    jest.fn<AdminRepository['countActiveAdminsExcluding']>();
+  const findSoleOwnerActiveCompanyPublicIds = jest
+    .fn<AdminRepository['findSoleOwnerActiveCompanyPublicIds']>()
+    .mockResolvedValue([]);
   const updateUserStatus = jest.fn<AdminRepository['updateUserStatus']>();
   const revokeActiveUserSessions =
     jest.fn<AdminRepository['revokeActiveUserSessions']>();
@@ -109,7 +116,10 @@ function createService() {
     findRoleRequestForReviewByPublicId: findRoleRequestForReview,
     lockUserByPublicId,
     findUserOperationalById,
+    lockAdminAvailability,
+    countActiveAdminsExcluding,
     updateUserStatus,
+    findSoleOwnerActiveCompanyPublicIds,
     revokeActiveUserSessions,
     lockCompanyByPublicId,
     findCompanyOperationalById,
@@ -159,7 +169,10 @@ function createService() {
       findRoleRequestForReview,
       lockUserByPublicId,
       findUserOperationalById,
+      lockAdminAvailability,
+      countActiveAdminsExcluding,
       updateUserStatus,
+      findSoleOwnerActiveCompanyPublicIds,
       revokeActiveUserSessions,
       realtime,
       runRealtime,
@@ -478,6 +491,7 @@ describe('AdminService', () => {
           id: 10n,
           publicId: 'request-1',
           status: 'PENDING',
+          revision: 3,
           requestData: {
             company: {
               name: 'Acme',
@@ -515,6 +529,7 @@ describe('AdminService', () => {
     expect(result.items[0]).toEqual(
       expect.objectContaining({
         id: 'request-1',
+        revision: 3,
         company: expect.objectContaining({
           name: 'Acme',
           industries: ['Software'],
@@ -537,6 +552,7 @@ describe('AdminService', () => {
       userId: USER_INTERNAL_ID,
       roleCode: 'RECRUITER',
       status: 'PENDING',
+      revision: 4,
       requestData: {
         company: {
           name: 'Acme',
@@ -579,6 +595,7 @@ describe('AdminService', () => {
         decision: 'APPROVED',
         confirmation: 'APPROVE',
         reason: 'Verified company details',
+        expectedRevision: 4,
       },
     );
 
@@ -646,6 +663,7 @@ describe('AdminService', () => {
       userId: USER_INTERNAL_ID,
       roleCode: 'RECRUITER',
       status: 'PENDING',
+      revision: 4,
       requestData: {
         company: {
           name: 'Acme',
@@ -672,6 +690,7 @@ describe('AdminService', () => {
         decision: 'REJECTED',
         confirmation: 'REJECT',
         reason: 'Company details could not be verified',
+        expectedRevision: 4,
       }),
     ).resolves.toEqual(expect.objectContaining({ status: 'REJECTED' }));
     expect(mocks.createCompany).not.toHaveBeenCalled();
@@ -689,6 +708,53 @@ describe('AdminService', () => {
     );
   });
 
+  it('rejects a decision for a revision the admin did not review before any side effect', async () => {
+    const { service, mocks } = createService();
+    mocks.lockRoleRequestByPublicId.mockResolvedValue(10n);
+    mocks.findRoleRequestForReview.mockResolvedValue({
+      id: 10n,
+      publicId: 'request-1',
+      userId: USER_INTERNAL_ID,
+      roleCode: 'RECRUITER',
+      status: 'PENDING',
+      revision: 5,
+      requestData: {
+        company: {
+          name: 'Acme Changed',
+          description: 'Hiring company',
+          websiteUrl: 'https://example.com',
+          headquartersAddress: 'Hanoi',
+          companySizeMin: 10,
+          companySizeMax: 50,
+          industries: ['Software'],
+        },
+      },
+      user: {
+        publicId: 'user-1',
+        email: 'candidate@example.com',
+        status: 'ACTIVE',
+        emailVerifiedAt: NOW,
+      },
+    });
+
+    await expect(
+      service.decideRecruiterRequest(ADMIN_INTERNAL_ID, 'request-1', {
+        decision: 'APPROVED',
+        confirmation: 'APPROVE',
+        reason: 'Looks fine to me',
+        expectedRevision: 4,
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'RECRUITER_REQUEST_CHANGED' },
+    });
+    expect(mocks.createCompany).not.toHaveBeenCalled();
+    expect(mocks.createMembership).not.toHaveBeenCalled();
+    expect(mocks.upsertUserRole).not.toHaveBeenCalled();
+    expect(mocks.updateRoleRequest).not.toHaveBeenCalled();
+    expect(mocks.recordAuditEvent).not.toHaveBeenCalled();
+  });
+
   it('blocks duplicate recruiter approval before any side effect', async () => {
     const { service, mocks } = createService();
     mocks.lockRoleRequestByPublicId.mockResolvedValue(10n);
@@ -698,6 +764,7 @@ describe('AdminService', () => {
       userId: USER_INTERNAL_ID,
       roleCode: 'RECRUITER',
       status: 'APPROVED',
+      revision: 4,
       requestData: {},
       user: {
         publicId: 'user-1',
@@ -712,6 +779,7 @@ describe('AdminService', () => {
         decision: 'APPROVED',
         confirmation: 'APPROVE',
         reason: 'Repeated request',
+        expectedRevision: 4,
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(mocks.createCompany).not.toHaveBeenCalled();
@@ -884,6 +952,194 @@ describe('AdminService', () => {
     expect(mocks.realtime.adminChanged).toHaveBeenCalledWith(
       'notification-operations',
     );
+  });
+
+  it.each([
+    ['an unverified account', null, 'PENDING_VERIFICATION'],
+    ['a verified account', NOW, 'ACTIVE'],
+  ] as const)(
+    'enabling %s writes and reports the actual status',
+    async (_name, emailVerifiedAt, expectedStatus) => {
+      const { service, mocks } = createService();
+      mocks.lockUserByPublicId.mockResolvedValue(USER_INTERNAL_ID);
+      mocks.findUserOperationalById.mockResolvedValue({
+        id: USER_INTERNAL_ID,
+        publicId: 'user-1',
+        email: 'user@example.com',
+        status: 'DISABLED',
+        emailVerifiedAt,
+        userRoles: [{ role: { code: 'CANDIDATE' } }],
+      });
+      mocks.updateUserStatus.mockResolvedValue({} as never);
+      mocks.recordAuditEvent.mockResolvedValue({} as never);
+
+      const result = await service.changeUserStatus(
+        ADMIN_INTERNAL_ID,
+        'admin-1',
+        'user-1',
+        {
+          status: 'ACTIVE',
+          confirmation: 'ENABLE',
+          reason: 'restore access',
+        },
+      );
+
+      expect(mocks.updateUserStatus).toHaveBeenCalledWith(
+        USER_INTERNAL_ID,
+        expectedStatus,
+        mocks.transaction,
+      );
+      expect(result.status).toBe(expectedStatus);
+      expect(mocks.recordAuditEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'ADMIN_USER_ENABLED',
+          metadata: expect.objectContaining({
+            previousStatus: 'DISABLED',
+            nextStatus: expectedStatus,
+          }),
+        }),
+        mocks.transaction,
+      );
+    },
+  );
+
+  it('warns without blocking when disabling the sole owner of active companies', async () => {
+    const { service, mocks } = createService();
+    mocks.lockUserByPublicId.mockResolvedValue(USER_INTERNAL_ID);
+    mocks.findUserOperationalById.mockResolvedValue({
+      id: USER_INTERNAL_ID,
+      publicId: 'user-1',
+      email: 'owner@example.com',
+      status: 'ACTIVE',
+      emailVerifiedAt: NOW,
+      userRoles: [{ role: { code: 'RECRUITER' } }],
+    });
+    mocks.findSoleOwnerActiveCompanyPublicIds.mockResolvedValue([
+      'company-1',
+      'company-2',
+    ]);
+    mocks.updateUserStatus.mockResolvedValue({} as never);
+    mocks.revokeActiveUserSessions.mockResolvedValue(0);
+    mocks.recordAuditEvent.mockResolvedValue({} as never);
+
+    const result = await service.changeUserStatus(
+      ADMIN_INTERNAL_ID,
+      'admin-1',
+      'user-1',
+      { status: 'DISABLED', confirmation: 'DISABLE', reason: 'offboarding' },
+    );
+
+    expect(mocks.findSoleOwnerActiveCompanyPublicIds).toHaveBeenCalledWith(
+      USER_INTERNAL_ID,
+      mocks.transaction,
+    );
+    expect(result.status).toBe('DISABLED');
+    expect(result.warnings).toEqual([
+      {
+        code: 'COMPANY_WITHOUT_OWNER',
+        companyIds: ['company-1', 'company-2'],
+      },
+    ]);
+  });
+
+  it('does not look up owned companies when enabling a user', async () => {
+    const { service, mocks } = createService();
+    mocks.lockUserByPublicId.mockResolvedValue(USER_INTERNAL_ID);
+    mocks.findUserOperationalById.mockResolvedValue({
+      id: USER_INTERNAL_ID,
+      publicId: 'user-1',
+      email: 'user@example.com',
+      status: 'DISABLED',
+      emailVerifiedAt: NOW,
+      userRoles: [{ role: { code: 'RECRUITER' } }],
+    });
+    mocks.updateUserStatus.mockResolvedValue({} as never);
+    mocks.recordAuditEvent.mockResolvedValue({} as never);
+
+    const result = await service.changeUserStatus(
+      ADMIN_INTERNAL_ID,
+      'admin-1',
+      'user-1',
+      { status: 'ACTIVE', confirmation: 'ENABLE', reason: 'restore access' },
+    );
+
+    expect(mocks.findSoleOwnerActiveCompanyPublicIds).not.toHaveBeenCalled();
+    expect(result.warnings).toEqual([]);
+  });
+
+  describe('last active administrator', () => {
+    const disableAdmin = (
+      mocks: ReturnType<typeof createService>['mocks'],
+      service: ReturnType<typeof createService>['service'],
+      otherActiveAdmins: number,
+      status: 'ACTIVE' | 'DISABLED' = 'ACTIVE',
+    ) => {
+      mocks.lockUserByPublicId.mockResolvedValue(USER_INTERNAL_ID);
+      mocks.findUserOperationalById.mockResolvedValue({
+        id: USER_INTERNAL_ID,
+        publicId: 'admin-2',
+        email: 'admin2@example.com',
+        status,
+        emailVerifiedAt: NOW,
+        userRoles: [{ role: { code: 'ADMIN' } }],
+      });
+      mocks.countActiveAdminsExcluding.mockResolvedValue(otherActiveAdmins);
+      mocks.updateUserStatus.mockResolvedValue({} as never);
+      mocks.revokeActiveUserSessions.mockResolvedValue(0);
+      mocks.recordAuditEvent.mockResolvedValue({} as never);
+      return service.changeUserStatus(ADMIN_INTERNAL_ID, 'admin-1', 'admin-2', {
+        status: 'DISABLED',
+        confirmation: 'DISABLE',
+        reason: 'offboarding',
+      });
+    };
+
+    it('refuses with 409 LAST_ACTIVE_ADMIN and changes nothing', async () => {
+      const { service, mocks } = createService();
+      await expect(disableAdmin(mocks, service, 0)).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'LAST_ACTIVE_ADMIN' },
+      });
+      expect(mocks.lockAdminAvailability).toHaveBeenCalledWith(
+        mocks.transaction,
+      );
+      expect(mocks.updateUserStatus).not.toHaveBeenCalled();
+      expect(mocks.revokeActiveUserSessions).not.toHaveBeenCalled();
+      expect(mocks.recordAuditEvent).not.toHaveBeenCalled();
+    });
+
+    it('allows disabling an admin while another admin stays active', async () => {
+      const { service, mocks } = createService();
+      await expect(disableAdmin(mocks, service, 1)).resolves.toMatchObject({
+        status: 'DISABLED',
+      });
+      expect(mocks.countActiveAdminsExcluding).toHaveBeenCalledWith(
+        USER_INTERNAL_ID,
+        mocks.transaction,
+      );
+    });
+
+    it('does not count admins when disabling a non-admin', async () => {
+      const { service, mocks } = createService();
+      mocks.lockUserByPublicId.mockResolvedValue(USER_INTERNAL_ID);
+      mocks.findUserOperationalById.mockResolvedValue({
+        id: USER_INTERNAL_ID,
+        publicId: 'user-1',
+        email: 'user@example.com',
+        status: 'ACTIVE',
+        emailVerifiedAt: NOW,
+        userRoles: [{ role: { code: 'RECRUITER' } }],
+      });
+      mocks.updateUserStatus.mockResolvedValue({} as never);
+      mocks.revokeActiveUserSessions.mockResolvedValue(0);
+      mocks.recordAuditEvent.mockResolvedValue({} as never);
+      await service.changeUserStatus(ADMIN_INTERNAL_ID, 'admin-1', 'user-1', {
+        status: 'DISABLED',
+        confirmation: 'DISABLE',
+        reason: 'offboarding',
+      });
+      expect(mocks.countActiveAdminsExcluding).not.toHaveBeenCalled();
+    });
   });
 
   it('rejects changing the current admin account', async () => {
@@ -1432,5 +1688,62 @@ describe('Admin company history visibility', () => {
     expect(await service.getCompany(company.publicId)).toEqual(
       expect.objectContaining({ deletedAt: NOW, memberships: [] }),
     );
+  });
+});
+
+describe('AdminService.changeJobStatus reinstate', () => {
+  function build(deadline: Date | null) {
+    const updateJobStatus = jest.fn(async () => undefined);
+    const record = jest.fn(async () => undefined);
+    const repository = {
+      lockJobByPublicId: jest.fn(async () => 7n),
+      findJobOperationalById: jest.fn(async () => ({
+        id: 7n,
+        publicId: 'job',
+        status: 'CLOSED',
+        closedAt: new Date(),
+        deletedAt: null,
+        currentPublishedVersionId: 70n,
+        company: { id: 1n, publicId: 'co', name: 'Co', status: 'ACTIVE' },
+      })),
+      findJobVersionDeadline: jest.fn(async () => ({
+        applicationDeadline: deadline,
+      })),
+      updateJobStatus,
+    } as unknown as AdminRepository;
+    const prisma = {
+      $transaction: async (cb: (tx: unknown) => unknown) => cb({}),
+    } as unknown as PrismaService;
+    const service = new AdminService(
+      repository,
+      { record } as unknown as AuditService,
+      prisma,
+      {} as CompaniesRepository,
+      {} as CompanyMembershipsRepository,
+      {} as CompanyIndustriesRepository,
+      {} as IndustriesRepository,
+      {} as AiRunRecoveryRepository,
+      {} as AiRunRealtimeNotifier,
+      {} as DomainRealtimePublisher,
+    );
+    return { service, updateJobStatus, record };
+  }
+  const dto = { action: 'REINSTATE', reason: 'Reviewed after appeal' } as never;
+
+  it('rejects an expired pinned version before mutating or auditing', async () => {
+    const { service, updateJobStatus, record } = build(
+      new Date(Date.now() - 1000),
+    );
+    await expect(service.changeJobStatus(1n, 'job', dto)).rejects.toMatchObject(
+      { response: { code: 'JOB_APPLICATION_DEADLINE_EXPIRED' } },
+    );
+    expect(updateJobStatus).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('reinstates when the deadline is open', async () => {
+    const { service, updateJobStatus } = build(null);
+    await service.changeJobStatus(1n, 'job', dto);
+    expect(updateJobStatus).toHaveBeenCalledWith(7n, 'PUBLISHED', null, {});
   });
 });

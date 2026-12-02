@@ -217,7 +217,11 @@ export class AccountService {
         );
         const updated = await tx.roleRequest.update({
           where: { id: pending.id },
-          data: { requestData, updatedAt: new Date() },
+          data: {
+            requestData,
+            revision: { increment: 1 },
+            updatedAt: new Date(),
+          },
         });
         return { request: updated, isNew: false, userPublicId: user.publicId };
       }

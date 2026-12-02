@@ -24,6 +24,7 @@ export interface EmailCopy {
   layout: {
     homeLabel: string;
     verificationFooter: string;
+    accountFooter: string;
     candidateFooter: string;
     adminFooter: string;
     preferences: string;
@@ -35,6 +36,16 @@ export interface EmailCopy {
     intro: string;
     cta: string;
     expiry: (hours: number) => string;
+    fallbackLead: string;
+    security: string;
+  };
+  passwordReset: {
+    subject: string;
+    preview: string;
+    heading: string;
+    intro: string;
+    cta: string;
+    expiry: (minutes: number) => string;
     fallbackLead: string;
     security: string;
   };
@@ -65,6 +76,8 @@ const vi: EmailCopy = {
     homeLabel: 'HireSense',
     verificationFooter:
       'Bạn nhận email này vì địa chỉ này được dùng để đăng ký tài khoản HireSense.',
+    accountFooter:
+      'Bạn nhận email này vì có yêu cầu đặt lại mật khẩu cho tài khoản HireSense gắn với địa chỉ này.',
     candidateFooter: 'Thông báo tự động từ hệ thống tuyển dụng HireSense.',
     adminFooter:
       'Cảnh báo tự động gửi tới quản trị viên của hệ thống tuyển dụng HireSense.',
@@ -72,15 +85,30 @@ const vi: EmailCopy = {
   },
   verification: {
     subject: 'Xác minh email HireSense',
-    preview: 'Xác minh email để kích hoạt tài khoản HireSense của bạn.',
-    heading: 'Xác minh email của bạn',
-    intro: 'Xác minh địa chỉ email để kích hoạt tài khoản HireSense của bạn.',
-    cta: 'Xác minh email',
+    preview: 'Xác minh email và đặt mật khẩu để kích hoạt tài khoản HireSense.',
+    heading: 'Xác minh email và đặt mật khẩu',
+    intro:
+      'Mở liên kết bên dưới để xác minh địa chỉ email và đặt mật khẩu cho tài khoản HireSense của bạn. Tài khoản chỉ được kích hoạt sau bước đặt mật khẩu.',
+    cta: 'Xác minh và đặt mật khẩu',
     expiry: (hours) => `Liên kết có hiệu lực trong ${hours} giờ.`,
     fallbackLead:
       'Nếu nút không hoạt động, hãy sao chép liên kết này vào trình duyệt:',
     security:
       'Nếu bạn không tạo tài khoản HireSense, bạn có thể bỏ qua email này.',
+  },
+  passwordReset: {
+    subject: 'Đặt lại mật khẩu HireSense',
+    preview: 'Mở liên kết để chọn mật khẩu mới cho tài khoản HireSense.',
+    heading: 'Đặt lại mật khẩu',
+    intro:
+      'Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản HireSense của bạn. Mở liên kết bên dưới để chọn mật khẩu mới. Sau khi đổi, mọi phiên đăng nhập hiện tại sẽ bị đăng xuất.',
+    cta: 'Đặt mật khẩu mới',
+    expiry: (minutes) =>
+      `Liên kết có hiệu lực trong ${minutes} phút và chỉ dùng được một lần.`,
+    fallbackLead:
+      'Nếu nút không hoạt động, hãy sao chép liên kết này vào trình duyệt:',
+    security:
+      'Nếu bạn không yêu cầu đặt lại mật khẩu, hãy bỏ qua email này; mật khẩu hiện tại vẫn giữ nguyên.',
   },
   application: {
     cta: 'Xem đơn ứng tuyển',
@@ -167,6 +195,8 @@ const en: EmailCopy = {
     homeLabel: 'HireSense',
     verificationFooter:
       'You received this email because this address was used to create a HireSense account.',
+    accountFooter:
+      'You received this email because a password reset was requested for the HireSense account tied to this address.',
     candidateFooter:
       'Automated notification from HireSense recruitment platform.',
     adminFooter:
@@ -175,16 +205,33 @@ const en: EmailCopy = {
   },
   verification: {
     subject: 'Verify your HireSense email',
-    preview: 'Verify your email to activate your HireSense account.',
-    heading: 'Verify your email',
-    intro: 'Verify your email address to activate your HireSense account.',
-    cta: 'Verify email',
+    preview:
+      'Verify your email and set a password to activate your HireSense account.',
+    heading: 'Verify your email and set a password',
+    intro:
+      'Open the link below to verify your email address and choose a password for your HireSense account. The account is only activated after you set the password.',
+    cta: 'Verify and set password',
     expiry: (hours) =>
       `This link is valid for ${hours} ${hours === 1 ? 'hour' : 'hours'}.`,
     fallbackLead:
       'If the button does not work, copy this link into your browser:',
     security:
       'If you did not create a HireSense account, you can ignore this email.',
+  },
+  passwordReset: {
+    subject: 'Reset your HireSense password',
+    preview:
+      'Open the link to choose a new password for your HireSense account.',
+    heading: 'Reset your password',
+    intro:
+      'We received a request to reset the password of your HireSense account. Open the link below to choose a new password. Once changed, all current sign-ins are signed out.',
+    cta: 'Set a new password',
+    expiry: (minutes) =>
+      `This link is valid for ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} and can be used once.`,
+    fallbackLead:
+      'If the button does not work, copy this link into your browser:',
+    security:
+      'If you did not request a password reset, ignore this email; your current password stays unchanged.',
   },
   application: {
     cta: 'View application',

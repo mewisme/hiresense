@@ -5,10 +5,12 @@ import {
   EmailTemplateError,
   notificationEmailSchema,
   parseBaseUrl,
+  passwordResetEmailSchema,
   resolveAppPath,
   verificationEmailSchema,
   type NotificationEmailRenderInput,
   type ParsedNotificationEmail,
+  type PasswordResetEmailInput,
   type RenderedEmail,
   type VerificationEmailInput,
 } from './email-contracts';
@@ -21,6 +23,7 @@ import {
 import { emailTheme } from './theme/email-theme';
 import { ApplicationEmail } from './templates/application-email';
 import { InterviewEmail } from './templates/interview-email';
+import { PasswordResetEmail } from './templates/password-reset-email';
 import { ProcessingFailedEmail } from './templates/processing-failed-email';
 import { VerificationEmail } from './templates/verification-email';
 
@@ -109,6 +112,34 @@ export async function renderVerificationEmail(
   input: VerificationEmailInput,
 ): Promise<RenderedEmail> {
   const built = buildVerificationEmail(input);
+  return finish(built.subject, built.element);
+}
+
+/** Validate input and build the React tree. Throws EmailTemplateError. */
+export function buildPasswordResetEmail(
+  input: PasswordResetEmailInput,
+): BuiltEmail {
+  const parsed = passwordResetEmailSchema.safeParse(input);
+  if (!parsed.success)
+    throw new EmailTemplateError('EMAIL_TEMPLATE_INPUT_INVALID');
+  const { locale, baseUrl, resetUrl, expiresInMinutes } = parsed.data;
+  return {
+    subject: emailCopy[locale].passwordReset.subject,
+    element: (
+      <PasswordResetEmail
+        locale={locale}
+        homeUrl={new URL('/', baseUrl).toString()}
+        resetUrl={resetUrl}
+        expiresInMinutes={expiresInMinutes}
+      />
+    ),
+  };
+}
+
+export async function renderPasswordResetEmail(
+  input: PasswordResetEmailInput,
+): Promise<RenderedEmail> {
+  const built = buildPasswordResetEmail(input);
   return finish(built.subject, built.element);
 }
 

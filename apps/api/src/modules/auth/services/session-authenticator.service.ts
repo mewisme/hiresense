@@ -54,7 +54,8 @@ export class SessionAuthenticatorService {
       !session ||
       session.user.publicId !== expectedUserPublicId ||
       session.revokedAt !== null ||
-      session.expiresAt <= now
+      session.expiresAt <= now ||
+      this.tokenService.isSessionPastAbsoluteLifetime(session.createdAt, now)
     ) {
       throw new UnauthorizedException('Session is no longer active');
     }

@@ -20,7 +20,7 @@ import {
 import { EmailLink } from './email-link';
 import { EmailText } from './email-text';
 
-export type EmailAudience = 'candidate' | 'admin' | 'verification';
+export type EmailAudience = 'candidate' | 'admin' | 'verification' | 'account';
 
 export interface EmailLayoutProps {
   locale: EmailLocale;
@@ -38,6 +38,7 @@ const footerKey = {
   candidate: 'candidateFooter',
   admin: 'adminFooter',
   verification: 'verificationFooter',
+  account: 'accountFooter',
 } as const;
 
 /**

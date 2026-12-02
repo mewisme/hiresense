@@ -48,6 +48,7 @@ export class TokenService {
 
   private readonly accessTtlSeconds: number;
   private readonly refreshTtlSeconds: number;
+  private readonly sessionMaxAgeSeconds: number;
 
   constructor(
     private readonly jwtService: JwtService,
@@ -80,6 +81,11 @@ export class TokenService {
       'API_AUTH_JWT_REFRESH_TTL',
     );
 
+    this.sessionMaxAgeSeconds = parseDurationToSeconds(
+      this.configService.get<string>('auth.sessionMaxAge') ?? '30d',
+      'API_AUTH_SESSION_MAX_AGE',
+    );
+
     if (this.accessSecret === this.refreshSecret) {
       throw new InternalServerErrorException(
         'JWT access and refresh secrets must be different',
@@ -97,6 +103,19 @@ export class TokenService {
 
   getRefreshExpiresAt(from = new Date()): Date {
     return new Date(from.getTime() + this.refreshTtlSeconds * 1000);
+  }
+
+  /** Sliding refresh expiry, never later than the session's absolute lifetime. */
+  getSessionExpiresAt(createdAt: Date, from = new Date()): Date {
+    const sliding = this.getRefreshExpiresAt(from).getTime();
+    const absolute = createdAt.getTime() + this.sessionMaxAgeSeconds * 1000;
+    return new Date(Math.min(sliding, absolute));
+  }
+
+  isSessionPastAbsoluteLifetime(createdAt: Date, now = new Date()): boolean {
+    return (
+      now.getTime() >= createdAt.getTime() + this.sessionMaxAgeSeconds * 1000
+    );
   }
 
   hashRefreshToken(token: string): string {

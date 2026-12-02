@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from '@jest/globals';
 import { UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { appConfig } from '../../config/app.config';
+import { appConfig, isLocalEnvironment } from '../../config/app.config';
+import { isSecureCookies } from './utils/session-cookie.util';
 import { AuthController } from './auth.controller';
 import type { AuthService } from './auth.service';
 
@@ -21,12 +22,27 @@ function controller() {
 }
 
 describe('development account endpoint policy', () => {
-  it.each([undefined, 'false'])(
-    'keeps account shortcuts in production with %s',
-    (value) => {
-      process.env.NODE_ENV = 'production';
-      if (value === undefined) delete process.env.API_DISABLE_DEV_ENDPOINTS;
-      else process.env.API_DISABLE_DEV_ENDPOINTS = value;
+  it.each(['production', 'staging', 'Production', 'prod', '', undefined])(
+    'disables account shortcuts for NODE_ENV=%s whatever the flag says',
+    (mode) => {
+      for (const flag of [undefined, 'false']) {
+        if (mode === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = mode;
+        if (flag === undefined) delete process.env.API_DISABLE_DEV_ENDPOINTS;
+        else process.env.API_DISABLE_DEV_ENDPOINTS = flag;
+
+        expect(() => controller().getDevAccounts()).toThrow(
+          UnauthorizedException,
+        );
+      }
+    },
+  );
+
+  it.each(['development', 'test', ' Development '])(
+    'keeps account shortcuts for NODE_ENV=%s unless disabled',
+    (mode) => {
+      process.env.NODE_ENV = mode;
+      delete process.env.API_DISABLE_DEV_ENDPOINTS;
 
       expect(controller().getDevAccounts()).toContainEqual(
         expect.objectContaining({
@@ -34,18 +50,34 @@ describe('development account endpoint policy', () => {
           role: 'CANDIDATE',
         }),
       );
-    },
-  );
-
-  it.each(['development', 'production'])(
-    'disables account shortcuts in %s when requested',
-    (mode) => {
-      process.env.NODE_ENV = mode;
       process.env.API_DISABLE_DEV_ENDPOINTS = 'true';
-
       expect(() => controller().getDevAccounts()).toThrow(
         UnauthorizedException,
       );
     },
   );
+});
+
+describe('isLocalEnvironment', () => {
+  it.each([
+    ['development', true],
+    ['test', true],
+    ['production', false],
+    ['staging', false],
+    ['', false],
+    [undefined, false],
+  ])('NODE_ENV=%s -> %s', (mode, expected) => {
+    expect(isLocalEnvironment({ NODE_ENV: mode } as NodeJS.ProcessEnv)).toBe(
+      expected,
+    );
+  });
+
+  it('drives the secure-cookie and rate-limiter policy', () => {
+    expect(appConfig().app.isLocal).toBe(isLocalEnvironment(process.env));
+    process.env.NODE_ENV = 'staging';
+    expect(appConfig().app.isLocal).toBe(false);
+    expect(isSecureCookies()).toBe(true);
+    process.env.NODE_ENV = 'development';
+    expect(isSecureCookies()).toBe(false);
+  });
 });

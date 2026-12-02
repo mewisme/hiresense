@@ -10,6 +10,8 @@ export interface AuthUserResponse {
 
 export interface AuthSessionResponse {
   user: AuthUserResponse;
+  /** Public id of the current session (never a credential). */
+  sessionId: string;
 }
 
 export interface AuthResponse {
@@ -20,6 +22,8 @@ export interface AuthResponse {
 
   accessTokenExpiresIn: number;
   refreshTokenExpiresIn: number;
+
+  sessionId: string;
 
   user: AuthUserResponse;
 }
