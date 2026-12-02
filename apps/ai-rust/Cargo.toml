@@ -1,0 +1,73 @@
+[package]
+name = "hiresense-ai"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+description = "HireSense local AI service (Rust rewrite of apps/ai)"
+license = "UNLICENSED"
+publish = false
+
+[lib]
+name = "hiresense_ai"
+path = "src/lib.rs"
+
+[[bin]]
+name = "hiresense-ai"
+path = "src/main.rs"
+
+[features]
+default = []
+cuda = ["candle-core/cuda", "candle-nn/cuda", "candle-transformers/cuda"]
+cudnn = ["cuda", "candle-core/cudnn"]
+mkl = ["candle-core/mkl", "candle-nn/mkl", "candle-transformers/mkl"]
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["multipart", "http2"] }
+bytes = "1"
+candle-core = "0.11"
+half = "2"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+futures-util = "0.3"
+hf-hub = { version = "0.4", default-features = false, features = ["ureq", "rustls-tls"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+llguidance = "1.9"
+minijinja = { version = "2", features = ["json", "builtins", "serde"] }
+minijinja-contrib = { version = "2", features = ["pycompat"] }
+toktrie = "1.9"
+toktrie_hf_tokenizers = "1.9"
+pdfium-render = "0.9"
+prometheus = { version = "0.14", default-features = false }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+subtle = "2"
+thiserror = "2"
+tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "process", "io-util", "fs"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tower = "0.5"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[dev-dependencies]
+
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = true
+
+# Iteration profile: optimised enough to measure, fast to relink.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
