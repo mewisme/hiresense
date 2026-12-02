@@ -1,4 +1,8 @@
 import { resolveDatabaseUrl } from '../src/config/database.config';
+import {
+  assertDemoSeedAllowed,
+  ensureDemoUser,
+} from '../src/config/demo-seed-guard';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as argon2 from 'argon2';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -15,45 +19,11 @@ function normalizeSkillName(value: string): string {
     .replace(/\s+/g, ' ');
 }
 
-async function upsertUser(
-  prisma: PrismaClient,
-  email: string,
-  roleCode: 'ADMIN' | 'CANDIDATE' | 'RECRUITER',
-  passwordHash: string,
-) {
-  const role = await prisma.role.findUniqueOrThrow({
-    where: { code: roleCode },
-  });
-  const existing = await prisma.user.findUnique({
-    where: { email },
-    include: { userRoles: true },
-  });
-  if (existing) {
-    await prisma.user.update({
-      where: { id: existing.id },
-      data: { passwordHash, status: 'ACTIVE', deletedAt: null },
-    });
-    if (!existing.userRoles.some((item) => item.roleId === role.id)) {
-      await prisma.userRole.create({
-        data: { userId: existing.id, roleId: role.id },
-      });
-    }
-    return existing;
-  }
-  return prisma.user.create({
-    data: {
-      email,
-      passwordHash,
-      status: 'ACTIVE',
-      userRoles: { create: { roleId: role.id } },
-    },
-  });
-}
-
 async function main() {
   const connectionString = resolveDatabaseUrl();
   if (!connectionString)
     throw new Error('DATABASE_URL or BACKEND_DATABASE_* is required');
+  assertDemoSeedAllowed(connectionString);
   const batchSize = Number(process.env.OPS_SEED_BATCH_SIZE ?? 50);
   const batchDelayMs = Number(process.env.OPS_SEED_BATCH_DELAY_MS ?? 250);
   if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
@@ -138,14 +108,14 @@ async function main() {
     }
 
     setStage('Demo accounts and profiles');
-    await upsertUser(prisma, 'admin@hiresense.life', 'ADMIN', passwordHash);
-    const recruiter = await upsertUser(
+    await ensureDemoUser(prisma, 'admin@hiresense.life', 'ADMIN', passwordHash);
+    const recruiter = await ensureDemoUser(
       prisma,
       'recruiter@hiresense.life',
       'RECRUITER',
       passwordHash,
     );
-    const candidate = await upsertUser(
+    const candidate = await ensureDemoUser(
       prisma,
       'candidate@hiresense.life',
       'CANDIDATE',

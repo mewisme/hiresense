@@ -72,6 +72,7 @@ model RoleRequest {
   roleCode         String    @map("role_code") @db.VarChar(32)
   status           String    @default("PENDING") @db.VarChar(32)
   requestData      Json      @default("{}") @map("request_data")
+  revision         Int       @default(1)
   reviewedByUserId BigInt?   @map("reviewed_by_user_id")
   reviewedAt       DateTime? @map("reviewed_at") @db.Timestamptz(6)
   decisionReason   String?   @map("decision_reason") @db.VarChar(500)
@@ -153,6 +154,7 @@ model AuthToken {
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "auth_tokens_user_id_fk")
 
   @@index([userId, tokenType, expiresAt], map: "auth_tokens_user_type_idx")
+  @@unique([tokenType, tokenHash], map: "auth_tokens_type_hash_uq")
   @@map("auth_tokens")
 }
 
@@ -511,6 +513,8 @@ model JobVersion {
   @@unique([jobId, versionNo], map: "job_versions_job_version_uq")
   @@index([jobId, publishedAt(sort: Desc)], map: "job_versions_job_published_idx")
   @@index([title(ops: raw("gin_trgm_ops"))], map: "job_versions_title_trgm_idx", type: Gin)
+  @@index([summary(ops: raw("gin_trgm_ops"))], map: "job_versions_summary_trgm_idx", type: Gin)
+  @@index([description(ops: raw("gin_trgm_ops"))], map: "job_versions_description_trgm_idx", type: Gin)
   @@map("job_versions")
 }
 
@@ -617,6 +621,10 @@ model Application {
   @@unique([jobId, candidateProfileId], map: "applications_job_candidate_uq")
   @@index([candidateProfileId, appliedAt(sort: Desc)], map: "applications_candidate_applied_idx")
   @@index([jobId, currentStageId, appliedAt(sort: Desc)], map: "applications_job_stage_applied_idx")
+  @@index([jobVersionId], map: "applications_job_version_id_idx")
+  @@index([resumeVersionId], map: "applications_resume_version_id_idx")
+  @@index([currentMatchRunId], map: "applications_current_match_run_id_idx")
+  @@index([currentStageId], map: "applications_current_stage_id_idx")
   @@map("applications")
 }
 
@@ -719,6 +727,8 @@ model JobIntelligenceRun {
   completedAt       DateTime?         @map("completed_at") @db.Timestamptz(6)
   errorCode         String?           @map("error_code")
   errorMessage      String?           @map("error_message")
+  claimToken        String?           @map("claim_token") @db.Uuid
+  heartbeatAt       DateTime?         @map("heartbeat_at") @db.Timestamptz(6)
   createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   jobVersion        JobVersion        @relation(fields: [jobVersionId], references: [id], onUpdate: NoAction, map: "job_intelligence_runs_job_version_id_fk")
   pipelineVersion   AiPipelineVersion @relation(fields: [pipelineVersionId], references: [id], onUpdate: NoAction, map: "job_intelligence_runs_pipeline_version_id_fk")
@@ -726,6 +736,7 @@ model JobIntelligenceRun {
 
   @@index([jobVersionId, createdAt(sort: Desc)], map: "job_intelligence_runs_version_created_idx")
   @@index([pipelineVersionId, createdAt(sort: Desc)], map: "job_intelligence_runs_pipeline_created_idx")
+  @@index([status, heartbeatAt], map: "job_intelligence_runs_status_heartbeat_idx")
   @@map("job_intelligence_runs")
 }
 
@@ -747,6 +758,8 @@ model ResumeParseRun {
   progressPercent   Int?                  @map("progress_percent") @db.SmallInt
   progressParts     String[]              @default([]) @map("progress_parts")
   progressCounts    Json                  @default("{}") @map("progress_counts")
+  claimToken        String?               @map("claim_token") @db.Uuid
+  heartbeatAt       DateTime?             @map("heartbeat_at") @db.Timestamptz(6)
   createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   matchRuns         ApplicationMatchRun[]
   educations        ResumeEducation[]
@@ -762,6 +775,7 @@ model ResumeParseRun {
 
   @@unique([id, resumeVersionId], map: "resume_parse_runs_id_version_uq")
   @@index([resumeVersionId, createdAt(sort: Desc)], map: "resume_parse_runs_version_created_idx")
+  @@index([status, heartbeatAt], map: "resume_parse_runs_status_heartbeat_idx")
   @@map("resume_parse_runs")
 }
 
