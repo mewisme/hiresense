@@ -7,10 +7,11 @@ Branded React Email system for the two email paths HireSense actually sends. It 
 | Path                                                                   | Template                                       | Recipient                        |
 | ---------------------------------------------------------------------- | ---------------------------------------------- | -------------------------------- |
 | `AuthService.sendVerificationEmail`                                    | `verification-email.tsx`                       | User registering / resending     |
+| `AuthService.sendPasswordResetEmail`                                   | `password-reset-email.tsx`                     | Active user who forgot password  |
 | `NotificationDeliveryService.processDelivery` (`EMAIL` channel branch) | `application-email.tsx`, `interview-email.tsx` | Candidate                        |
 |                                                                        | `processing-failed-email.tsx`                  | Admin (`PROCESSING_FAILED` only) |
 
-Eligibility is owned by `NotificationDeliveryService.isEligibleForEmail` and is not part of this system: candidate application submitted/withdrawn, stage changes only `OFFER`/`HIRED`/`REJECTED`, interview scheduled/rescheduled/cancelled, and admin processing failures. There is no password-reset, invitation, digest or marketing email.
+Eligibility is owned by `NotificationDeliveryService.isEligibleForEmail` and is not part of this system: candidate application submitted/withdrawn, stage changes only `OFFER`/`HIRED`/`REJECTED`, interview scheduled/rescheduled/cancelled, and admin processing failures. There is no invitation, digest or marketing email.
 
 Locale is the recipient's `notificationLocale` (`vi` default, `en`). The renderer rejects any other event or stage with `EMAIL_TEMPLATE_INPUT_INVALID` instead of falling back to a generic template.
 
@@ -22,7 +23,7 @@ All code is in `apps/api/src/infrastructure/email/` (API-only; there is no separ
 theme/email-tokens.generated.ts   GENERATED hex/px tokens (light + dark, spacing, radius)
 theme/email-theme.ts              typography, layout, paint() and dark-mode CSS
 components/                       EmailLayout, Heading, Text, Link, Button, Badge, Card, InfoBlock
-templates/                        verification, application, interview, processing-failed
+templates/                        verification, password-reset, application, interview, processing-failed
 email-copy.ts                     vi/en strings, stage labels, subjects
 email-contracts.ts                Zod input schemas, URL rules, EmailTemplateError
 email-renderer.tsx                renderVerificationEmail / renderNotificationEmail
@@ -47,16 +48,16 @@ Dark mode is progressive enhancement (`prefers-color-scheme` plus Outlook.com `[
 
 ## Components
 
-| Component        | Props of note                                                                                               |
-| ---------------- | ----------------------------------------------------------------------------------------------------------- |
-| `EmailLayout`    | `locale`, `title`, `preview`, `homeUrl`, `audience` (`candidate`/`admin`/`verification`), `preferencesUrl?` |
-| `EmailHeading`   | `variant`: `display` (serif h1), `title` (sans h1), `section` (h2); one h1 per email                        |
-| `EmailText`      | `variant`: `body`, `muted`, `small`                                                                         |
-| `EmailLink`      | `href` required                                                                                             |
-| `EmailButton`    | `href` required, `variant`: `default`/`outline`, `flush` removes bottom margin                              |
-| `EmailBadge`     | `tone`: `neutral`/`info`/`success`/`warning`/`destructive`                                                  |
-| `EmailCard`      | neutral bordered surface for grouped facts                                                                  |
-| `EmailInfoBlock` | `tone`, `title?`; newlines in string children become `<br />`                                               |
+| Component        | Props of note                                                                                                         |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `EmailLayout`    | `locale`, `title`, `preview`, `homeUrl`, `audience` (`candidate`/`admin`/`verification`/`account`), `preferencesUrl?` |
+| `EmailHeading`   | `variant`: `display` (serif h1), `title` (sans h1), `section` (h2); one h1 per email                                  |
+| `EmailText`      | `variant`: `body`, `muted`, `small`                                                                                   |
+| `EmailLink`      | `href` required                                                                                                       |
+| `EmailButton`    | `href` required, `variant`: `default`/`outline`, `flush` removes bottom margin                                        |
+| `EmailBadge`     | `tone`: `neutral`/`info`/`success`/`warning`/`destructive`                                                            |
+| `EmailCard`      | neutral bordered surface for grouped facts                                                                            |
+| `EmailInfoBlock` | `tone`, `title?`; newlines in string children become `<br />`                                                         |
 
 Classic Outlook gets a 600px ghost table: `EmailLayout` emits two static marker spans and the renderer swaps them for balanced `<!--[if mso]>` comments after rendering.
 
@@ -64,13 +65,14 @@ Classic Outlook gets a 600px ghost table: `EmailLayout` emits two static marker 
 
 ```ts
 renderVerificationEmail({ locale, baseUrl, verificationUrl, expiresInHours }): Promise<RenderedEmail>
+renderPasswordResetEmail({ locale, baseUrl, resetUrl, expiresInMinutes }): Promise<RenderedEmail>
 renderNotificationEmail({ locale, type, jobTitle?, companyName?, stageCode?, rejectionReason?,
                           errorCode?, interview?, targetPath, baseUrl }): Promise<RenderedEmail>
 // RenderedEmail = { subject, html, text }
 ```
 
 - The tree is rendered once with `render`; plain text is derived from the same HTML with `toPlainText` (headings keep their case).
-- `baseUrl` must be HTTPS (HTTP only for `localhost`, `127.0.0.1`, `[::1]`) with no credentials. `targetPath` must start with a single `/` and stay on the base origin. `verificationUrl` must share the base origin. Dynamic data is escaped by React; subjects are collapsed to one line.
+- `baseUrl` must be HTTPS (HTTP only for `localhost`, `127.0.0.1`, `[::1]`) with no credentials. `targetPath` must start with a single `/` and stay on the base origin. `verificationUrl` and `resetUrl` must share the base origin. Dynamic data is escaped by React; subjects are collapsed to one line.
 - Blank optional text is treated as absent: no empty feedback block, no `null`/`undefined` output. Interview times are formatted in the interview's own `timezone`; an invalid zone or `endsAt <= startsAt` is rejected.
 - Failures throw `EmailTemplateError` with only `EMAIL_TEMPLATE_INPUT_INVALID` or `EMAIL_TEMPLATE_RENDER_FAILED` and `retryable: false`, so a delivery fails permanently without a provider call and without leaking input or tokens.
 - Callers use `email.publicWebUrl` (`BACKEND_EMAIL_WEB_PUBLIC_URL`) via `getOrThrow`; there is no hard-coded domain fallback.

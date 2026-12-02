@@ -125,7 +125,7 @@ Combines four components via §2.4 with active pipeline `matching-hybrid-v3` wei
 | `EDUCATION`      | §2.3           | Baseline status; in v3, `NOT_REQUIRED` → `NOT_APPLICABLE` (`rawScore = null`, excluded from overall)                |
 
 - **Not-required policy (v3)**: Excludes inapplicable components via renormalization instead of awarding free `100`s (legacy `v2` rows remain immutable and readable). If all components are `null`, the run succeeds with `overallScore = null` (`UNKNOWN`, unrankable).
-- **Unavailable semantic policy**: If §2.6 throws `AiClientError` with `AI_UNAVAILABLE`, `AI_TIMEOUT`, or `EMBEDDINGS_DISABLED`, `SKILL_SEMANTIC` becomes `UNAVAILABLE` (`null`) and remaining weights renormalize (`0.45/0.85 = 0.529412`, `0.25/0.85 = 0.294118`, `0.15/0.85 = 0.176471`, overall `PARTIAL`). Other errors fail the run.
+- **Unavailable semantic policy**: Only `EMBEDDINGS_DISABLED` degrades: `SKILL_SEMANTIC` becomes `UNAVAILABLE` (`null`) and remaining weights renormalize (`0.45/0.85 = 0.529412`, `0.25/0.85 = 0.294118`, `0.15/0.85 = 0.176471`, overall `PARTIAL`). `AI_TIMEOUT` and `AI_UNAVAILABLE` are transient: the run retries with a bounded budget (then fails and is recovered by `ai_run_recoveries`) instead of publishing a degraded score. Other errors fail the run. Already stored degraded runs are kept as history.
 - **Reconciliation**: Applications still pointing to `matching-hybrid-v2` report `INCOMPATIBLE_PIPELINE` until the reconciler (`enqueueMissingHybridRuns`, batches of 200) or user action produces a `v3` run.
 
 ### 2.6 Semantic Skill Score — `skill-semantic-cosine-v1`

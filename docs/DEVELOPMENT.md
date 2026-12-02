@@ -13,7 +13,7 @@ Root scripts run through `scripts/run-scoped-env.mjs <scope>`, which loads confi
 ### Precedence & Files
 
 1. Copy `.env.example` to `.env` (or copy `config.example.yml` to `config.yml`).
-2. Populate distinct strong secrets (≥32 UTF-8 bytes) for `API_AUTH_JWT_ACCESS_SECRET` and `API_AUTH_JWT_REFRESH_SECRET` (and `AI_SERVICE_API_KEY` if enforcing service auth locally).
+2. Populate distinct strong secrets (≥32 UTF-8 bytes) for `API_AUTH_JWT_ACCESS_SECRET` and `API_AUTH_JWT_REFRESH_SECRET` (and `AI_SERVICE_API_KEY`; the AI service fails closed without it unless `AI_ALLOW_UNAUTHENTICATED=true` is set for local development).
 3. Resolution order per variable: **`config.yml` > `.env` > inherited `process.env`**.
 4. `scripts/config-schema.mjs` defines the exact camelCase YAML schema mapped to every environment variable in `.env.example` and `.env.production.example` (verified by `pnpm test:env`). Unknown YAML keys fail fast.
 
@@ -91,7 +91,9 @@ pnpm dev
 
 `apps/api/prisma.config.ts` delegates `pnpm prisma:seed` to `@hiresense/seed`, which runs `apps/api/prisma/seed.ts` plus market job import (from `data/seed/market/jobs.json` when present).
 
-`apps/api/prisma/seed.ts` is idempotent for local/dev databases and **resets demo account passwords and `ACTIVE` status** on every run:
+Demo identities have a known password, so every path that creates them (`apps/api/prisma/seed.ts`, `apps/api/prisma/qa-admin.ts`, the market import in `tools/seed`) first calls `assertDemoSeedAllowed` (`apps/api/src/config/demo-seed-guard.ts`) and fails **before any database write** unless all hold: `NODE_ENV` is not `production`, the effective database URL (after `resolveDatabaseUrl`) has a loopback host (`localhost`, `127.0.0.0/8`, `::1`) and a database name starting with `hiresense_dev` or `hiresense_test`, and `OPS_SEED_ALLOW_DEMO=YES`. Failures name only host and database, never credentials; there is no production override. The `.env.example` development database is therefore `hiresense_dev`. Seeding creates missing accounts (active, `emailVerifiedAt` set) and reuses an existing one **only** when it is active, not deleted and already has the expected role; it never writes password, status or role of an existing account and stops the seed otherwise. The market import also never revives imported jobs that are `CLOSED`, `PAUSED`, `SUSPENDED`, `ARCHIVED` or deleted: a changed source hash writes no version or pin for them.
+
+`apps/api/prisma/seed.ts` is idempotent for local/dev databases (accounts as above):
 
 | Email                      | Password       | Role        | Seeded State                                                                  |
 | -------------------------- | -------------- | ----------- | ----------------------------------------------------------------------------- |
@@ -99,6 +101,6 @@ pnpm dev
 | `recruiter@hiresense.life` | `Password123!` | `RECRUITER` | `OWNER` of `hiresense-demo` ("HireSense Demo Co"), job `fullstack-engineer`   |
 | `candidate@hiresense.life` | `Password123!` | `CANDIDATE` | `An Nguyen`, default `Demo CV` v1 (parsed), `APPLIED` to `fullstack-engineer` |
 
-- `seed.ts` also upserts 324 baseline skills from `apps/api/prisma/skills.data.ts` (batch size `OPS_SEED_BATCH_SIZE`, default `50`) and seeds `FileObject` under `SEED` provider (`BACKEND_STORAGE_SEED_DIR`, default `.local/seed-storage`, with demo fallback to `apps/api/test/fixtures/demo/cv-an-nguyen.pdf`).
-- `GET /api/auth/dev-accounts` exposes the demo login shortcuts unless `API_DISABLE_DEV_ENDPOINTS=true`.
+- `seed.ts` also upserts 324 baseline skills from `apps/api/prisma/skills.data.ts` (batch size `OPS_SEED_BATCH_SIZE`, default `50`) and seeds `FileObject` under `SEED` provider (`BACKEND_STORAGE_SEED_DIR`, default `.local/seed-storage`). The SEED provider only falls back to `apps/api/test/fixtures/demo/cv-an-nguyen.pdf` for the exact locator bucket `demo` / key `fixtures/demo-cv.pdf` (a real file at that path wins); any other missing object is `404`/`exists=false`.
+- `GET /api/auth/dev-accounts` exposes the demo login shortcuts only when `NODE_ENV` is `development` or `test` (local `dev:api`/`dev:worker` set it) and `API_DISABLE_DEV_ENDPOINTS` is not `true`; any other `NODE_ENV`, including unset, disables it and also turns on Secure cookies and the email rate limiter.
 - Independent DB pool sizes (`API_DATABASE_POOL_MAX`, `WORKER_DATABASE_POOL_MAX`, `OPS_DATABASE_POOL_MAX`, each default `4`) keep API, worker, and QA/seed tools isolated.
