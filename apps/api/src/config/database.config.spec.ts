@@ -80,6 +80,44 @@ describe('database config', () => {
     it('returns undefined when no database variables are provided', () => {
       expect(resolveDatabaseUrl({})).toBeUndefined();
     });
+
+    it('encodes reserved characters once and round-trips them through the parser', () => {
+      const env = {
+        BACKEND_DATABASE_HOST: 'postgres',
+        BACKEND_DATABASE_PORT: '5432',
+        BACKEND_DATABASE_USER: 'user@corp:x',
+        BACKEND_DATABASE_PASSWORD: 'p@ss:w/rd#?%&=+ ',
+        BACKEND_DATABASE_NAME: 'hire sense/db',
+        BACKEND_DATABASE_SCHEMA: 'tenant 1',
+      };
+      const resolved = resolveDatabaseUrl(env)!;
+      expect(resolved).toBe(
+        'postgresql://user%40corp%3Ax:p%40ss%3Aw%2Frd%23%3F%25%26%3D%2B%20@postgres:5432/hire%20sense%2Fdb?schema=tenant%201',
+      );
+      const url = new URL(resolved);
+      expect(decodeURIComponent(url.username)).toBe(env.BACKEND_DATABASE_USER);
+      expect(decodeURIComponent(url.password)).toBe(
+        env.BACKEND_DATABASE_PASSWORD,
+      );
+      expect(parseDatabaseUrl(resolved)).toMatchObject({
+        host: 'postgres',
+        user: env.BACKEND_DATABASE_USER,
+        database: env.BACKEND_DATABASE_NAME,
+        schema: env.BACKEND_DATABASE_SCHEMA,
+      });
+    });
+
+    it('prefers an explicit DATABASE_URL over BACKEND_DATABASE_* fields', () => {
+      const url =
+        'postgresql://ext:pw@external.example:5432/ext_db?sslmode=require';
+      expect(
+        resolveDatabaseUrl({
+          DATABASE_URL: url,
+          BACKEND_DATABASE_HOST: 'postgres',
+          BACKEND_DATABASE_NAME: 'hiresense',
+        }),
+      ).toBe(url);
+    });
   });
 
   describe('parseDatabaseUrl', () => {

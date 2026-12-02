@@ -102,6 +102,7 @@ function createRecommendationRecovery() {
       recommendationRuns,
       {
         enqueueMissingHybridRuns: jest.fn(async () => 0),
+        repairCurrentMatchRuns: jest.fn(async () => 0),
       } as unknown as ApplicationMatchingService,
       createRecovery(),
       runRealtime as unknown as AiRunRealtimeNotifier,
@@ -166,6 +167,7 @@ describe('QueueReconcilerService', () => {
       recommendationRuns,
       {
         enqueueMissingHybridRuns: jest.fn(async () => 0),
+        repairCurrentMatchRuns: jest.fn(async () => 0),
       } as unknown as ApplicationMatchingService,
       createRecovery(),
       runRealtime as unknown as AiRunRealtimeNotifier,
@@ -235,6 +237,7 @@ describe('QueueReconcilerService', () => {
       emptyRuns as unknown as CandidateJobRecommendationRunsRepository,
       {
         enqueueMissingHybridRuns: jest.fn(async () => 0),
+        repairCurrentMatchRuns: jest.fn(async () => 0),
       } as unknown as ApplicationMatchingService,
       createRecovery(),
       runRealtime as unknown as AiRunRealtimeNotifier,
@@ -309,6 +312,9 @@ describe('QueueReconcilerService', () => {
       .fn<ApplicationMatchingService['enqueueMissingHybridRuns']>()
       .mockResolvedValueOnce(1)
       .mockRejectedValueOnce(new Error('scan failed'));
+    const repairCurrentMatchRuns = jest
+      .fn<ApplicationMatchingService['repairCurrentMatchRuns']>()
+      .mockResolvedValue(0);
     const emptyRuns = {
       resetStaleProcessingToPending: jest.fn(async () => [] as string[]),
       findPendingIds: jest.fn(async () => []),
@@ -325,7 +331,10 @@ describe('QueueReconcilerService', () => {
       emptyRuns as unknown as JobIntelligenceRunsRepository,
       emptyRuns as unknown as ApplicationMatchRunsRepository,
       emptyRuns as unknown as CandidateJobRecommendationRunsRepository,
-      { enqueueMissingHybridRuns } as unknown as ApplicationMatchingService,
+      {
+        enqueueMissingHybridRuns,
+        repairCurrentMatchRuns,
+      } as unknown as ApplicationMatchingService,
       createRecovery(),
       createRunRealtime() as unknown as AiRunRealtimeNotifier,
       noAssessmentRuns,
@@ -336,7 +345,14 @@ describe('QueueReconcilerService', () => {
     expect(enqueueMissingHybridRuns.mock.invocationCallOrder[0]).toBeLessThan(
       enqueueApplicationMatching.mock.invocationCallOrder[0]!,
     );
+    // Pointer repair runs first so the missing-run scan sees repaired state,
+    // and a repair failure never blocks the rest of the tick.
+    expect(repairCurrentMatchRuns).toHaveBeenCalledWith(200);
+    expect(repairCurrentMatchRuns.mock.invocationCallOrder[0]).toBeLessThan(
+      enqueueMissingHybridRuns.mock.invocationCallOrder[0]!,
+    );
 
+    repairCurrentMatchRuns.mockRejectedValueOnce(new Error('repair down'));
     await service.reconcile();
     expect(enqueueApplicationMatching).toHaveBeenCalledTimes(2);
   });
@@ -370,6 +386,7 @@ describe('QueueReconcilerService', () => {
       emptyRuns as unknown as CandidateJobRecommendationRunsRepository,
       {
         enqueueMissingHybridRuns: jest.fn(async () => 0),
+        repairCurrentMatchRuns: jest.fn(async () => 0),
       } as unknown as ApplicationMatchingService,
       recovery,
       createRunRealtime() as unknown as AiRunRealtimeNotifier,

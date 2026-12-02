@@ -28,5 +28,6 @@ import { RecruiterApplicationActivityController } from './recruiter-application-
     CandidateApplicationActivityController,
   ],
   providers: [InterviewsService, InterviewsRepository],
+  exports: [InterviewsRepository],
 })
 export class InterviewsModule {}

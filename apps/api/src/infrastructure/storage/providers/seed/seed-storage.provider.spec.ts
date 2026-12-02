@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SeedStorageProvider } from './seed-storage.provider';
 
@@ -99,12 +99,12 @@ describe('SeedStorageProvider', () => {
     ).rejects.toThrow(BadRequestException);
   });
 
-  it('falls back to the demo fixture for keys that were never written', async () => {
+  it('falls back to the demo fixture only for the demo CV locator', async () => {
     const reference = {
       fileObjectId: 4n,
       provider: 'SEED',
-      bucket: 'resumes',
-      objectKey: 'seed/never-written.pdf',
+      bucket: 'demo',
+      objectKey: 'fixtures/demo-cv.pdf',
       contentType: 'application/pdf',
     };
     expect(await provider.exists(reference)).toBe(true);
@@ -112,5 +112,41 @@ describe('SeedStorageProvider', () => {
     expect(opened.contentType).toBe('application/pdf');
     const bytes = await readAll(opened.stream);
     expect(bytes.subarray(0, 4).toString()).toBe('%PDF');
+  });
+
+  it('reports other missing objects as not found', async () => {
+    const reference = {
+      fileObjectId: 5n,
+      provider: 'SEED',
+      bucket: 'resumes',
+      objectKey: 'seed/never-written.pdf',
+      contentType: 'application/pdf',
+    };
+    expect(await provider.exists(reference)).toBe(false);
+    await expect(provider.get(reference)).rejects.toThrow(NotFoundException);
+    await expect(
+      provider.exists({ ...reference, bucket: 'demo' }),
+    ).resolves.toBe(false);
+  });
+
+  it('prefers a real file over the fixture for the demo locator', async () => {
+    const reference = {
+      fileObjectId: 6n,
+      provider: 'SEED',
+      bucket: 'demo',
+      objectKey: 'fixtures/demo-cv.pdf',
+      contentType: 'application/pdf',
+    };
+    const body = Buffer.from('real bytes');
+    await provider.put({
+      fileObjectId: 6n,
+      bucket: reference.bucket,
+      objectKey: reference.objectKey,
+      content: Readable.from([body]),
+      contentType: 'application/pdf',
+      sizeBytes: BigInt(body.length),
+    });
+    const opened = await provider.get(reference);
+    expect((await readAll(opened.stream)).equals(body)).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import webpush, {
 } from 'web-push';
 import type { NotificationPushPayload } from '@hiresense/types';
 import { resolveNotificationsConfig } from '../../config/notifications.config';
+import { checkPushEndpoint } from './push-endpoint.util';
 
 export type PushDeliveryErrorCode =
   | 'PUSH_NOT_CONFIGURED'
@@ -13,7 +14,8 @@ export type PushDeliveryErrorCode =
   | 'PUSH_RATE_LIMITED'
   | 'PUSH_PROVIDER_TRANSIENT'
   | 'PUSH_PROVIDER_PERMANENT'
-  | 'PUSH_PAYLOAD_TOO_LARGE';
+  | 'PUSH_PAYLOAD_TOO_LARGE'
+  | 'PUSH_DESTINATION_INVALID';
 
 export class PushDeliveryError extends Error {
   constructor(
@@ -49,6 +51,15 @@ export class WebPushProvider {
         false,
       );
     }
+    // Stored rows (including legacy ones) are re-validated before any I/O.
+    const destination = checkPushEndpoint(subscription.endpoint);
+    if (!destination.valid) {
+      throw new PushDeliveryError(
+        'PUSH_DESTINATION_INVALID',
+        `Push destination rejected (${destination.reason})`,
+        false,
+      );
+    }
 
     const payloadString = JSON.stringify(payload);
     if (Buffer.byteLength(payloadString, 'utf8') > 3072) {
@@ -60,7 +71,7 @@ export class WebPushProvider {
     }
 
     const subInfo: WebPushSubscriptionInfo = {
-      endpoint: subscription.endpoint,
+      endpoint: destination.endpoint,
       keys: {
         p256dh: subscription.p256dh,
         auth: subscription.auth,

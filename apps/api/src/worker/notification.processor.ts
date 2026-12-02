@@ -51,6 +51,9 @@ export class NotificationProcessor implements OnModuleInit, OnModuleDestroy {
         connection: createQueueConnection(this.config),
         prefix,
         concurrency,
+        lockDuration: this.config.get<number>('queue.lockDurationMs') ?? 30_000,
+        stalledInterval:
+          this.config.get<number>('queue.stalledIntervalMs') ?? 30_000,
       },
     );
 

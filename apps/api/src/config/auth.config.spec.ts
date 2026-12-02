@@ -26,6 +26,7 @@ describe('authConfig', () => {
         refreshTokenSecret: REFRESH_SECRET,
         accessTokenTtl: '15m',
         refreshTokenTtl: '365d',
+        sessionMaxAge: '30d',
       },
     });
   });

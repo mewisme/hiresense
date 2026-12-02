@@ -88,7 +88,13 @@ async function bootstrap() {
   app.enableCors({
     origin: corsAllowedOrigins.length > 0 ? corsAllowedOrigins : false,
     credentials: true,
-    allowedHeaders: ['Authorization', 'Content-Type', 'X-Request-Id', 'Range'],
+    allowedHeaders: [
+      'Authorization',
+      'Content-Type',
+      'X-Request-Id',
+      'Range',
+      'X-HireSense-Expected-Session',
+    ],
     exposedHeaders: [
       'X-Request-Id',
       'Accept-Ranges',

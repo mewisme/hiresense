@@ -134,12 +134,68 @@ describe('queue config', () => {
       ).toThrow('Invalid boolean for BACKEND_VALKEY_TLS');
     });
 
+    it('rejects rediss:// with an explicit BACKEND_VALKEY_TLS=false', () => {
+      expect(() =>
+        resolveQueueConfig({
+          BACKEND_VALKEY_URL: 'rediss://:secret@redis.remote:6380/0',
+          BACKEND_VALKEY_TLS: 'false',
+        }),
+      ).toThrow('contradicts the TLS scheme');
+    });
+
+    it.each([undefined, ''])(
+      'uses the rediss:// scheme for TLS when BACKEND_VALKEY_TLS is %p (template/overlay default)',
+      (tlsValue) => {
+        const resolved = resolveQueueConfig({
+          BACKEND_VALKEY_URL: 'rediss://:secret@redis.remote/0',
+          BACKEND_VALKEY_HOST: '',
+          BACKEND_VALKEY_PORT: '',
+          ...(tlsValue === undefined ? {} : { BACKEND_VALKEY_TLS: tlsValue }),
+        });
+        expect(resolved.tls).toBe(true);
+        expect(resolved.host).toBe('redis.remote');
+        expect(resolved.port).toBe(6380);
+      },
+    );
+
+    it('keeps redis:// with an explicit BACKEND_VALKEY_TLS=true as a TLS upgrade', () => {
+      const resolved = resolveQueueConfig({
+        BACKEND_VALKEY_URL: 'redis://:secret@redis.remote/0',
+        BACKEND_VALKEY_TLS: 'true',
+      });
+      expect(resolved.tls).toBe(true);
+      expect(resolved.port).toBe(6380);
+    });
+
     it('throws when BACKEND_VALKEY_URL is completely invalid', () => {
       expect(() =>
         resolveQueueConfig({
           BACKEND_VALKEY_URL: 'not a url',
         }),
       ).toThrow('Invalid BACKEND_VALKEY_URL');
+    });
+  });
+
+  describe('worker lock config', () => {
+    it('defaults to BullMQ 30s lock and stalled interval', () => {
+      const resolved = resolveQueueConfig({});
+      expect(resolved.lockDurationMs).toBe(30_000);
+      expect(resolved.stalledIntervalMs).toBe(30_000);
+    });
+
+    it('accepts overrides and rejects out-of-range values', () => {
+      const resolved = resolveQueueConfig({
+        BACKEND_QUEUE_LOCK_DURATION_MS: '120000',
+        BACKEND_QUEUE_STALLED_INTERVAL_MS: '60000',
+      });
+      expect(resolved.lockDurationMs).toBe(120_000);
+      expect(resolved.stalledIntervalMs).toBe(60_000);
+      expect(() =>
+        resolveQueueConfig({ BACKEND_QUEUE_LOCK_DURATION_MS: '100' }),
+      ).toThrow('BACKEND_QUEUE_LOCK_DURATION_MS');
+      expect(() =>
+        resolveQueueConfig({ BACKEND_QUEUE_STALLED_INTERVAL_MS: 'abc' }),
+      ).toThrow('BACKEND_QUEUE_STALLED_INTERVAL_MS');
     });
   });
 

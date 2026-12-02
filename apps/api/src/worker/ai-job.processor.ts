@@ -49,6 +49,10 @@ export class AiJobProcessor implements OnModuleInit, OnModuleDestroy {
         connection: createQueueConnection(this.config),
         prefix: this.config.getOrThrow<string>('queue.prefix'),
         concurrency: this.config.getOrThrow<number>('queue.workerConcurrency'),
+        lockDuration: this.config.getOrThrow<number>('queue.lockDurationMs'),
+        stalledInterval: this.config.getOrThrow<number>(
+          'queue.stalledIntervalMs',
+        ),
         autorun: false,
       },
     );

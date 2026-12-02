@@ -1,8 +1,10 @@
-import { Controller, Get, Res } from '@nestjs/common';
+import { Controller, Get, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
+import { MetricsBearerGuard } from './metrics-bearer.guard';
 import { MetricsService } from './metrics.service';
 
 @Controller('metrics')
+@UseGuards(MetricsBearerGuard)
 export class MetricsController {
   constructor(private readonly metricsService: MetricsService) {}
 

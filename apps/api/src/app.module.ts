@@ -11,6 +11,7 @@ import {
   serializeHttpResponse,
 } from './common/logging';
 import { resolveRequestId } from './common/request-context';
+import { isPublicBrowseRoute } from './common/decorators/rate-limit-public-browse.decorator';
 import { BrowserOriginGuard } from './common/guards/browser-origin.guard';
 import { createRedisConnectionOptions } from './infrastructure/queue/queue.connection';
 import { appConfig } from './config/app.config';
@@ -84,6 +85,13 @@ import { HealthController } from './health.controller';
             name: 'expensive',
             limit: config.getOrThrow<number>('rateLimit.expensive.limit'),
             ttl: config.getOrThrow<number>('rateLimit.expensive.ttlMs'),
+            skipIf: isPublicBrowseRoute,
+          },
+          {
+            name: 'public',
+            limit: config.getOrThrow<number>('rateLimit.public.limit'),
+            ttl: config.getOrThrow<number>('rateLimit.public.ttlMs'),
+            skipIf: (context) => !isPublicBrowseRoute(context),
           },
         ],
         storage: new ThrottlerStorageRedisService(

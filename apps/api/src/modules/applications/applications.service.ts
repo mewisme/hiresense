@@ -20,6 +20,7 @@ import {
   toRecruiterProfileView,
 } from '../resume-profiles/resume-profile-merge.util';
 import { isPrismaUniqueConstraintError } from '../../common/utils/prisma-error.util';
+import type { CompanyMembershipRole } from '../companies/types/company-membership.type';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import {
   CompanyAccessService,
@@ -44,6 +45,8 @@ import { ApplicationCandidatesRepository } from './repositories/application-cand
 import { ApplicationJobsRepository } from './repositories/application-jobs.repository';
 import { ApplicationStageHistoryRepository } from './repositories/application-stage-history.repository';
 import { ApplicationsRepository } from './repositories/applications.repository';
+import type { Prisma } from '../../generated/prisma/client';
+import { InterviewsRepository } from '../interviews/interviews.repository';
 import { RecruitmentStagesRepository } from './repositories/recruitment-stages.repository';
 import { isSystemRecruitmentStageCode } from './types/recruitment-stage.type';
 import { canRecruiterTransitionApplicationStage } from './utils/application-stage-transition.util';
@@ -67,6 +70,7 @@ export class ApplicationsService {
     private readonly resumeParseProfilesRepository: ResumeParseProfilesRepository,
     private readonly resumeProfileReader: ResumeProfileReaderService,
     private readonly realtime: DomainRealtimePublisher,
+    private readonly interviewsRepository: InterviewsRepository,
     @Optional()
     @Inject(forwardRef(() => ApplicationMatchingService))
     private readonly applicationMatchingService?: ApplicationMatchingService,
@@ -298,6 +302,41 @@ export class ApplicationsService {
     await this.realtime.applicationChanged(applicationPublicId, 'activity');
   }
 
+  /**
+   * Closing an application (withdrawn or terminal stage) cancels its future
+   * scheduled interviews inside the same transaction, after the application
+   * lock the caller already holds, and records the usual cancellation
+   * notification for each. Returns how many interviews were cancelled.
+   */
+  private async cancelFutureInterviews(
+    applicationId: bigint,
+    actorUserId: bigint,
+    companyId: bigint,
+    tx: Prisma.TransactionClient,
+  ): Promise<number> {
+    const cancelled =
+      await this.interviewsRepository.cancelFutureScheduledForApplication(
+        applicationId,
+        actorUserId,
+        new Date(),
+        tx,
+      );
+    for (const interview of cancelled)
+      await this.notificationPublisher?.recordEvent(
+        {
+          eventKey: `interview-event/${interview.eventPublicId}/CANCELLED`,
+          type: 'INTERVIEW_CANCELLED',
+          actorUserId,
+          companyId,
+          applicationId,
+          interviewId: interview.interviewId,
+          payload: { scheduleRevision: interview.scheduleRevision },
+        },
+        tx,
+      );
+    return cancelled.length;
+  }
+
   async withdraw(applicationId: string, userId: bigint) {
     const withdrawn = await this.prisma.$transaction(async (tx) => {
       const candidateProfile =
@@ -377,10 +416,22 @@ export class ApplicationsService {
         tx,
       );
 
-      return { application: updated, currentStage: withdrawnStage };
+      const cancelledInterviews = await this.cancelFutureInterviews(
+        application.id,
+        userId,
+        application.job.companyId,
+        tx,
+      );
+
+      return {
+        result: { application: updated, currentStage: withdrawnStage },
+        cancelledInterviews,
+      };
     });
     await this.publishChange(applicationId);
-    return withdrawn;
+    if (withdrawn.cancelledInterviews > 0)
+      await this.realtime.applicationChanged(applicationId, 'interviews');
+    return withdrawn.result;
   }
 
   async listForRecruiter(
@@ -636,10 +687,24 @@ export class ApplicationsService {
         tx,
       );
 
-      return { application: updated, currentStage: targetStage };
+      const cancelledInterviews = targetStage.isTerminal
+        ? await this.cancelFutureInterviews(
+            application.id,
+            actor.id,
+            access.company.id,
+            tx,
+          )
+        : 0;
+
+      return {
+        result: { application: updated, currentStage: targetStage },
+        cancelledInterviews,
+      };
     });
     await this.publishChange(applicationId);
-    return changed;
+    if (changed.cancelledInterviews > 0)
+      await this.realtime.applicationChanged(applicationId, 'interviews');
+    return changed.result;
   }
 
   async listStagesForRecruiter(companyId: string, actor: CompanyActor) {
@@ -665,10 +730,45 @@ export class ApplicationsService {
     applicationId: string,
     actor: CompanyActor,
   ) {
+    const application = await this.findRecruiterApplication(
+      companyId,
+      applicationId,
+      actor,
+      APPLICATION_VIEW_MEMBERSHIP_ROLES,
+    );
+
+    const history =
+      await this.applicationStageHistoryRepository.findByApplicationId(
+        application.id,
+      );
+
+    return { application, history };
+  }
+
+  /** Tenant-scoped lookup for mutations: requires a manage-capable membership. */
+  getForRecruiterManage(
+    companyId: string,
+    applicationId: string,
+    actor: CompanyActor,
+  ) {
+    return this.findRecruiterApplication(
+      companyId,
+      applicationId,
+      actor,
+      APPLICATION_MANAGE_MEMBERSHIP_ROLES,
+    );
+  }
+
+  private async findRecruiterApplication(
+    companyId: string,
+    applicationId: string,
+    actor: CompanyActor,
+    roles: readonly CompanyMembershipRole[],
+  ) {
     const access = await this.companyAccessService.requireCompanyAccess(
       actor,
       companyId,
-      APPLICATION_VIEW_MEMBERSHIP_ROLES,
+      roles,
     );
 
     const application =
@@ -677,13 +777,7 @@ export class ApplicationsService {
         access.company.id,
       );
     if (!application) throw new NotFoundException('Application not found');
-
-    const history =
-      await this.applicationStageHistoryRepository.findByApplicationId(
-        application.id,
-      );
-
-    return { application, history };
+    return application;
   }
 
   async openRecruiterResume(
@@ -747,18 +841,13 @@ export class ApplicationsService {
       metadata: { kind: 'PROFILE' },
     });
 
-    const pinned = target.resumeParseRunId
+    const pointer = target.resumeParseRunId
       ? await this.resumeParseProfilesRepository.findByParseRunId(
           target.resumeParseRunId,
         )
       : null;
-    // The pinned run may predate profiles or never have succeeded; an analysis
-    // requested later is a newer run of the very same CV file, so its profile applies.
-    const pointer =
-      pinned ??
-      (await this.resumeParseProfilesRepository.findLatestByResumeVersionId(
-        target.resumeVersionId,
-      ));
+    // Only the profile of the pinned analysis is shown: a later analysis of the
+    // same CV is a different snapshot until the recruiter explicitly adopts it.
     if (!pointer) return { status: 'UNAVAILABLE' };
 
     try {

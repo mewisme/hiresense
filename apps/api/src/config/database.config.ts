@@ -12,7 +12,7 @@ export function parseDatabaseUrl(url: string): ParsedDatabaseUrl {
     const schema = parsed.searchParams.get('schema') || undefined;
     const database =
       parsed.pathname && parsed.pathname.length > 1
-        ? parsed.pathname.slice(1)
+        ? decodeURIComponent(parsed.pathname.slice(1))
         : undefined;
 
     return {
@@ -48,7 +48,7 @@ export function resolveDatabaseUrl(
     const passPart =
       password !== undefined ? `:${encodeURIComponent(password)}` : '';
     const resolvedHost = host || 'localhost';
-    const resolvedDb = db || 'hiresense';
+    const resolvedDb = encodeURIComponent(db || 'hiresense');
     const queryParts: string[] = [];
     if (schema) queryParts.push(`schema=${encodeURIComponent(schema)}`);
     if (sslmode) queryParts.push(`sslmode=${encodeURIComponent(sslmode)}`);

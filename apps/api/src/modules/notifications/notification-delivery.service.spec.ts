@@ -45,6 +45,8 @@ function createMocks() {
         async ({ where }: { where: { deliveryKey: string } }) =>
           deliveriesByKey.get(where.deliveryKey) ?? null,
       ),
+      findMany: jest.fn(async (_args: unknown): Promise<unknown[]> => []),
+      createMany: jest.fn(async (_args: unknown) => ({ count: 0 })),
       create: jest.fn(
         async (args: {
           data: {
@@ -81,14 +83,16 @@ function createMocks() {
     },
     notificationDeliveryItem: {
       upsert: jest.fn(async () => ({})),
+      createMany: jest.fn(async (_args: unknown) => ({ count: 0 })),
     },
     notificationPreference: {
-      findMany: jest.fn(async () => []),
+      findMany: jest.fn(async (_args: unknown): Promise<unknown[]> => []),
     },
     webPushSubscription: {
       findMany: jest.fn(async () => [
         {
           id: 1n,
+          userId: 10n,
           publicId: 'Sub000000001',
           endpoint: 'https://fcm.googleapis.com/fcm/send/1',
           p256dh: 'p256',
@@ -114,6 +118,9 @@ function createMocks() {
     },
     notification: {
       findMany: notificationFindMany,
+    },
+    notificationPreference: {
+      findMany: jest.fn(async (..._args: unknown[]) => []),
     },
     notificationDelivery: {
       findUnique: jest.fn(async () => null),
@@ -154,7 +161,7 @@ function createMocks() {
   } as unknown as WebPushProvider;
 
   const queueService = {
-    enqueueDelivery: jest.fn(async () => undefined),
+    enqueueDeliveries: jest.fn(async () => undefined),
   } as unknown as NotificationQueueService;
 
   const configService = {
@@ -334,6 +341,84 @@ describe('NotificationDeliveryService - Batching and Fanout Policy', () => {
         }),
       }),
     );
+  });
+
+  it('fans out many recipients with one preference lookup, one subscription lookup and bulk delivery inserts', async () => {
+    const { service, tx, queueService } = createMocks();
+    const users = [10n, 11n, 12n];
+    tx.notificationEvent.findUnique.mockResolvedValueOnce({
+      id: 10n,
+      type: 'APPLICATION_STAGE_CHANGED',
+      createdAt: new Date('2026-11-14T10:00:15.000Z'),
+      actorUserId: 999n,
+      companyId: null,
+      jobId: null,
+      company: null,
+      job: null,
+      notifications: users.map((userId, index) => ({
+        id: 200n + BigInt(index),
+        publicId: `Notif000000${index}`,
+        userId,
+        workspace: 'candidate',
+        user: { status: 'ACTIVE' },
+      })),
+    } as unknown as null);
+    tx.webPushSubscription.findMany.mockResolvedValueOnce(
+      users.map((userId, index) => ({
+        id: 1n + BigInt(index),
+        userId,
+        publicId: `Sub00000000${index}`,
+      })) as never,
+    );
+    // The first recipient's delivery already exists (e.g. a re-run).
+    tx.notificationDelivery.findMany
+      .mockResolvedValueOnce([
+        {
+          deliveryKey:
+            'push/Sub000000000/APPLICATION_STAGE_CHANGED/Notif0000000',
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: 51n,
+          publicId: 'Deliv0000051',
+          deliveryKey:
+            'push/Sub000000001/APPLICATION_STAGE_CHANGED/Notif0000001',
+        },
+        {
+          id: 52n,
+          publicId: 'Deliv0000052',
+          deliveryKey:
+            'push/Sub000000002/APPLICATION_STAGE_CHANGED/Notif0000002',
+        },
+      ]);
+
+    await expect(service.fanoutEvent('Event00000001')).resolves.toBe(true);
+
+    expect(tx.notificationPreference.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.webPushSubscription.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.notificationDelivery.create).not.toHaveBeenCalled();
+    expect(tx.notificationDelivery.createMany).toHaveBeenCalledTimes(1);
+    const created = tx.notificationDelivery.createMany.mock.calls[0]![0] as {
+      data: Array<{ deliveryKey: string }>;
+      skipDuplicates: boolean;
+    };
+    expect(created.skipDuplicates).toBe(true);
+    expect(created.data.map((row) => row.deliveryKey)).toEqual([
+      'push/Sub000000001/APPLICATION_STAGE_CHANGED/Notif0000001',
+      'push/Sub000000002/APPLICATION_STAGE_CHANGED/Notif0000002',
+    ]);
+    expect(tx.notificationDeliveryItem.createMany).toHaveBeenCalledWith({
+      data: [
+        { deliveryId: 51n, notificationId: 201n },
+        { deliveryId: 52n, notificationId: 202n },
+      ],
+      skipDuplicates: true,
+    });
+    expect(queueService.enqueueDeliveries).toHaveBeenCalledWith([
+      { publicId: 'Deliv0000051', delayMs: 0 },
+      { publicId: 'Deliv0000052', delayMs: 0 },
+    ]);
   });
 
   it('claims only due PENDING events and re-locks the row under its claim token', async () => {
@@ -696,6 +781,119 @@ describe('NotificationDeliveryService - send-time visibility and retry window', 
     const payload = jest.mocked(webPushProvider.send).mock.calls[0]![1];
     expect(payload.kind).toBe('BATCH');
     expect(payload.body).toContain('2 ');
+  });
+
+  it('drops push items whose preference was disabled after fan-out and renders from survivors', async () => {
+    const { service, prisma, webPushProvider, notificationFindMany } =
+      createMocks();
+    notificationFindMany.mockResolvedValueOnce([
+      visibleNotification(1n, 'Notif0000001', null, { jobId: 7n }),
+      visibleNotification(2n, 'Notif0000002', null, { jobId: 8n }),
+    ]);
+    jest.mocked(prisma.notificationPreference.findMany).mockResolvedValueOnce([
+      {
+        scopeKey: 'JOB:7',
+        companyId: null,
+        jobId: 7n,
+        pushEnabled: false,
+        emailEnabled: null,
+      },
+    ] as never);
+    jest
+      .mocked(prisma.notificationDelivery.findUnique)
+      .mockResolvedValueOnce(
+        deliveryRecord('PUSH', [1n, 2n]) as unknown as null,
+      );
+
+    await service.processDelivery('Deliv0000001');
+
+    expect(prisma.notificationPreference.findMany).toHaveBeenCalledTimes(1);
+    const payload = jest.mocked(webPushProvider.send).mock.calls[0]![1];
+    expect(payload.kind).toBe('SINGLE');
+    expect(payload.notificationId).toBe('Notif0000002');
+  });
+
+  it('skips push without a provider call when every item is disabled', async () => {
+    const { service, prisma, webPushProvider, notificationFindMany } =
+      createMocks();
+    notificationFindMany.mockResolvedValueOnce([
+      visibleNotification(1n, 'Notif0000001', null, { companyId: 3n }),
+    ]);
+    jest.mocked(prisma.notificationPreference.findMany).mockResolvedValueOnce([
+      {
+        scopeKey: 'GLOBAL',
+        companyId: null,
+        jobId: null,
+        pushEnabled: false,
+        emailEnabled: null,
+      },
+    ] as never);
+    jest
+      .mocked(prisma.notificationDelivery.findUnique)
+      .mockResolvedValueOnce(deliveryRecord('PUSH', [1n]) as unknown as null);
+
+    await expect(service.processDelivery('Deliv0000001')).resolves.toBe(true);
+
+    expect(webPushProvider.send).not.toHaveBeenCalled();
+    expect(prisma.notificationDelivery.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'SKIPPED',
+          lastErrorCode: 'NOTIFICATION_PREFERENCE_DISABLED',
+        }),
+      }),
+    );
+  });
+
+  it('skips email without render or send when the preference is disabled', async () => {
+    const { service, prisma, emailService, notificationFindMany } =
+      createMocks();
+    notificationFindMany.mockResolvedValueOnce([
+      visibleNotification(1n, 'Notif0000001'),
+    ]);
+    jest.mocked(prisma.notificationPreference.findMany).mockResolvedValueOnce([
+      {
+        scopeKey: 'GLOBAL',
+        companyId: null,
+        jobId: null,
+        pushEnabled: null,
+        emailEnabled: false,
+      },
+    ] as never);
+    jest
+      .mocked(prisma.notificationDelivery.findUnique)
+      .mockResolvedValueOnce(deliveryRecord('EMAIL', [1n]) as unknown as null);
+
+    await expect(service.processDelivery('Deliv0000001')).resolves.toBe(true);
+
+    expect(emailService.send).not.toHaveBeenCalled();
+  });
+
+  it('permanently skips a push whose stored destination is rejected', async () => {
+    const { service, prisma, webPushProvider, notificationFindMany } =
+      createMocks();
+    notificationFindMany.mockResolvedValueOnce([
+      visibleNotification(1n, 'Notif0000001'),
+    ]);
+    jest
+      .mocked(webPushProvider.send)
+      .mockRejectedValueOnce(
+        new PushDeliveryError('PUSH_DESTINATION_INVALID', 'rejected', false),
+      );
+    jest
+      .mocked(prisma.notificationDelivery.findUnique)
+      .mockResolvedValueOnce(deliveryRecord('PUSH', [1n]) as unknown as null);
+
+    await expect(service.processDelivery('Deliv0000001')).resolves.toBe(true);
+
+    expect(prisma.notificationDelivery.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'SKIPPED',
+          lastErrorCode: 'PUSH_DESTINATION_INVALID',
+        }),
+      }),
+    );
   });
 
   it('skips push with NOTIFICATION_NOT_VISIBLE and no provider call when no item survives', async () => {

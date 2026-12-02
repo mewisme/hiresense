@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import type { Prisma } from '../../../generated/prisma/client';
+import { Prisma } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../infrastructure/database/prisma.service';
 
 import { jobLocationWhere } from '../../jobs/repositories/job-version-location.include';
@@ -113,7 +113,7 @@ export class CompaniesRepository {
         select: { jobs: { where: this.createPublicJobWhere(query.now) } },
       },
     };
-    if (query.minActiveJobs == null) {
+    if (!this.needsActiveJobCount(query)) {
       return db.company.findMany({
         where: this.createPublicCompanyWhere(query, true),
         include,
@@ -122,35 +122,38 @@ export class CompaniesRepository {
         take: query.take,
       });
     }
-    const all = await db.company.findMany({
-      where: this.createPublicCompanyWhere(query, true),
+    const ids = await db.$queryRaw<Array<{ id: bigint }>>(Prisma.sql`
+      SELECT c.id
+      FROM companies c
+      ${this.publicCompaniesWhereSql(query)}
+      ORDER BY c.name ASC, c.id ASC
+      LIMIT ${query.take ?? null}::bigint
+      OFFSET ${query.skip ?? 0}::bigint
+    `);
+    if (ids.length === 0) return [];
+    const rows = await db.company.findMany({
+      where: { id: { in: ids.map((row) => row.id) } },
       include,
-      orderBy: [{ name: 'asc' }, { id: 'asc' }],
     });
-    const filtered = all.filter(
-      (company) => company._count.jobs >= query.minActiveJobs!,
-    );
-    return filtered.slice(
-      query.skip ?? 0,
-      (query.skip ?? 0) + (query.take ?? filtered.length),
-    );
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    return ids.flatMap((row) => {
+      const company = byId.get(row.id);
+      return company ? [company] : [];
+    });
   }
 
   async countPublic(query: PublicCompaniesQuery, db: DbClient = this.prisma) {
-    if (query.minActiveJobs == null) {
+    if (!this.needsActiveJobCount(query)) {
       return db.company.count({
         where: this.createPublicCompanyWhere(query, true),
       });
     }
-    const rows = await db.company.findMany({
-      where: this.createPublicCompanyWhere(query, true),
-      select: {
-        _count: {
-          select: { jobs: { where: this.createPublicJobWhere(query.now) } },
-        },
-      },
-    });
-    return rows.filter((row) => row._count.jobs >= query.minActiveJobs!).length;
+    const rows = await db.$queryRaw<Array<{ count: bigint }>>(Prisma.sql`
+      SELECT COUNT(*)::bigint AS count
+      FROM companies c
+      ${this.publicCompaniesWhereSql(query)}
+    `);
+    return Number(rows[0]?.count ?? 0n);
   }
 
   findPublicByPublicId(
@@ -210,6 +213,56 @@ export class CompaniesRepository {
       where: { id },
       data: { ...input, updatedAt: new Date() },
     });
+  }
+
+  /** 0 or 1 is already implied by the "has an open job" requirement. */
+  private needsActiveJobCount(query: PublicCompaniesQuery): boolean {
+    return query.minActiveJobs != null && query.minActiveJobs >= 2;
+  }
+
+  private publicCompaniesWhereSql(query: PublicCompaniesQuery): Prisma.Sql {
+    const openJob = Prisma.sql`
+      j.status = 'PUBLISHED'
+      AND j.deleted_at IS NULL
+      AND jv.version_status = 'PUBLISHED'
+      AND jv.published_at IS NOT NULL
+      AND (jv.application_deadline IS NULL OR jv.application_deadline > ${query.now})`;
+    const conditions: Prisma.Sql[] = [
+      Prisma.sql`c.status = 'ACTIVE'`,
+      Prisma.sql`c.deleted_at IS NULL`,
+    ];
+    if (query.q) {
+      const pattern = `%${query.q.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+      conditions.push(
+        Prisma.sql`(c.name ILIKE ${pattern} OR c.description ILIKE ${pattern})`,
+      );
+    }
+    if (query.industryId && query.industryId.length > 0) {
+      conditions.push(Prisma.sql`EXISTS (
+        SELECT 1 FROM company_industries ci
+        JOIN industries i ON i.id = ci.industry_id AND i.is_active = TRUE
+        WHERE ci.company_id = c.id AND i.public_id IN (${Prisma.join(query.industryId)}))`);
+    }
+    if (query.sizeMin != null)
+      conditions.push(Prisma.sql`c.company_size_min >= ${query.sizeMin}`);
+    if (query.sizeMax != null)
+      conditions.push(Prisma.sql`c.company_size_max <= ${query.sizeMax}`);
+    if (query.locationId) {
+      conditions.push(Prisma.sql`EXISTS (
+        SELECT 1 FROM jobs j
+        JOIN job_versions jv ON jv.id = j.current_published_version_id AND jv.job_id = j.id
+        WHERE j.company_id = c.id AND ${openJob}
+          AND EXISTS (
+            SELECT 1 FROM job_version_locations jvl
+            JOIN locations l ON l.id = jvl.province_id OR l.id = jvl.ward_id
+            WHERE jvl.job_version_id = jv.id AND l.public_id = ${query.locationId}))`);
+    }
+    conditions.push(Prisma.sql`(
+      SELECT COUNT(*) FROM jobs j
+      JOIN job_versions jv ON jv.id = j.current_published_version_id AND jv.job_id = j.id
+      WHERE j.company_id = c.id AND ${openJob}
+    ) >= ${query.minActiveJobs ?? 0}`);
+    return Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`;
   }
 
   private createPublicCompanyWhere(

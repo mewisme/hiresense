@@ -17,10 +17,21 @@ import type {
   StoragePutInput,
 } from '../../storage.types';
 
+const DEMO_FIXTURE_BUCKET = 'demo';
+const DEMO_FIXTURE_OBJECT_KEY = 'fixtures/demo-cv.pdf';
+
+function isDemoFixtureLocator(reference: StorageObjectReference): boolean {
+  return (
+    reference.bucket === DEMO_FIXTURE_BUCKET &&
+    reference.objectKey === DEMO_FIXTURE_OBJECT_KEY
+  );
+}
+
 /**
  * Disk-backed provider for development and CI. Objects live under
  * `<storage.seed.dir>/<bucket>/<objectKey>`. Reads of keys that were never
- * written fall back to the demo fixture so seeded rows keep working.
+ * written fall back to the demo fixture only for the seeded demo CV locator
+ * (`demo` / `fixtures/demo-cv.pdf`); every other missing object is not found.
  */
 @Injectable()
 export class SeedStorageProvider implements StorageProvider {
@@ -140,6 +151,9 @@ export class SeedStorageProvider implements StorageProvider {
       };
     }
 
+    if (!isDemoFixtureLocator(reference)) {
+      throw new NotFoundException('Stored object not found');
+    }
     const filePath = this.resolveFixturePath();
     if (!fs.existsSync(filePath)) {
       throw new NotFoundException('Seed fixture file not found');
@@ -165,6 +179,10 @@ export class SeedStorageProvider implements StorageProvider {
       reference.bucket,
       reference.objectKey,
     );
-    return fs.existsSync(diskPath) || fs.existsSync(this.resolveFixturePath());
+    if (fs.existsSync(diskPath)) return true;
+    return (
+      isDemoFixtureLocator(reference) &&
+      fs.existsSync(this.resolveFixturePath())
+    );
   }
 }

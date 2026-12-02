@@ -39,6 +39,28 @@ describe('aiConfig', () => {
     expect(ai.ocr.remote.budgetRatio).toBe(0.6);
   });
 
+  it('bounds the stale-run window and the recommendation corpus size', () => {
+    setEnv({});
+    expect(aiConfig().ai).toMatchObject({
+      staleRunAfterMs: 300_000,
+      recommendationCorpusMaxJobs: 2000,
+    });
+    setEnv({
+      BACKEND_AI_STALE_RUN_AFTER_MS: '45000',
+      BACKEND_AI_RECOMMENDATION_CORPUS_MAX_JOBS: '500',
+    });
+    expect(aiConfig().ai).toMatchObject({
+      staleRunAfterMs: 45_000,
+      recommendationCorpusMaxJobs: 500,
+    });
+    setEnv({ BACKEND_AI_STALE_RUN_AFTER_MS: '29999' });
+    expect(() => aiConfig()).toThrow('BACKEND_AI_STALE_RUN_AFTER_MS');
+    setEnv({ BACKEND_AI_RECOMMENDATION_CORPUS_MAX_JOBS: '0' });
+    expect(() => aiConfig()).toThrow(
+      'BACKEND_AI_RECOMMENDATION_CORPUS_MAX_JOBS',
+    );
+  });
+
   it('lets per-capability endpoints override the shared endpoint and maps legacy names', () => {
     setEnv({
       BACKEND_AI_API_BASE_URL: 'https://shared.example/v1/',

@@ -6,6 +6,13 @@ export * from './recommendations.js';
 export * from './applications.js';
 export * from './cv-job-insights.js';
 export * from './notifications.js';
-export type { AppWorkspace } from './auth.js';
+export type {
+  AppWorkspace,
+  ChangePasswordRequest,
+  ForgotPasswordRequest,
+  ForgotPasswordResponse,
+  PasswordChangedResponse,
+  ResetPasswordRequest,
+} from './auth.js';
 export * from './realtime.js';
 export * from './job-personalization.js';

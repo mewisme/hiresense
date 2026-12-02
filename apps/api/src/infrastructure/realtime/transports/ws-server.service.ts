@@ -127,10 +127,22 @@ export class WsServerService implements OnModuleDestroy {
     const current = this.unauthByIp.get(ip) ?? 0;
     if (current >= MAX_UNAUTHENTICATED_PER_IP)
       return this.reject(socket, '429 Too Many Requests', 'unauth_limit');
-    this.unauthByIp.set(ip, current + 1);
-    wss.handleUpgrade(request, socket, head, (ws) =>
-      this.onConnection(ws, origin, ip),
-    );
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      // The slot is granted only once the upgrade has actually completed.
+      this.unauthByIp.set(ip, (this.unauthByIp.get(ip) ?? 0) + 1);
+      const unauth = { released: false };
+      try {
+        this.onConnection(ws, origin, ip, unauth);
+      } catch (error) {
+        this.releaseUnauth(ip, unauth);
+        this.sockets.delete(ws);
+        this.logger.warn({
+          event: 'realtime_connection_setup_failed',
+          reason: error instanceof Error ? error.name : 'unknown',
+        });
+        ws.terminate();
+      }
+    });
   }
 
   private releaseUnauth(ip: string, state: { released: boolean }): void {
@@ -141,10 +153,14 @@ export class WsServerService implements OnModuleDestroy {
     else this.unauthByIp.set(ip, next);
   }
 
-  private onConnection(ws: WebSocket, origin: string, ip: string): void {
+  private onConnection(
+    ws: WebSocket,
+    origin: string,
+    ip: string,
+    unauth: { released: boolean },
+  ): void {
     this.sockets.add(ws);
     const id = randomUUID();
-    const unauth = { released: false };
     let attached = false;
     let authenticating = false;
     let alive = true;

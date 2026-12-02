@@ -23,6 +23,23 @@ describe('MetricsService', () => {
     expect(output).not.toContain('job-123');
   });
 
+  it('exports event loop delay stats once the monitor is enabled', async () => {
+    const service = new MetricsService();
+    service.onModuleInit();
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const output = await service.render();
+      expect(output).toContain(
+        'hiresense_event_loop_delay_seconds{stat="p99"}',
+      );
+      expect(output).toContain(
+        'hiresense_event_loop_delay_seconds{stat="max"}',
+      );
+    } finally {
+      service.onModuleDestroy();
+    }
+  });
+
   it('uses only matched route templates and never raw request paths', () => {
     expect(
       resolveHttpMetricRoute({

@@ -1,10 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { PrismaService } from '../../infrastructure/database/prisma.service';
 import type { DomainRealtimePublisher } from '../../infrastructure/realtime/domain-realtime.publisher';
@@ -260,6 +255,28 @@ describe('NotificationsService - Permissions and Lifecycle', () => {
           },
         }),
       ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('rejects non-canonical push endpoints before any write', async () => {
+      const { service, tx } = createMocks();
+      for (const endpoint of [
+        'https://FCM.googleapis.com/fcm/send/abc',
+        'https://fcm.googleapis.com:443/fcm/send/abc',
+        'https://fcm.googleapis.com',
+        'https://fcm.googleapis.com/fcm/send/abc#frag',
+        'https://user:pw@fcm.googleapis.com/fcm/send/abc',
+      ]) {
+        await expect(
+          service.bindPushSubscription(100n, 50n, 'https://hiresense.life', {
+            origin: 'https://hiresense.life',
+            subscription: {
+              endpoint,
+              keys: { p256dh: validP256dh, auth: validAuth },
+            },
+          }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      }
+      expect(tx.webPushSubscription.create).not.toHaveBeenCalled();
     });
 
     it('accepts valid FCM push subscription and binds to current session', async () => {

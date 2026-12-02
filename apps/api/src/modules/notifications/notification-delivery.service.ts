@@ -7,7 +7,10 @@ import type {
   NotificationPushPayload,
   NotificationWorkspace,
 } from '@hiresense/types';
-import { Prisma } from '../../generated/prisma/client';
+import {
+  Prisma,
+  type WebPushSubscription,
+} from '../../generated/prisma/client';
 import { PrismaService } from '../../infrastructure/database/prisma.service';
 import { DomainRealtimePublisher } from '../../infrastructure/realtime/domain-realtime.publisher';
 import { resolveNotificationsConfig } from '../../config/notifications.config';
@@ -21,9 +24,23 @@ import { NotificationQueueService } from './notification-queue.service';
 import { renderNotificationEmail } from '../../infrastructure/email/email-renderer';
 import { PushDeliveryError, WebPushProvider } from './web-push.provider';
 import {
+  type NotificationPreferenceRow,
+  filterItemsByChannelPreference,
+  resolveChannelPreference,
+} from './notification-preference.policy';
+import {
   NOTIFICATION_MAX_ATTEMPTS,
   notificationRetryBackoffMs,
 } from './notification-retry.policy';
+
+interface PlannedDelivery {
+  recipientUserId: bigint;
+  workspace: string;
+  channel: 'EMAIL' | 'PUSH';
+  subscriptionId?: bigint;
+  deliveryKey: string;
+  notificationId: bigint;
+}
 
 @Injectable()
 export class NotificationDeliveryService {
@@ -108,31 +125,49 @@ export class NotificationDeliveryService {
 
         const config = resolveNotificationsConfig();
 
+        const activeNotifications = event.notifications.filter(
+          (notif) => notif.user.status === 'ACTIVE',
+        );
+        const userIds = [...new Set(activeNotifications.map((n) => n.userId))];
+        const workspaces = [
+          ...new Set(activeNotifications.map((n) => n.workspace)),
+        ];
+        // One query per event instead of one per recipient.
+        const preferences = new Map<string, NotificationPreferenceRow[]>();
+        const subscriptionsByUser = new Map<bigint, WebPushSubscription[]>();
+        if (userIds.length > 0) {
+          const rows = await tx.notificationPreference.findMany({
+            where: { userId: { in: userIds }, workspace: { in: workspaces } },
+          });
+          for (const row of rows) {
+            const key = `${row.userId}:${row.workspace}`;
+            const list = preferences.get(key);
+            if (list) list.push(row);
+            else preferences.set(key, [row]);
+          }
+          if (config.push.enabled) {
+            const subscriptions = await tx.webPushSubscription.findMany({
+              where: {
+                userId: { in: userIds },
+                revokedAt: null,
+                OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+              },
+            });
+            for (const sub of subscriptions) {
+              const list = subscriptionsByUser.get(sub.userId);
+              if (list) list.push(sub);
+              else subscriptionsByUser.set(sub.userId, [sub]);
+            }
+          }
+        }
+        const simpleDeliveries: PlannedDelivery[] = [];
+
         for (const notif of event.notifications) {
           if (notif.user.status !== 'ACTIVE') continue;
-          const prefs = await tx.notificationPreference.findMany({
-            where: { userId: notif.userId, workspace: notif.workspace },
-          });
-
-          // Inheritance: job > company > global > true
-          const jobPref = event.jobId
-            ? prefs.find((p) => p.jobId === event.jobId)
-            : null;
-          const companyPref = event.companyId
-            ? prefs.find((p) => p.companyId === event.companyId)
-            : null;
-          const globalPref = prefs.find((p) => p.scopeKey === 'GLOBAL');
-
-          const pushEnabled =
-            jobPref?.pushEnabled ??
-            companyPref?.pushEnabled ??
-            globalPref?.pushEnabled ??
-            true;
-          const emailEnabled =
-            jobPref?.emailEnabled ??
-            companyPref?.emailEnabled ??
-            globalPref?.emailEnabled ??
-            true;
+          const { pushEnabled, emailEnabled } = resolveChannelPreference(
+            preferences.get(`${notif.userId}:${notif.workspace}`) ?? [],
+            event,
+          );
 
           // 1. Email Delivery
           const isEligibleEmail = this.isEligibleForEmail(
@@ -141,29 +176,13 @@ export class NotificationDeliveryService {
             event.payload,
           );
           if (emailEnabled && config.email.enabled && isEligibleEmail) {
-            const deliveryKey = `email/${notif.publicId}`;
-            const existing = await tx.notificationDelivery.findUnique({
-              where: { deliveryKey },
-              select: { id: true },
+            simpleDeliveries.push({
+              recipientUserId: notif.userId,
+              workspace: notif.workspace,
+              channel: 'EMAIL',
+              deliveryKey: `email/${notif.publicId}`,
+              notificationId: notif.id,
             });
-            if (!existing) {
-              const delivery = await tx.notificationDelivery.create({
-                data: {
-                  recipientUserId: notif.userId,
-                  workspace: notif.workspace,
-                  channel: 'EMAIL',
-                  deliveryKey,
-                  status: 'PENDING',
-                  availableAt: now,
-                  items: { create: { notificationId: notif.id } },
-                },
-                select: { id: true, publicId: true },
-              });
-              createdDeliveries.push({
-                publicId: delivery.publicId,
-                delayMs: 0,
-              });
-            }
           }
 
           // 2. Web Push Delivery
@@ -172,13 +191,7 @@ export class NotificationDeliveryService {
             if (event.actorUserId && event.actorUserId === notif.userId)
               continue;
 
-            const subscriptions = await tx.webPushSubscription.findMany({
-              where: {
-                userId: notif.userId,
-                revokedAt: null,
-                OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-              },
-            });
+            const subscriptions = subscriptionsByUser.get(notif.userId) ?? [];
 
             for (const sub of subscriptions) {
               if (
@@ -272,34 +285,22 @@ export class NotificationDeliveryService {
                   });
                 }
               } else {
-                const deliveryKey = `push/${sub.publicId}/${event.type}/${notif.publicId}`;
-                const existing = await tx.notificationDelivery.findUnique({
-                  where: { deliveryKey },
-                  select: { id: true },
+                simpleDeliveries.push({
+                  recipientUserId: notif.userId,
+                  workspace: notif.workspace,
+                  channel: 'PUSH',
+                  subscriptionId: sub.id,
+                  deliveryKey: `push/${sub.publicId}/${event.type}/${notif.publicId}`,
+                  notificationId: notif.id,
                 });
-                if (!existing) {
-                  const delivery = await tx.notificationDelivery.create({
-                    data: {
-                      recipientUserId: notif.userId,
-                      workspace: notif.workspace,
-                      channel: 'PUSH',
-                      subscriptionId: sub.id,
-                      deliveryKey,
-                      status: 'PENDING',
-                      availableAt: now,
-                      items: { create: { notificationId: notif.id } },
-                    },
-                    select: { id: true, publicId: true },
-                  });
-                  createdDeliveries.push({
-                    publicId: delivery.publicId,
-                    delayMs: 0,
-                  });
-                }
               }
             }
           }
         }
+
+        createdDeliveries.push(
+          ...(await this.createPlannedDeliveries(tx, simpleDeliveries, now)),
+        );
 
         const finalized = await tx.notificationEvent.updateMany({
           where: { id: claimed.id, status: 'PROCESSING', claimToken },
@@ -322,11 +323,9 @@ export class NotificationDeliveryService {
       await this.realtime.notificationRecipientsChanged(claimed.id);
       await this.realtime.adminChanged('notification-operations');
 
-      for (const d of createdDeliveries) {
-        await this.queueService
-          .enqueueDelivery(d.publicId, d.delayMs)
-          .catch(() => undefined);
-      }
+      await this.queueService
+        .enqueueDeliveries(createdDeliveries)
+        .catch(() => undefined);
 
       return true;
     } catch (error: unknown) {
@@ -348,6 +347,51 @@ export class NotificationDeliveryService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Immediate (non-bucketed) deliveries in three statements regardless of
+   * recipient count. Runs under the event row lock, so the existence check
+   * cannot race another fanout of the same event; skipDuplicates still makes a
+   * re-run idempotent. Only newly inserted deliveries are returned for enqueue.
+   */
+  private async createPlannedDeliveries(
+    tx: Prisma.TransactionClient,
+    planned: PlannedDelivery[],
+    now: Date,
+  ): Promise<Array<{ publicId: string; delayMs: number }>> {
+    if (planned.length === 0) return [];
+    const existing = await tx.notificationDelivery.findMany({
+      where: { deliveryKey: { in: planned.map((p) => p.deliveryKey) } },
+      select: { deliveryKey: true },
+    });
+    const existingKeys = new Set(existing.map((row) => row.deliveryKey));
+    const fresh = planned.filter((p) => !existingKeys.has(p.deliveryKey));
+    if (fresh.length === 0) return [];
+
+    await tx.notificationDelivery.createMany({
+      data: fresh.map(({ notificationId: _notificationId, ...delivery }) => ({
+        ...delivery,
+        status: 'PENDING',
+        availableAt: now,
+      })),
+      skipDuplicates: true,
+    });
+    const created = await tx.notificationDelivery.findMany({
+      where: { deliveryKey: { in: fresh.map((p) => p.deliveryKey) } },
+      select: { id: true, publicId: true, deliveryKey: true },
+    });
+    const byKey = new Map(created.map((row) => [row.deliveryKey, row]));
+    await tx.notificationDeliveryItem.createMany({
+      data: fresh.flatMap((p) => {
+        const delivery = byKey.get(p.deliveryKey);
+        return delivery
+          ? [{ deliveryId: delivery.id, notificationId: p.notificationId }]
+          : [];
+      }),
+      skipDuplicates: true,
+    });
+    return created.map((row) => ({ publicId: row.publicId, delayMs: 0 }));
   }
 
   /** Token-fenced: a recovered owner's final state is never overwritten. */
@@ -521,10 +565,19 @@ export class NotificationDeliveryService {
           actor,
           delivery.items,
         );
-        const validItems = visibleItems.filter(
+        const currentItems = visibleItems.filter(
           (notif) =>
             notif.readAt === null &&
             this.policy.externalSourceCurrent(notif, now),
+        );
+        // Preferences may have been turned off after fan-out; honour them now
+        // and render count/target from the surviving items only.
+        const validItems = await filterItemsByChannelPreference(
+          this.prisma,
+          delivery.recipientUserId,
+          delivery.workspace,
+          currentItems,
+          'push',
         );
 
         if (validItems.length === 0) {
@@ -533,7 +586,9 @@ export class NotificationDeliveryService {
             claimToken,
             'SKIPPED',
             undefined,
-            'NOTIFICATION_NOT_VISIBLE',
+            currentItems.length === 0
+              ? 'NOTIFICATION_NOT_VISIBLE'
+              : 'NOTIFICATION_PREFERENCE_DISABLED',
           );
           return true;
         }
@@ -595,9 +650,17 @@ export class NotificationDeliveryService {
           actor,
           delivery.items,
         );
-        const firstItem = visibleItems.find((item) =>
+        const currentItems = visibleItems.filter((item) =>
           this.policy.externalSourceCurrent(item, now),
         );
+        const enabledItems = await filterItemsByChannelPreference(
+          this.prisma,
+          delivery.recipientUserId,
+          delivery.workspace,
+          currentItems,
+          'email',
+        );
+        const firstItem = enabledItems[0];
         if (!firstItem) {
           await this.finalizeDelivery(
             claimed.id,
@@ -653,6 +716,25 @@ export class NotificationDeliveryService {
           targetPath,
           baseUrl: publicBaseUrl,
         });
+
+        // Re-check right before the provider call: rendering awaited above.
+        const stillEnabled = await filterItemsByChannelPreference(
+          this.prisma,
+          delivery.recipientUserId,
+          delivery.workspace,
+          [firstItem],
+          'email',
+        );
+        if (stillEnabled.length === 0) {
+          await this.finalizeDelivery(
+            claimed.id,
+            claimToken,
+            'SKIPPED',
+            undefined,
+            'NOTIFICATION_PREFERENCE_DISABLED',
+          );
+          return true;
+        }
 
         const result = await this.emailService.send({
           to: delivery.recipient.email,
@@ -714,6 +796,20 @@ export class NotificationDeliveryService {
     attempts: number,
     error: unknown,
   ): Promise<boolean> {
+    if (
+      error instanceof PushDeliveryError &&
+      error.code === 'PUSH_DESTINATION_INVALID'
+    ) {
+      // Permanent: never retried, and the endpoint is not logged.
+      await this.finalizeDelivery(
+        deliveryId,
+        claimToken,
+        'SKIPPED',
+        undefined,
+        'PUSH_DESTINATION_INVALID',
+      );
+      return true;
+    }
     const isPushExpired =
       error instanceof PushDeliveryError &&
       error.code === 'PUSH_SUBSCRIPTION_EXPIRED';

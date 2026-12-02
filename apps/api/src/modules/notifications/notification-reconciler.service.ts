@@ -104,15 +104,13 @@ export class NotificationReconcilerService
         orderBy: [{ nextAttemptAt: 'asc' }, { id: 'asc' }],
       });
 
-      for (const event of dueEvents) {
-        await this.queue
-          .enqueueEvent(event.publicId)
-          .catch((error: unknown) => {
-            this.logger.warn(
-              `Failed to enqueue event ${event.publicId}: ${error instanceof Error ? error.message : error}`,
-            );
-          });
-      }
+      await this.queue
+        .enqueueEvents(dueEvents.map((event) => event.publicId))
+        .catch((error: unknown) => {
+          this.logger.warn(
+            `Failed to enqueue ${dueEvents.length} events: ${error instanceof Error ? error.message : error}`,
+          );
+        });
 
       // 3. Enqueue due deliveries (up to 200)
       const dueDeliveries = await this.prisma.notificationDelivery.findMany({
@@ -125,19 +123,18 @@ export class NotificationReconcilerService
         orderBy: [{ availableAt: 'asc' }, { id: 'asc' }],
       });
 
-      for (const delivery of dueDeliveries) {
-        const delayMs = Math.max(
-          0,
-          delivery.availableAt.getTime() - Date.now(),
-        );
-        await this.queue
-          .enqueueDelivery(delivery.publicId, delayMs)
-          .catch((error: unknown) => {
-            this.logger.warn(
-              `Failed to enqueue delivery ${delivery.publicId}: ${error instanceof Error ? error.message : error}`,
-            );
-          });
-      }
+      await this.queue
+        .enqueueDeliveries(
+          dueDeliveries.map((delivery) => ({
+            publicId: delivery.publicId,
+            delayMs: Math.max(0, delivery.availableAt.getTime() - Date.now()),
+          })),
+        )
+        .catch((error: unknown) => {
+          this.logger.warn(
+            `Failed to enqueue ${dueDeliveries.length} deliveries: ${error instanceof Error ? error.message : error}`,
+          );
+        });
     } catch (error: unknown) {
       this.logger.error(
         `Notification reconcile failed: ${error instanceof Error ? error.message : error}`,

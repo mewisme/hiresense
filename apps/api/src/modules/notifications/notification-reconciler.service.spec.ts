@@ -17,8 +17,11 @@ function createService() {
     notificationDelivery: { findMany: jest.fn(async () => dueDeliveries) },
   } as unknown as PrismaService;
   const queue = {
-    enqueueEvent: jest.fn(async (_id: string) => undefined),
-    enqueueDelivery: jest.fn(async (_id: string, _delay?: number) => undefined),
+    enqueueEvents: jest.fn(async (_ids: readonly string[]) => undefined),
+    enqueueDeliveries: jest.fn(
+      async (_items: ReadonlyArray<{ publicId: string; delayMs: number }>) =>
+        undefined,
+    ),
   };
   const realtime = {
     adminChanged: jest.fn(async (_stream: string) => undefined),
@@ -84,17 +87,19 @@ describe('NotificationReconcilerService stale claim recovery', () => {
 
     await service.reconcile();
 
-    expect(queue.enqueueEvent).toHaveBeenCalledWith('Event00000001');
-    expect(queue.enqueueDelivery).toHaveBeenCalledWith('Deliv0000001', 0);
+    expect(queue.enqueueEvents).toHaveBeenCalledWith(['Event00000001']);
+    expect(queue.enqueueDeliveries).toHaveBeenCalledWith([
+      { publicId: 'Deliv0000001', delayMs: 0 },
+    ]);
   });
 
-  it('keeps reconciling remaining items when one enqueue fails', async () => {
+  it('keeps enqueueing deliveries when the event batch fails', async () => {
     const { service, queue } = createService();
-    queue.enqueueEvent.mockRejectedValueOnce(new Error('valkey unavailable'));
+    queue.enqueueEvents.mockRejectedValueOnce(new Error('valkey unavailable'));
 
     await service.reconcile();
 
-    expect(queue.enqueueDelivery).toHaveBeenCalledTimes(1);
+    expect(queue.enqueueDeliveries).toHaveBeenCalledTimes(1);
   });
 
   it('hints the operations stream only when stale claims were actually reset', async () => {

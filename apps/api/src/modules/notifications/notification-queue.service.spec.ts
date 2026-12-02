@@ -9,6 +9,11 @@ import {
 } from './notification-queue.service';
 
 type JobState = 'waiting' | 'active' | 'delayed' | 'completed' | 'failed';
+type Bulk = Array<{
+  name: string;
+  data: NotificationJobPayload;
+  opts: Record<string, unknown>;
+}>;
 
 function createService() {
   const getJob = jest.fn(
@@ -17,8 +22,8 @@ function createService() {
     ): Promise<Job<NotificationJobPayload, void, string> | undefined> =>
       undefined,
   );
-  const add = jest.fn(async (..._args: unknown[]) => undefined);
-  const queue = { getJob, add } as unknown as Queue<
+  const addBulk = jest.fn(async (_jobs: Bulk) => []);
+  const queue = { getJob, addBulk } as unknown as Queue<
     NotificationJobPayload,
     void,
     string
@@ -27,7 +32,7 @@ function createService() {
     NotificationQueueService.prototype,
   ) as NotificationQueueService;
   Object.assign(service, { queue });
-  return { service, getJob, add };
+  return { service, getJob, addBulk };
 }
 
 function existingJob(state: JobState) {
@@ -40,39 +45,55 @@ function existingJob(state: JobState) {
 }
 
 describe('NotificationQueueService', () => {
-  it('adds a new event job with its fixed id and bounded failure retention', async () => {
-    const { service, getJob, add } = createService();
+  it('adds new event jobs in one bulk call with fixed ids and bounded failure retention', async () => {
+    const { service, getJob, addBulk } = createService();
 
-    await service.enqueueEvent('Event00000001');
+    await service.enqueueEvents(['Event00000001', 'Event00000002']);
 
     expect(getJob).toHaveBeenCalledWith(
       `${NOTIFICATION_EVENT_JOB}__Event00000001`,
     );
-    expect(add).toHaveBeenCalledWith(
-      NOTIFICATION_EVENT_JOB,
-      { version: 1, id: 'Event00000001' },
-      expect.objectContaining({
-        jobId: `${NOTIFICATION_EVENT_JOB}__Event00000001`,
-        removeOnFail: NOTIFICATION_FAILED_JOB_RETENTION,
-      }),
-    );
+    expect(addBulk).toHaveBeenCalledTimes(1);
+    expect(addBulk.mock.calls[0]![0]).toEqual([
+      {
+        name: NOTIFICATION_EVENT_JOB,
+        data: { version: 1, id: 'Event00000001' },
+        opts: expect.objectContaining({
+          jobId: `${NOTIFICATION_EVENT_JOB}__Event00000001`,
+          removeOnFail: NOTIFICATION_FAILED_JOB_RETENTION,
+        }),
+      },
+      expect.objectContaining({ data: { version: 1, id: 'Event00000002' } }),
+    ]);
     expect(NOTIFICATION_FAILED_JOB_RETENTION).toEqual({
       age: 604800,
       count: 5000,
     });
   });
 
+  it('does not touch the queue for an empty batch', async () => {
+    const { service, getJob, addBulk } = createService();
+
+    await service.enqueueEvents([]);
+    await service.enqueueDeliveries([]);
+
+    expect(getJob).not.toHaveBeenCalled();
+    expect(addBulk).not.toHaveBeenCalled();
+  });
+
   it.each(['waiting', 'active', 'delayed'] as const)(
     'reuses a %s job instead of enqueueing a duplicate',
     async (state) => {
-      const { service, getJob, add } = createService();
+      const { service, getJob, addBulk } = createService();
       const { job, remove } = existingJob(state);
       getJob.mockResolvedValue(job);
 
-      await service.enqueueEvent('Event00000001');
-      await service.enqueueDelivery('Deliv0000001', 5_000);
+      await service.enqueueEvents(['Event00000001']);
+      await service.enqueueDeliveries([
+        { publicId: 'Deliv0000001', delayMs: 5_000 },
+      ]);
 
-      expect(add).not.toHaveBeenCalled();
+      expect(addBulk).not.toHaveBeenCalled();
       expect(remove).not.toHaveBeenCalled();
     },
   );
@@ -80,53 +101,69 @@ describe('NotificationQueueService', () => {
   it.each(['failed', 'completed'] as const)(
     'removes a retained %s event job and adds a replacement',
     async (state) => {
-      const { service, getJob, add } = createService();
+      const { service, getJob, addBulk } = createService();
       const { job, remove } = existingJob(state);
       getJob.mockResolvedValue(job);
 
-      await service.enqueueEvent('Event00000001');
+      await service.enqueueEvents(['Event00000001']);
 
       expect(remove).toHaveBeenCalledTimes(1);
-      expect(add).toHaveBeenCalledTimes(1);
+      expect(addBulk).toHaveBeenCalledTimes(1);
       expect(remove.mock.invocationCallOrder[0]!).toBeLessThan(
-        add.mock.invocationCallOrder[0]!,
+        addBulk.mock.invocationCallOrder[0]!,
       );
     },
   );
 
   it('replaces a retained failed delivery job and keeps the requested delay', async () => {
-    const { service, getJob, add } = createService();
+    const { service, getJob, addBulk } = createService();
     const { job, remove } = existingJob('failed');
     getJob.mockResolvedValue(job);
 
-    await service.enqueueDelivery('Deliv0000001', 45_000);
+    await service.enqueueDeliveries([
+      { publicId: 'Deliv0000001', delayMs: 45_000 },
+    ]);
 
     expect(remove).toHaveBeenCalledTimes(1);
-    expect(add).toHaveBeenCalledWith(
-      NOTIFICATION_DELIVERY_JOB,
-      { version: 1, id: 'Deliv0000001' },
-      expect.objectContaining({
-        jobId: `${NOTIFICATION_DELIVERY_JOB}__Deliv0000001`,
-        delay: 45_000,
-        removeOnFail: NOTIFICATION_FAILED_JOB_RETENTION,
-      }),
-    );
+    expect(addBulk.mock.calls[0]![0]).toEqual([
+      {
+        name: NOTIFICATION_DELIVERY_JOB,
+        data: { version: 1, id: 'Deliv0000001' },
+        opts: expect.objectContaining({
+          jobId: `${NOTIFICATION_DELIVERY_JOB}__Deliv0000001`,
+          delay: 45_000,
+          removeOnFail: NOTIFICATION_FAILED_JOB_RETENTION,
+        }),
+      },
+    ]);
   });
 
   it('omits the delay option for immediately due deliveries', async () => {
-    const { service, add } = createService();
+    const { service, addBulk } = createService();
 
-    await service.enqueueDelivery('Deliv0000001');
+    await service.enqueueDeliveries([{ publicId: 'Deliv0000001', delayMs: 0 }]);
 
-    const options = add.mock.calls[0]![2];
-    expect(options).not.toHaveProperty('delay');
+    expect(addBulk.mock.calls[0]![0][0]!.opts).not.toHaveProperty('delay');
+  });
+
+  it('still adds the other jobs when one cannot be prepared, then reports the failure', async () => {
+    const { service, getJob, addBulk } = createService();
+    getJob.mockRejectedValueOnce(new Error('valkey hiccup'));
+
+    await expect(
+      service.enqueueEvents(['Event00000001', 'Event00000002']),
+    ).rejects.toThrow('valkey hiccup');
+
+    expect(addBulk.mock.calls[0]![0].map((job) => job.data.id)).toEqual([
+      'Event00000002',
+    ]);
   });
 
   it('propagates queue failures rather than reporting a successful enqueue', async () => {
-    const { service, add } = createService();
-    add.mockRejectedValueOnce(new Error('valkey unavailable'));
+    const { service, addBulk } = createService();
+    addBulk.mockRejectedValueOnce(new Error('valkey unavailable'));
 
-    await expect(service.enqueueEvent('Event00000001')).rejects.toThrow(
+    await expect(service.enqueueEvents(['Event00000001'])).rejects.toThrow(
       'valkey unavailable',
     );
   });

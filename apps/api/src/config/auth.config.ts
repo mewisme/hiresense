@@ -34,6 +34,8 @@ export function resolveAuthConfig(
       refreshTokenTtl:
         environment.API_AUTH_JWT_REFRESH_TTL ??
         (environment.NODE_ENV === 'production' ? '30d' : '365d'),
+      // Absolute cap from sign-in, however often the refresh token rotates.
+      sessionMaxAge: environment.API_AUTH_SESSION_MAX_AGE ?? '30d',
     },
   };
 }

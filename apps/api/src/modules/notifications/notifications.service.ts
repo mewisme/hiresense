@@ -7,7 +7,6 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
-import { isIP } from 'node:net';
 import type {
   NotificationGlobalPreferences,
   NotificationItem,
@@ -33,27 +32,16 @@ import type {
   UpdateNotificationPreferencesDto,
 } from './dto/notification-api.dto';
 import type { CreatePushSubscriptionDto } from './dto/push-subscription.dto';
+import { checkPushEndpoint } from './push-endpoint.util';
 
-const ALLOWED_PUSH_HOSTS: Record<string, true> = {
-  'fcm.googleapis.com': true,
-  'updates.push.services.mozilla.com': true,
-  'web.push.apple.com': true,
-};
-
-function isAllowedPushHost(hostname: string): boolean {
-  if (
-    isIP(hostname) ||
-    hostname.startsWith('[') ||
-    hostname.includes('localhost')
-  )
-    return false;
-  const lower = hostname.toLowerCase();
-  return (
-    Boolean(ALLOWED_PUSH_HOSTS[lower]) ||
-    lower === 'notify.windows.com' ||
-    lower.endsWith('.notify.windows.com')
-  );
-}
+const PUSH_ENDPOINT_REJECTIONS = {
+  malformed: 'Invalid push subscription endpoint',
+  protocol: 'Push endpoint must use HTTPS',
+  port: 'Push endpoint must use standard port 443',
+  credentials: 'Push endpoint credentials and fragments are forbidden',
+  host: 'Push service host is not permitted',
+  not_canonical: 'Push endpoint must be a canonical URL',
+} as const;
 
 function base64UrlLength(value: string, expectedBytes: number): boolean {
   try {
@@ -471,27 +459,16 @@ export class NotificationsService {
       throw new ForbiddenException('Origin mismatch');
     }
 
-    let url: URL;
-    try {
-      url = new URL(dto.subscription.endpoint);
-    } catch {
-      throw new BadRequestException('Invalid push subscription endpoint');
-    }
-
-    if (url.protocol !== 'https:') {
-      throw new BadRequestException('Push endpoint must use HTTPS');
-    }
-    if (url.port && url.port !== '443') {
-      throw new BadRequestException('Push endpoint must use standard port 443');
-    }
-    if (url.username || url.password || url.hash) {
+    const endpointCheck = checkPushEndpoint(dto.subscription.endpoint, {
+      requireCanonical: true,
+    });
+    if (!endpointCheck.valid) {
       throw new BadRequestException(
-        'Push endpoint credentials and fragments are forbidden',
+        PUSH_ENDPOINT_REJECTIONS[endpointCheck.reason],
       );
     }
-    if (!isAllowedPushHost(url.hostname)) {
-      throw new BadRequestException('Push service host is not permitted');
-    }
+    // Canonical by construction: equal to its serialized URL.
+    const endpoint = endpointCheck.endpoint;
     if (!base64UrlLength(dto.subscription.keys.p256dh, 65)) {
       throw new BadRequestException(
         'p256dh key must decode to exactly 65 bytes',
@@ -503,9 +480,7 @@ export class NotificationsService {
       );
     }
 
-    const endpointHash = createHash('sha256')
-      .update(dto.subscription.endpoint)
-      .digest('hex');
+    const endpointHash = createHash('sha256').update(endpoint).digest('hex');
     const expiresAt = dto.subscription.expirationTime
       ? new Date(dto.subscription.expirationTime)
       : null;
@@ -575,7 +550,7 @@ export class NotificationsService {
           userId,
           sessionId,
           origin: dto.origin,
-          endpoint: dto.subscription.endpoint,
+          endpoint,
           endpointHash,
           p256dh: dto.subscription.keys.p256dh,
           auth: dto.subscription.keys.auth,

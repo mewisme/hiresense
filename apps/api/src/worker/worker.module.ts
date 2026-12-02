@@ -15,6 +15,7 @@ import { MetricsModule } from '../infrastructure/metrics/metrics.module';
 import { QueueModule } from '../infrastructure/queue/queue.module';
 import { RealtimeCoreModule } from '../infrastructure/realtime/realtime-core.module';
 import { EmailModule } from '../infrastructure/email/email.module';
+import { FilesModule } from '../modules/files/files.module';
 import { NotificationsCoreModule } from '../modules/notifications/notifications.module';
 import { JobPersonalizationMaintenanceModule } from '../modules/job-personalization/job-personalization.module';
 import { JobsCoreModule } from '../modules/jobs/jobs.module';
@@ -28,6 +29,7 @@ import {
   AiRunRecoveryRepositoryModule,
 } from '../modules/ai-run-recovery/ai-run-recovery.module';
 import { AiJobProcessor } from './ai-job.processor';
+import { DataRetentionService } from './data-retention.service';
 import { QueueMetricsService } from './queue-metrics.service';
 import { QueueReconcilerService } from './queue-reconciler.service';
 import { NotificationProcessor } from './notification.processor';
@@ -69,6 +71,7 @@ import { NotificationReconcilerService } from '../modules/notifications/notifica
     QueueModule,
     EmailModule,
     NotificationsCoreModule,
+    FilesModule,
     ResumeParsingCoreModule,
     ResumeProfileSweeperModule,
     JobPersonalizationMaintenanceModule,
@@ -86,6 +89,7 @@ import { NotificationReconcilerService } from '../modules/notifications/notifica
     QueueMetricsService,
     NotificationProcessor,
     NotificationReconcilerService,
+    DataRetentionService,
   ],
 })
 export class WorkerModule {}

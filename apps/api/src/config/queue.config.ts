@@ -93,6 +93,12 @@ export function resolveQueueConfig(env: NodeJS.ProcessEnv = process.env) {
       ? parseBoolean(env.BACKEND_VALKEY_TLS, 'BACKEND_VALKEY_TLS', false)
       : undefined;
 
+  if (isTlsExplicit === false && parsedFromUrl?.tls) {
+    throw new Error(
+      'BACKEND_VALKEY_TLS=false contradicts the TLS scheme of BACKEND_VALKEY_URL (rediss/valkeys or tls/ssl=true); leave BACKEND_VALKEY_TLS empty or set it to true',
+    );
+  }
+
   const tls = isTlsExplicit ?? parsedFromUrl?.tls ?? false;
 
   const explicitPort = env.BACKEND_VALKEY_PORT;
@@ -185,6 +191,20 @@ export function resolveQueueConfig(env: NodeJS.ProcessEnv = process.env) {
     prefix: env.BACKEND_QUEUE_PREFIX ?? 'hiresense',
     maxAttempts: Number(env.BACKEND_QUEUE_MAX_ATTEMPTS ?? 4),
     backoffMs: Number(env.BACKEND_QUEUE_BACKOFF_MS ?? 2000),
+    lockDurationMs: boundedInt(
+      'BACKEND_QUEUE_LOCK_DURATION_MS',
+      env.BACKEND_QUEUE_LOCK_DURATION_MS,
+      30_000,
+      5_000,
+      3_600_000,
+    ),
+    stalledIntervalMs: boundedInt(
+      'BACKEND_QUEUE_STALLED_INTERVAL_MS',
+      env.BACKEND_QUEUE_STALLED_INTERVAL_MS,
+      30_000,
+      5_000,
+      3_600_000,
+    ),
     workerConcurrency: Number(env.WORKER_QUEUE_CONCURRENCY ?? 2),
     reconcileIntervalMs: Number(
       env.WORKER_QUEUE_RECONCILE_INTERVAL_MS ?? 30000,

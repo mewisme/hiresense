@@ -6,9 +6,7 @@ import {
   IsInt,
   IsISO8601,
   IsOptional,
-  IsString,
   Max,
-  MaxLength,
   Min,
 } from 'class-validator';
 import { IsPublicId } from '../../../common/validation/is-public-id.validator';

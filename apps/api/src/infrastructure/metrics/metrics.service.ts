@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Counter, Gauge, Histogram, Registry } from '@prometheus-io/client';
 import type { Request } from 'express';
+import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
 
 const HTTP_LABELS = ['method', 'route', 'status_code'] as const;
 const EXTERNAL_PROVIDER_FAILURE_LABELS = [
@@ -25,8 +26,11 @@ export interface HttpRequestMetric {
 }
 
 @Injectable()
-export class MetricsService {
+export class MetricsService implements OnModuleInit, OnModuleDestroy {
   private readonly registry = new Registry();
+  private readonly eventLoopDelay: IntervalHistogram = monitorEventLoopDelay({
+    resolution: 20,
+  });
   private readonly httpRequests = new Counter({
     name: 'hiresense_api_http_requests_total',
     help: 'Total completed API HTTP requests.',
@@ -118,6 +122,12 @@ export class MetricsService {
     labelNames: ['run_type'],
     registers: [this.registry],
   });
+  private readonly retentionDeleted = new Counter({
+    name: 'hiresense_retention_deleted_total',
+    help: 'Rows (or stored objects) purged by the data retention job.',
+    labelNames: ['target'] as const,
+    registers: [this.registry],
+  });
   private readonly databaseQueryDuration = new Histogram({
     name: 'hiresense_api_database_query_duration_seconds',
     help: 'Latency of explicitly instrumented heavy PostgreSQL query paths.',
@@ -127,6 +137,37 @@ export class MetricsService {
     ],
     registers: [this.registry],
   });
+
+  private readonly eventLoopDelayGauge = new Gauge({
+    name: 'hiresense_event_loop_delay_seconds',
+    help: 'Event loop delay since the previous scrape (mean, p50, p99, max).',
+    labelNames: ['stat'] as const,
+    registers: [this.registry],
+    collect: () => {
+      const h = this.eventLoopDelay;
+      if (h.count === 0) return;
+      const toSeconds = (ns: number) => (Number.isFinite(ns) ? ns / 1e9 : 0);
+      this.eventLoopDelayGauge.set({ stat: 'mean' }, toSeconds(h.mean));
+      this.eventLoopDelayGauge.set(
+        { stat: 'p50' },
+        toSeconds(h.percentile(50)),
+      );
+      this.eventLoopDelayGauge.set(
+        { stat: 'p99' },
+        toSeconds(h.percentile(99)),
+      );
+      this.eventLoopDelayGauge.set({ stat: 'max' }, toSeconds(h.max));
+      h.reset();
+    },
+  });
+
+  onModuleInit() {
+    this.eventLoopDelay.enable();
+  }
+
+  onModuleDestroy() {
+    this.eventLoopDelay.disable();
+  }
 
   observeHttpRequest(metric: HttpRequestMetric) {
     const labels = {
@@ -181,6 +222,10 @@ export class MetricsService {
     if (count > 0) {
       this.aiRunRecoveries.inc({ run_type: runType, outcome }, count);
     }
+  }
+
+  observeRetentionDeleted(target: string, count: number) {
+    if (count > 0) this.retentionDeleted.inc({ target }, count);
   }
 
   setGaveUpRuns(runType: string, count: number) {

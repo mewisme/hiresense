@@ -35,6 +35,24 @@ export type InterviewCalendarRecord = Prisma.InterviewGetPayload<{
 
 export const INTERVIEW_CALENDAR_LIMIT = 500;
 
+/**
+ * A SCHEDULED interview that has not started although its application is
+ * closed: legacy data from before closure cancelled interviews. Hidden from
+ * calendars; started, ended and cancelled interviews stay visible.
+ */
+function closedUncancelledFuture(now: Date): Prisma.InterviewWhereInput {
+  return {
+    status: 'SCHEDULED',
+    startsAt: { gt: now },
+    application: {
+      OR: [
+        { withdrawnAt: { not: null } },
+        { currentStage: { isTerminal: true } },
+      ],
+    },
+  };
+}
+
 @Injectable()
 export class InterviewsRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -85,6 +103,7 @@ export class InterviewsRepository {
         startsAt: { lt: to },
         endsAt: { gt: from },
         application: { job: { companyId } },
+        NOT: closedUncancelledFuture(new Date()),
       },
       include: interviewCalendarInclude,
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
@@ -103,6 +122,7 @@ export class InterviewsRepository {
         startsAt: { lt: to },
         endsAt: { gt: from },
         application: { candidateProfile: { userId } },
+        NOT: closedUncancelledFuture(new Date()),
       },
       include: interviewCalendarInclude,
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
@@ -217,6 +237,12 @@ export class InterviewsRepository {
       where: {
         interviewerUserId,
         status: 'SCHEDULED',
+        // A closed application never blocks the interviewer, even when legacy
+        // data still holds an uncancelled future interview.
+        application: {
+          withdrawnAt: null,
+          currentStage: { isTerminal: false },
+        },
         startsAt: { lt: endsAt },
         endsAt: { gt: startsAt },
         ...(excludeInterviewId ? { id: { not: excludeInterviewId } } : {}),
@@ -346,6 +372,64 @@ export class InterviewsRepository {
         updatedAt: cancelledAt,
       },
     });
+  }
+
+  /**
+   * Cancels every still-future SCHEDULED interview of an application that is
+   * being closed (withdrawn or moved to a terminal stage). The caller holds the
+   * application lock; interviews are locked and cancelled in ascending id order
+   * (application -> interview, like every other writer). Interviews that
+   * already started, ended or were cancelled are left untouched and no history
+   * is deleted. Reuses `cancel`/`createEvent`, so each cancellation leaves the
+   * same CANCELLED event a manual cancel would.
+   */
+  async cancelFutureScheduledForApplication(
+    applicationId: bigint,
+    actorUserId: bigint,
+    cancelledAt: Date,
+    db: Prisma.TransactionClient,
+  ): Promise<
+    Array<{
+      interviewId: bigint;
+      scheduleRevision: number;
+      eventPublicId: string;
+    }>
+  > {
+    const rows = await db.$queryRaw<
+      Array<{ id: bigint; scheduleRevision: number }>
+    >(Prisma.sql`
+      SELECT id, schedule_revision AS "scheduleRevision"
+      FROM interviews
+      WHERE application_id = ${applicationId}
+        AND status = 'SCHEDULED'
+        AND starts_at > ${cancelledAt}
+      ORDER BY id
+      FOR UPDATE
+    `);
+    const cancelled: Array<{
+      interviewId: bigint;
+      scheduleRevision: number;
+      eventPublicId: string;
+    }> = [];
+    for (const row of rows) {
+      await this.cancel(row.id, cancelledAt, db);
+      const event = await this.createEvent(
+        {
+          interviewId: row.id,
+          actorUserId,
+          eventType: 'CANCELLED',
+          scheduleRevision: row.scheduleRevision,
+          note: null,
+        },
+        db,
+      );
+      cancelled.push({
+        interviewId: row.id,
+        scheduleRevision: row.scheduleRevision,
+        eventPublicId: event.publicId,
+      });
+    }
+    return cancelled;
   }
 
   createEvent(

@@ -27,6 +27,7 @@ import { toRecruiterApplicationListItemResponse } from '../../src/modules/applic
 import { ApplicationMatchRunsRepository } from '../../src/modules/matching/repositories/application-match-runs.repository';
 import { MATCHING_HYBRID_PIPELINE_CODE } from '../../src/modules/matching/constants/matching.constants';
 import { UsersRepository } from '../../src/modules/users/repositories/users.repository';
+import { ResumeParseRunsRepository } from '../../src/modules/resume-parsing/repositories/resume-parse-runs.repository';
 import {
   createCoreFeatureFixture,
   disposeCoreFeatureFixture,
@@ -161,12 +162,19 @@ async function apply(
   candidateIndex: number,
   versionId: bigint,
 ) {
+  // The snapshot pin is the newest succeeded parse of the submitted version.
+  const parse = await prisma.resumeParseRun.findFirst({
+    where: { resumeVersionId: versionId, status: 'SUCCEEDED' },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { id: true },
+  });
   return prisma.application.create({
     data: {
       jobId: fixture.job.id,
       jobVersionId: fixture.jobVersion.id,
       candidateProfileId: fixture.candidates[candidateIndex]!.profile!.id,
       resumeVersionId: versionId,
+      resumeParseRunId: parse?.id ?? null,
       currentStageId: fixture.appliedStageId,
     },
   });
@@ -268,9 +276,9 @@ describe('Core feature stability against disposable PostgreSQL', () => {
         },
       });
       const auth = createAuth(prisma).service;
-      await expect(auth.verifyEmail(rawToken)).rejects.toThrow(
-        'invalid or expired',
-      );
+      await expect(
+        auth.verifyEmail(rawToken, 'Fresh-password-123'),
+      ).rejects.toThrow('invalid or expired');
       await expect(
         auth.login(
           { email: user.email, password: fixture.candidates[0].password },
@@ -303,12 +311,15 @@ describe('Core feature stability against disposable PostgreSQL', () => {
         expiresAt: new Date(Date.now() + 60_000),
       },
     });
+    const newPassword = 'Fresh-password-123';
     const auth = createAuth(prisma).service;
-    expect(await auth.verifyEmail(rawToken)).toEqual({ verified: true });
+    expect(await auth.verifyEmail(rawToken, newPassword)).toEqual({
+      verified: true,
+    });
     expect(
       (
         await auth.login(
-          { email: candidate.user.email, password: candidate.password },
+          { email: candidate.user.email, password: newPassword },
           {},
         )
       ).accessToken,
@@ -317,7 +328,9 @@ describe('Core feature stability against disposable PostgreSQL', () => {
       where: { id: candidate.user.id },
       data: { status: 'DISABLED' },
     });
-    expect(await auth.verifyEmail(rawToken)).toEqual({ verified: true });
+    await expect(auth.verifyEmail(rawToken, newPassword)).rejects.toThrow(
+      'invalid or expired',
+    );
     expect(
       (
         await prisma.user.findUniqueOrThrow({
@@ -654,6 +667,98 @@ describe('Core feature stability against disposable PostgreSQL', () => {
         })
       ).currentMatchRunId,
     ).toBe(newRun.id);
+  });
+
+  it('audit: fenced workload and pinned snapshot', async () => {
+    const source = await setup();
+    const current = async () =>
+      (
+        await prisma.application.findUniqueOrThrow({
+          where: { id: source.application.id },
+        })
+      ).currentMatchRunId;
+
+    // The run for the pinned snapshot becomes current although a newer parse
+    // of the same CV exists.
+    const run = await pending(source);
+    const owner = (await runs.claim(run.publicId))!;
+    await prisma.resumeParseRun.create({
+      data: {
+        resumeVersionId: source.version.id,
+        pipelineVersionId: source.parse.pipelineVersionId,
+        status: 'SUCCEEDED',
+        createdAt: new Date(Date.now() + 1000),
+      },
+    });
+    expect(
+      await runs.persistSucceeded(run.id, owner.claimToken, result, {
+        makeCurrent: true,
+      }),
+    ).toBe(true);
+    expect(await current()).toBe(run.id);
+
+    // A missing pointer is repaired from the existing SUCCEEDED run without
+    // rewriting history.
+    await prisma.application.update({
+      where: { id: source.application.id },
+      data: { currentMatchRunId: null },
+    });
+    expect(await runs.repairCurrent(source.application.id)).toBe(true);
+    expect(await current()).toBe(run.id);
+    expect(
+      (
+        await prisma.applicationMatchRun.findUniqueOrThrow({
+          where: { id: run.id },
+        })
+      ).status,
+    ).toBe('SUCCEEDED');
+
+    // Withdrawn applications are never repaired.
+    await prisma.application.update({
+      where: { id: source.application.id },
+      data: { currentMatchRunId: null, withdrawnAt: new Date() },
+    });
+    expect(await runs.repairCurrent(source.application.id)).toBe(false);
+    expect(await current()).toBeNull();
+
+    // Parse runs fence a stale owner exactly like match runs.
+    const parseRuns = new ResumeParseRunsRepository(prisma);
+    const queued = await prisma.resumeParseRun.create({
+      data: {
+        resumeVersionId: source.version.id,
+        pipelineVersionId: source.parse.pipelineVersionId,
+        status: 'PENDING',
+      },
+    });
+    const first = (await parseRuns.claim(queued.publicId))!;
+    expect(await parseRuns.claim(queued.publicId)).toBeNull();
+    await prisma.resumeParseRun.update({
+      where: { id: queued.id },
+      data: { heartbeatAt: new Date(0) },
+    });
+    expect(
+      await parseRuns.resetStaleProcessingToPending(
+        new Date(Date.now() - 30_000),
+      ),
+    ).toContain(queued.publicId);
+    const second = (await parseRuns.claim(queued.publicId))!;
+    expect(second.claimToken).not.toBe(first.claimToken);
+    expect(await parseRuns.heartbeat(queued.id, first.claimToken)).toBe(false);
+    expect(
+      await prisma.$transaction((tx) =>
+        parseRuns.lockClaim(queued.id, first.claimToken, tx),
+      ),
+    ).toBe(false);
+    expect(
+      await parseRuns.markSucceeded(queued.id, first.claimToken, {
+        rawText: 'old',
+      }),
+    ).toBe(false);
+    expect(
+      await parseRuns.markSucceeded(queued.id, second.claimToken, {
+        rawText: 'new',
+      }),
+    ).toBe(true);
   });
 
   it('serializes concurrent avatar swaps on the user row and returns the actual displaced pointer', async () => {

@@ -95,6 +95,22 @@ export class QueueReconcilerService implements OnModuleInit, OnModuleDestroy {
         await this.runRealtime.runChanged('CV_JOB_ASSESSMENT', id);
       let initialMatchRuns = 0;
       try {
+        const repaired =
+          await this.applicationMatching.repairCurrentMatchRuns(200);
+        if (repaired > 0)
+          this.logger.log({
+            event: 'queue_match_pointer_repaired',
+            repaired,
+            message: 'Repaired current match pointers from existing runs',
+          });
+      } catch (error) {
+        this.logger.error({
+          event: 'queue_match_pointer_repair_failed',
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+          message: 'Match pointer repair failed; other recovery continues',
+        });
+      }
+      try {
         initialMatchRuns =
           await this.applicationMatching.enqueueMissingHybridRuns(200);
       } catch (error) {

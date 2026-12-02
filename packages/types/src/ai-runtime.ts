@@ -9,6 +9,8 @@ export type AiRunStatus = 'PENDING' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED';
 
 export interface AiRequestMetadata {
   requestId?: string;
+  /** Aborts in-flight inference when the owning run loses its claim. */
+  signal?: AbortSignal;
 }
 
 export interface AiEvidenceSpan {

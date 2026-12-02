@@ -84,6 +84,7 @@ describe('Recruitment Notifications & Multi-Company E2E Integration Suite', () =
     policy = new NotificationAccessPolicy(prisma);
     const auditRepo = new AuditRepository(prisma);
     const audit = new AuditService(auditRepo);
+    const interviewRepo = new InterviewsRepository(prisma);
 
     applicationsService = new ApplicationsService(
       prisma,
@@ -101,11 +102,11 @@ describe('Recruitment Notifications & Multi-Company E2E Integration Suite', () =
         new ResumeProfileCorrectionsRepository(prisma),
       ),
       noopRealtime,
+      interviewRepo,
       undefined,
       publisher,
     );
 
-    const interviewRepo = new InterviewsRepository(prisma);
     interviewsService = new InterviewsService(
       prisma,
       companyAccess,

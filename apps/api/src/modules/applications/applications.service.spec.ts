@@ -22,6 +22,8 @@ import { FileStorageService } from '../files/file-storage.service';
 import { AuditService } from '../audit/audit.service';
 import type { ResumeParseProfilesRepository } from '../resume-profiles/repositories/resume-parse-profiles.repository';
 import type { ResumeProfileReaderService } from '../resume-profiles/resume-profile-reader.service';
+import type { InterviewsRepository } from '../interviews/interviews.repository';
+import type { NotificationPublisher } from '../notifications/notification.publisher';
 import { ApplicationsService } from './applications.service';
 import { ApplicationCandidatesRepository } from './repositories/application-candidates.repository';
 import { ApplicationJobsRepository } from './repositories/application-jobs.repository';
@@ -94,6 +96,7 @@ interface MockApplication {
 
 interface MockApplicationWithStage extends MockApplication {
   currentStage: MockStage;
+  job: { companyId: bigint };
 }
 
 function stage(
@@ -159,6 +162,7 @@ function applicationWithStage(
   return {
     ...application({ currentStageId: currentStage.id, ...overrides }),
     currentStage,
+    job: { companyId: COMPANY_INTERNAL_ID },
   };
 }
 
@@ -466,6 +470,16 @@ function createMocks() {
   const applicationMatchingService = {
     enqueue,
   } as unknown as ApplicationMatchingService;
+  const cancelFutureScheduledForApplication = jest.fn<
+    (...args: unknown[]) => Promise<
+      Array<{
+        interviewId: bigint;
+        scheduleRevision: number;
+        eventPublicId: string;
+      }>
+    >
+  >(async () => []);
+  const recordNotification = jest.fn(async (..._args: unknown[]) => ({}));
 
   const service = new ApplicationsService(
     prisma,
@@ -483,7 +497,11 @@ function createMocks() {
     } as unknown as ResumeParseProfilesRepository,
     { read: readResumeProfile } as unknown as ResumeProfileReaderService,
     realtime as unknown as DomainRealtimePublisher,
+    {
+      cancelFutureScheduledForApplication,
+    } as unknown as InterviewsRepository,
     applicationMatchingService,
+    { recordEvent: recordNotification } as unknown as NotificationPublisher,
   );
 
   return {
@@ -531,6 +549,8 @@ function createMocks() {
       openFile,
       enqueue,
       realtime,
+      cancelFutureScheduledForApplication,
+      recordNotification,
     },
   };
 }
@@ -792,6 +812,49 @@ describe('ApplicationsService - withdraw', () => {
       ['application-1', 'activity'],
     ]);
     expect(result.application.withdrawnAt).toBeInstanceOf(Date);
+  });
+
+  it('cancels future interviews inside the withdrawal transaction', async () => {
+    const { tx, service, mocks } = createMocks();
+    mocks.cancelFutureScheduledForApplication.mockResolvedValue([
+      { interviewId: 7n, scheduleRevision: 3, eventPublicId: 'event-7' },
+    ]);
+
+    await service.withdraw('application-1', CANDIDATE_USER_ID);
+
+    expect(mocks.cancelFutureScheduledForApplication).toHaveBeenCalledWith(
+      APPLICATION_INTERNAL_ID,
+      CANDIDATE_USER_ID,
+      expect.any(Date),
+      tx,
+    );
+    expect(
+      mocks.cancelFutureScheduledForApplication.mock.invocationCallOrder[0],
+    ).toBeGreaterThan(mocks.createHistory.mock.invocationCallOrder[0]!);
+    expect(mocks.recordNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventKey: 'interview-event/event-7/CANCELLED',
+        type: 'INTERVIEW_CANCELLED',
+        companyId: COMPANY_INTERNAL_ID,
+        payload: { scheduleRevision: 3 },
+      }),
+      tx,
+    );
+    expect(mocks.realtime.applicationChanged).toHaveBeenCalledWith(
+      'application-1',
+      'interviews',
+    );
+  });
+
+  it('rolls the withdrawal back with a failing interview cancellation', async () => {
+    const { service, mocks } = createMocks();
+    mocks.cancelFutureScheduledForApplication.mockRejectedValue(
+      new Error('db down'),
+    );
+    await expect(
+      service.withdraw('application-1', CANDIDATE_USER_ID),
+    ).rejects.toThrow('db down');
+    expect(mocks.realtime.applicationChanged).not.toHaveBeenCalled();
   });
 
   it('does not hint when the withdrawal is rejected', async () => {
@@ -1086,6 +1149,38 @@ describe('ApplicationsService - recruiter read', () => {
       ),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
+
+  it('uses the manage roles, skips history and blocks REVIEWER for mutation lookups', async () => {
+    const { service, mocks } = createMocks();
+    await expect(
+      service.getForRecruiterManage(
+        'company-1',
+        'application-1',
+        RECRUITER_ACTOR,
+      ),
+    ).resolves.toBeDefined();
+    expect(mocks.requireCompanyAccess).toHaveBeenCalledWith(
+      RECRUITER_ACTOR,
+      'company-1',
+      ['OWNER', 'ADMIN', 'RECRUITER'],
+    );
+    expect(mocks.findRecruiterHistory).not.toHaveBeenCalled();
+
+    mocks.findRecruiterOwnedByPublicIdWithDetail.mockClear();
+    mocks.findForAccess.mockResolvedValueOnce({
+      id: COMPANY_INTERNAL_ID,
+      status: 'ACTIVE',
+      memberships: [{ role: 'REVIEWER', status: 'ACTIVE' }],
+    });
+    await expect(
+      service.getForRecruiterManage(
+        'company-1',
+        'application-1',
+        REVIEWER_ACTOR,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(mocks.findRecruiterOwnedByPublicIdWithDetail).not.toHaveBeenCalled();
+  });
 });
 
 describe('ApplicationsService - recruiter stage workflow', () => {
@@ -1276,6 +1371,60 @@ describe('ApplicationsService - recruiter stage workflow', () => {
       tx,
     );
   });
+
+  it('cancels future interviews and notifies when a terminal stage is set', async () => {
+    const { tx, service, mocks } = createMocks();
+    mocks.findActiveSystemByPublicId.mockImplementation(async () =>
+      stage('REJECTED'),
+    );
+    mocks.cancelFutureScheduledForApplication.mockResolvedValue([
+      { interviewId: 7n, scheduleRevision: 2, eventPublicId: 'event-7' },
+      { interviewId: 8n, scheduleRevision: 1, eventPublicId: 'event-8' },
+    ]);
+
+    await service.changeStage('company-1', 'application-1', RECRUITER_ACTOR, {
+      stageId: 'stage-rejected',
+      note: 'Experience does not match the role requirements.',
+    });
+
+    expect(mocks.cancelFutureScheduledForApplication).toHaveBeenCalledWith(
+      APPLICATION_INTERNAL_ID,
+      RECRUITER_USER_ID,
+      expect.any(Date),
+      tx,
+    );
+    expect(mocks.recordNotification).toHaveBeenCalledWith(
+      {
+        eventKey: 'interview-event/event-7/CANCELLED',
+        type: 'INTERVIEW_CANCELLED',
+        actorUserId: RECRUITER_USER_ID,
+        companyId: COMPANY_INTERNAL_ID,
+        applicationId: APPLICATION_INTERNAL_ID,
+        interviewId: 7n,
+        payload: { scheduleRevision: 2 },
+      },
+      tx,
+    );
+    expect(mocks.recordNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventKey: 'interview-event/event-8/CANCELLED',
+        interviewId: 8n,
+      }),
+      tx,
+    );
+    expect(mocks.realtime.applicationChanged).toHaveBeenCalledWith(
+      'application-1',
+      'interviews',
+    );
+  });
+
+  it('leaves interviews alone for a non-terminal stage change', async () => {
+    const { service, mocks } = createMocks();
+    await service.changeStage('company-1', 'application-1', RECRUITER_ACTOR, {
+      stageId: 'stage-screening',
+    });
+    expect(mocks.cancelFutureScheduledForApplication).not.toHaveBeenCalled();
+  });
 });
 
 describe('ApplicationsService - application-scoped resume access', () => {
@@ -1465,23 +1614,23 @@ describe('ApplicationsService - recruiter resume profile', () => {
     expect(mocks.readResumeProfile).not.toHaveBeenCalled();
   });
 
-  it('falls back to the latest profile of the same resume version when the pinned run has none', async () => {
+  it('never falls back to a newer run of the same CV when the pinned run has no profile', async () => {
     const { service, mocks } = createMocks();
     mocks.findProfilePointerByParseRunId.mockResolvedValueOnce(null);
-    mocks.findLatestProfilePointerByVersion.mockResolvedValueOnce({
+    mocks.findLatestProfilePointerByVersion.mockResolvedValue({
       id: 90n,
       profileFileObjectId: 91n,
       sha256: 'b'.repeat(64),
     });
-    const view = await service.getRecruiterResumeProfile(
-      'company-1',
-      'application-1',
-      RECRUITER_ACTOR,
-    );
-    expect(view.status).toBe('READY');
-    expect(mocks.findLatestProfilePointerByVersion).toHaveBeenCalledWith(
-      RESUME_VERSION_INTERNAL_ID,
-    );
+    await expect(
+      service.getRecruiterResumeProfile(
+        'company-1',
+        'application-1',
+        RECRUITER_ACTOR,
+      ),
+    ).resolves.toEqual({ status: 'UNAVAILABLE' });
+    expect(mocks.findLatestProfilePointerByVersion).not.toHaveBeenCalled();
+    expect(mocks.readResumeProfile).not.toHaveBeenCalled();
   });
 
   it('is UNAVAILABLE when the pinned run has no stored profile or it fails to load', async () => {
@@ -1705,49 +1854,64 @@ describe('ApplicationsService - system admin company access', () => {
   });
 });
 
-describe('ApplicationsService - matching application-view policy', () => {
-  it('allows a real ACTIVE REVIEWER access check before starting recruiter matching', async () => {
+describe('ApplicationsService - matching mutation policy', () => {
+  const setup = (role: 'REVIEWER' | 'RECRUITER') => {
     const { service, mocks } = createMocks();
     mocks.findForAccess.mockResolvedValue({
       id: COMPANY_INTERNAL_ID,
       status: 'ACTIVE',
-      memberships: [{ role: 'REVIEWER', status: 'ACTIVE' }],
+      memberships: [{ role, status: 'ACTIVE' }],
     });
     const enqueue = jest.fn(async () => ({
       publicId: 'MatchRun0001',
       status: 'PENDING',
       createdAt: NOW,
     }));
-    const matching = new MatchingService(
-      service,
-      {} as ApplicationMatchRunsRepository,
+    const controller = new MatchingController(
+      new MatchingService(service, {} as ApplicationMatchRunsRepository),
+      { enqueue } as unknown as ApplicationMatchingService,
     );
-    const controller = new MatchingController(matching, {
-      enqueue,
-    } as unknown as ApplicationMatchingService);
     const user = {
-      ...REVIEWER_ACTOR,
-      publicId: 'Reviewer0001',
+      ...(role === 'REVIEWER' ? REVIEWER_ACTOR : RECRUITER_ACTOR),
+      publicId: 'Member00001',
       sessionId: 1n,
       sessionPublicId: 'Session00001',
-      email: 'reviewer@qa.invalid',
+      email: 'member@qa.invalid',
     };
+    return { controller, mocks, enqueue, user };
+  };
 
+  it.each(['run', 'runSemantic', 'runHybrid'] as const)(
+    'rejects an ACTIVE REVIEWER on %s before any lookup or queue work',
+    async (method) => {
+      const { controller, mocks, enqueue, user } = setup('REVIEWER');
+      await expect(
+        controller[method](user, 'company-1', 'application-1'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(mocks.requireCompanyAccess).toHaveBeenCalledWith(
+        user,
+        'company-1',
+        ['OWNER', 'ADMIN', 'RECRUITER'],
+      );
+      expect(
+        mocks.findRecruiterOwnedByPublicIdWithDetail,
+      ).not.toHaveBeenCalled();
+      expect(enqueue).not.toHaveBeenCalled();
+    },
+  );
+
+  it('lets an ACTIVE RECRUITER start a run after the manage check', async () => {
+    const { controller, mocks, enqueue, user } = setup('RECRUITER');
     await expect(
       controller.runHybrid(user, 'company-1', 'application-1'),
     ).resolves.toMatchObject({ runId: 'MatchRun0001', status: 'PENDING' });
-    expect(mocks.requireCompanyAccess).toHaveBeenCalledWith(user, 'company-1', [
-      'OWNER',
-      'ADMIN',
-      'RECRUITER',
-      'REVIEWER',
-    ]);
+    expect(mocks.requireCompanyAccess.mock.invocationCallOrder[0]).toBeLessThan(
+      enqueue.mock.invocationCallOrder[0],
+    );
     expect(enqueue).toHaveBeenCalledWith(
       expect.objectContaining({ id: APPLICATION_INTERNAL_ID }),
       'hybrid',
-    );
-    expect(mocks.requireCompanyAccess.mock.invocationCallOrder[0]).toBeLessThan(
-      enqueue.mock.invocationCallOrder[0],
+      { userInitiated: true },
     );
   });
 });

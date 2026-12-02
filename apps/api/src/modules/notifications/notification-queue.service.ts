@@ -35,41 +35,60 @@ export class NotificationQueueService implements OnModuleDestroy {
     });
   }
 
-  enqueueEvent(publicId: string): Promise<void> {
-    return this.enqueue(NOTIFICATION_EVENT_JOB, publicId, 0);
+  enqueueEvents(publicIds: readonly string[]): Promise<void> {
+    return this.enqueueMany(
+      NOTIFICATION_EVENT_JOB,
+      publicIds.map((publicId) => ({ publicId, delayMs: 0 })),
+    );
   }
 
-  enqueueDelivery(publicId: string, delayMs = 0): Promise<void> {
-    return this.enqueue(NOTIFICATION_DELIVERY_JOB, publicId, delayMs);
+  enqueueDeliveries(
+    deliveries: ReadonlyArray<{ publicId: string; delayMs: number }>,
+  ): Promise<void> {
+    return this.enqueueMany(NOTIFICATION_DELIVERY_JOB, deliveries);
   }
 
   /**
-   * Fixed job IDs deduplicate concurrent enqueues. Waiting/active/delayed jobs
-   * are reused; completed/failed history is replaced so a retained failure never
-   * turns later reconciliation into a silent no-op.
+   * Fixed job IDs deduplicate concurrent enqueues: BullMQ ignores an add whose
+   * ID still exists in any state, including retained failures. Waiting, active
+   * and delayed jobs are therefore reused, while completed/failed history is
+   * removed first so a retained failure never turns later reconciliation into a
+   * silent no-op. Lookups run concurrently and new jobs are added in one
+   * round trip instead of one lookup-then-add per job.
    */
-  private async enqueue(
+  private async enqueueMany(
     name: string,
-    publicId: string,
-    delayMs: number,
+    items: ReadonlyArray<{ publicId: string; delayMs: number }>,
   ): Promise<void> {
-    const jobId = `${name}__${publicId}`;
-    const existing = await this.queue.getJob(jobId);
-    if (existing) {
-      const state = await existing.getState();
-      if (state !== 'completed' && state !== 'failed') return;
-      await existing.remove();
-    }
-    await this.queue.add(
-      name,
-      { version: 1, id: publicId },
-      {
-        jobId,
-        removeOnComplete: true,
-        removeOnFail: NOTIFICATION_FAILED_JOB_RETENTION,
-        ...(delayMs > 0 ? { delay: delayMs } : {}),
-      },
+    if (items.length === 0) return;
+    const pending: Array<{ publicId: string; delayMs: number }> = [];
+    // One job that cannot be prepared must not block the rest of the batch.
+    const prepared = await Promise.allSettled(
+      items.map(async (item) => {
+        const existing = await this.queue.getJob(`${name}__${item.publicId}`);
+        if (existing) {
+          const state = await existing.getState();
+          if (state !== 'completed' && state !== 'failed') return;
+          await existing.remove();
+        }
+        pending.push(item);
+      }),
     );
+    if (pending.length > 0)
+      await this.queue.addBulk(
+        pending.map(({ publicId, delayMs }) => ({
+          name,
+          data: { version: 1 as const, id: publicId },
+          opts: {
+            jobId: `${name}__${publicId}`,
+            removeOnComplete: true,
+            removeOnFail: NOTIFICATION_FAILED_JOB_RETENTION,
+            ...(delayMs > 0 ? { delay: delayMs } : {}),
+          },
+        })),
+      );
+    const failed = prepared.find((result) => result.status === 'rejected');
+    if (failed) throw failed.reason;
   }
 
   async checkHealth(): Promise<{ status: 'up' | 'down'; message?: string }> {

@@ -30,7 +30,12 @@ export const notificationInclude = {
         },
       },
       application: {
-        select: { publicId: true, jobVersion: { select: { title: true } } },
+        select: {
+          publicId: true,
+          withdrawnAt: true,
+          currentStage: { select: { isTerminal: true } },
+          jobVersion: { select: { title: true } },
+        },
       },
       interview: {
         select: {
@@ -254,13 +259,25 @@ export class NotificationAccessPolicy {
       return event.roleRequest?.status === 'PENDING';
     if (event.type.startsWith('INTERVIEW_')) {
       const payload = event.payload as Record<string, unknown>;
+      if (event.type === 'INTERVIEW_CANCELLED')
+        return (
+          !!event.interview &&
+          event.interview.scheduleRevision === payload.scheduleRevision &&
+          event.interview.status === 'CANCELLED'
+        );
+      // A closed application has no live schedule, even if legacy data still
+      // holds an uncancelled interview; a valid cancellation notice is kept.
+      const application = event.application;
+      const closed =
+        !!application &&
+        (application.withdrawnAt !== null ||
+          application.currentStage.isTerminal);
       return (
+        !closed &&
         !!event.interview &&
         event.interview.scheduleRevision === payload.scheduleRevision &&
-        (event.type === 'INTERVIEW_CANCELLED'
-          ? event.interview.status === 'CANCELLED'
-          : event.interview.status === 'SCHEDULED' &&
-            event.interview.endsAt > now)
+        event.interview.status === 'SCHEDULED' &&
+        event.interview.endsAt > now
       );
     }
     return true;

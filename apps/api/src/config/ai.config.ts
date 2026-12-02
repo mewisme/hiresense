@@ -70,6 +70,9 @@ const EFFORTS: AiReasoningEffort[] = [
 
 type Env = NodeJS.ProcessEnv;
 
+/** Heartbeats run every min(30s, stale/3); a shorter window would reclaim live runs. */
+const MIN_STALE_RUN_AFTER_MS = 30_000;
+
 function text(env: Env, name: string): string | undefined {
   const value = env[name]?.trim();
   return value ? value : undefined;
@@ -445,7 +448,22 @@ export const aiConfig = () => {
       recommendationTimeoutMs: Number(
         env.BACKEND_AI_RECOMMENDATION_TIMEOUT_MS ?? 135000,
       ),
-      staleRunAfterMs: Number(env.BACKEND_AI_STALE_RUN_AFTER_MS ?? 300000),
+      staleRunAfterMs: num(
+        env,
+        'BACKEND_AI_STALE_RUN_AFTER_MS',
+        300000,
+        MIN_STALE_RUN_AFTER_MS,
+        86_400_000,
+        true,
+      ),
+      recommendationCorpusMaxJobs: num(
+        env,
+        'BACKEND_AI_RECOMMENDATION_CORPUS_MAX_JOBS',
+        2000,
+        1,
+        20_000,
+        true,
+      ),
       serviceApiKey: rawKey || undefined,
       anthropicVersion,
       llm,

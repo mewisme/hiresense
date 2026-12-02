@@ -282,7 +282,12 @@ export class ApplicationsRepository {
                 ...item,
                 stageEnteredAt: row.stageEnteredAt,
                 viewedAt: row.viewedAt,
-                nextInterview: item.interviews[0] ?? null,
+                // A closed application has no upcoming interview, even when
+                // legacy data still holds an uncancelled one.
+                nextInterview:
+                  item.withdrawnAt !== null || item.currentStage.isTerminal
+                    ? null
+                    : (item.interviews[0] ?? null),
                 latestParseRun:
                   latestByVersion.get(item.resumeVersionId) ?? null,
                 latestProfiledParseRun:
