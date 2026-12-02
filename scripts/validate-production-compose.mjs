@@ -1,15 +1,53 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-function renderCompose(files = [], profiles = ['prod'], env = process.env) {
+// An explicit empty env file replaces the project's ambient `.env`, so the rendered model only
+// reflects compose.yaml defaults plus the environment passed in (CI has no `.env`).
+const sandboxDirectory = mkdtempSync(join(tmpdir(), 'compose-validate-'));
+const emptyEnvFile = join(sandboxDirectory, 'empty.env');
+writeFileSync(emptyEnvFile, '');
+process.on('exit', () => rmSync(sandboxDirectory, { recursive: true, force: true }));
+
+// Deployment inputs whose compose defaults are asserted below must not leak in from the caller.
+const baseEnvironment = { ...process.env };
+for (const key of [
+  'API_DISABLE_DEV_ENDPOINTS',
+  'BACKEND_VALKEY_URL',
+  'BACKEND_VALKEY_HOST',
+  'BACKEND_VALKEY_PORT',
+  'BACKEND_VALKEY_TLS',
+  'DATABASE_URL',
+  'INFRA_POSTGRES_USER',
+  'INFRA_POSTGRES_DB',
+])
+  delete baseEnvironment[key];
+
+function renderCompose(files = [], profiles = ['prod'], env = baseEnvironment) {
   const fileArgs = files.flatMap((file) => ['-f', file]);
   const profileArgs = profiles.flatMap((p) => ['--profile', p]);
   return JSON.parse(
-    execFileSync('docker', ['compose', ...fileArgs, ...profileArgs, 'config', '--format', 'json'], {
-      cwd: process.cwd(),
-      encoding: 'utf8',
-      env,
-    }),
+    execFileSync(
+      'docker',
+      [
+        'compose',
+        '--env-file',
+        emptyEnvFile,
+        ...fileArgs,
+        ...profileArgs,
+        'config',
+        '--format',
+        'json',
+      ],
+      {
+        cwd: process.cwd(),
+        encoding: 'utf8',
+        env,
+        // Expected-failure renders (required variables) must not spray Compose errors on stderr.
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    ),
   );
 }
 
@@ -107,7 +145,13 @@ for (const rendered of [config, gpuConfig, webConfig]) {
     if (!Object.hasOwn(apiEnvironment, key) || workerEnvironment[key] !== apiEnvironment[key])
       throw new Error(`API and worker must receive the same shared ${key}`);
   }
-  for (const key of ['BACKEND_AI_API_KEY', 'BACKEND_AI_API_BASE_URL', 'BACKEND_AI_LLM_PROVIDER']) {
+  for (const key of [
+    'BACKEND_AI_API_KEY',
+    'BACKEND_AI_API_BASE_URL',
+    'BACKEND_AI_LLM_PROVIDER',
+    'BACKEND_AI_LLM_API_REVISION',
+    'BACKEND_AI_EMBEDDING_API_REVISION',
+  ]) {
     if (!Object.hasOwn(apiEnvironment, key) || workerEnvironment[key] !== apiEnvironment[key])
       throw new Error(`API and worker must receive the same backend AI setting ${key}`);
     if (rendered.services?.ai?.environment && Object.hasOwn(rendered.services.ai.environment, key))
@@ -164,6 +208,72 @@ for (const rendered of [config, gpuConfig, webConfig]) {
       )
     )
       throw new Error(`${serviceName} must not receive container-native or deployment inputs`);
+  }
+}
+
+// Database target: migrate, api and worker receive the same BACKEND_DATABASE_* fields and never a
+// credential-bearing URI; reserved characters are passed through untouched (the backend resolver
+// encodes them once).
+const databaseKeys = [
+  'BACKEND_DATABASE_HOST',
+  'BACKEND_DATABASE_PORT',
+  'BACKEND_DATABASE_USER',
+  'BACKEND_DATABASE_PASSWORD',
+  'BACKEND_DATABASE_NAME',
+  'BACKEND_DATABASE_SCHEMA',
+];
+const reservedFixture = {
+  INFRA_POSTGRES_USER: 'app:user@corp',
+  INFRA_POSTGRES_PASSWORD: 'p@ss:w/rd#?%&=+ "q"',
+  INFRA_POSTGRES_DB: 'hiresense_fixture',
+};
+const fixtureConfig = renderCompose(['compose.yaml'], ['prod'], {
+  ...baseEnvironment,
+  ...reservedFixture,
+});
+const expectedDatabase = {
+  BACKEND_DATABASE_HOST: 'postgres',
+  BACKEND_DATABASE_PORT: '5432',
+  BACKEND_DATABASE_USER: reservedFixture.INFRA_POSTGRES_USER,
+  BACKEND_DATABASE_PASSWORD: reservedFixture.INFRA_POSTGRES_PASSWORD,
+  BACKEND_DATABASE_NAME: reservedFixture.INFRA_POSTGRES_DB,
+  BACKEND_DATABASE_SCHEMA: 'public',
+};
+for (const rendered of [config, gpuConfig, webConfig, fixtureConfig]) {
+  for (const serviceName of ['migrate', 'api', 'worker']) {
+    const environment = rendered.services?.[serviceName]?.environment ?? {};
+    if (Object.hasOwn(environment, 'DATABASE_URL'))
+      throw new Error(
+        `${serviceName} must not receive a credential-bearing DATABASE_URL in base Compose`,
+      );
+    for (const key of databaseKeys)
+      if (!environment[key] || environment[key] !== rendered.services.migrate.environment[key])
+        throw new Error(`${serviceName} must receive the same ${key} as migrate`);
+  }
+}
+for (const serviceName of ['migrate', 'api', 'worker']) {
+  const environment = fixtureConfig.services?.[serviceName]?.environment ?? {};
+  for (const [key, value] of Object.entries(expectedDatabase))
+    if (environment[key] !== value)
+      throw new Error(`${serviceName} ${key} must carry the unmodified deployment value`);
+}
+{
+  // The encoding the backend resolver applies must round-trip the fixture exactly.
+  const encoded = `postgresql://${encodeURIComponent(expectedDatabase.BACKEND_DATABASE_USER)}:${encodeURIComponent(
+    expectedDatabase.BACKEND_DATABASE_PASSWORD,
+  )}@postgres:5432/${encodeURIComponent(expectedDatabase.BACKEND_DATABASE_NAME)}?schema=public`;
+  const url = new URL(encoded);
+  if (
+    decodeURIComponent(url.username) !== expectedDatabase.BACKEND_DATABASE_USER ||
+    decodeURIComponent(url.password) !== expectedDatabase.BACKEND_DATABASE_PASSWORD ||
+    decodeURIComponent(url.pathname.slice(1)) !== expectedDatabase.BACKEND_DATABASE_NAME
+  )
+    throw new Error('Reserved database credential characters must round-trip through the URL');
+}
+for (const serviceName of ['api', 'ai']) {
+  for (const rendered of [config, gpuConfig, webConfig]) {
+    if (rendered.services?.[serviceName]?.environment?.API_DISABLE_DEV_ENDPOINTS !== 'true')
+      throw new Error(`Production ${serviceName} must default API_DISABLE_DEV_ENDPOINTS to true`);
   }
 }
 
@@ -254,14 +364,20 @@ if (config.services?.api?.depends_on?.worker)
 if (config.services?.web) {
   throw new Error('Web service must not be started in default prod profile');
 }
-const apiPorts = config.services?.api?.ports ?? [];
-const apiLoopbackBound = apiPorts.some((p) => {
-  if (typeof p === 'string') return p.includes('127.0.0.1');
-  return p.host === '127.0.0.1' || p.host_ip === '127.0.0.1';
-});
-if (!apiLoopbackBound) {
-  throw new Error('Production API must only bind to 127.0.0.1 on the host');
+// Every published API binding on every production composition must be loopback; a single
+// loopback entry next to a public one is not enough.
+function requireLoopbackApiPorts(rendered, label) {
+  const ports = rendered.services?.api?.ports ?? [];
+  if (ports.length === 0) throw new Error(`Production API (${label}) must publish a loopback port`);
+  for (const port of ports) {
+    const hostIp = typeof port === 'string' ? port.split(':')[0] : (port.host_ip ?? port.host);
+    if (hostIp !== '127.0.0.1')
+      throw new Error(`Production API (${label}) must bind only to 127.0.0.1 on the host`);
+  }
 }
+requireLoopbackApiPorts(gpuConfig, 'prod+gpu');
+requireLoopbackApiPorts(webConfig, 'prod+web');
+requireLoopbackApiPorts(config, 'prod');
 
 const webService = webConfig.services?.web;
 if (!webService) throw new Error('Missing web service in web profile');
@@ -275,7 +391,7 @@ if (webService.depends_on?.worker)
 
 // External data services overlay validation
 const dummyExternalEnv = {
-  ...process.env,
+  ...baseEnvironment,
   DATABASE_URL:
     'postgresql://remote-user:remote-pass@external-db.example.com:5432/hiresense_remote?sslmode=verify-full',
   BACKEND_VALKEY_HOST: 'external-valkey.example.com',
@@ -319,6 +435,43 @@ if (externalConfig.services?.worker?.environment?.BACKEND_VALKEY_TLS !== 'true')
   throw new Error('External worker must receive BACKEND_VALKEY_TLS');
 }
 
+// URL-only external Valkey: the scheme alone decides TLS, so the overlay must pass an empty
+// (unset) BACKEND_VALKEY_TLS and an empty port instead of a plaintext `false` / 6379 default.
+for (const [file, pattern, expected] of [
+  // compose.yaml declares it once in the x-backend-runtime-environment anchor shared by api and worker.
+  ['compose.yaml', /^ {2}BACKEND_VALKEY_TLS: \$\{BACKEND_VALKEY_TLS:-\}$/gm, 1],
+  ['compose.external-data.yaml', /^ {6}BACKEND_VALKEY_TLS: \$\{BACKEND_VALKEY_TLS:-\}$/gm, 2],
+  ['compose.external-data.yaml', /^ {6}BACKEND_VALKEY_PORT: \$\{BACKEND_VALKEY_PORT:-\}$/gm, 2],
+]) {
+  const matches = readFileSync(file, 'utf8').match(pattern) ?? [];
+  if (matches.length !== expected)
+    throw new Error(
+      `${file} must default ${pattern.source.trim()} to empty for both api and worker`,
+    );
+}
+const urlOnlyExternalConfig = renderCompose(
+  ['compose.yaml', 'compose.external-data.yaml'],
+  ['prod'],
+  {
+    ...dummyExternalEnv,
+    BACKEND_VALKEY_URL: 'rediss://:secret@external-valkey.example.com/0',
+    BACKEND_VALKEY_HOST: '',
+    BACKEND_VALKEY_PORT: '',
+    BACKEND_VALKEY_TLS: '',
+  },
+);
+for (const serviceName of ['api', 'worker']) {
+  const environment = urlOnlyExternalConfig.services?.[serviceName]?.environment ?? {};
+  if (environment.BACKEND_VALKEY_URL !== 'rediss://:secret@external-valkey.example.com/0')
+    throw new Error(`External ${serviceName} must receive the rediss:// BACKEND_VALKEY_URL`);
+  for (const key of ['BACKEND_VALKEY_TLS', 'BACKEND_VALKEY_PORT', 'BACKEND_VALKEY_HOST'])
+    if ((environment[key] ?? '') !== '')
+      throw new Error(
+        `External ${serviceName} must leave ${key} empty for a URL-only Valkey target`,
+      );
+}
+requireLoopbackApiPorts(externalConfig, 'external-data overlay');
+
 // Loopback-only host publishing for development infrastructure and the optional observability UIs.
 function requireLoopbackPorts(rendered, serviceName) {
   const ports = rendered.services?.[serviceName]?.ports ?? [];
@@ -333,12 +486,35 @@ const devConfig = renderCompose(['compose.yaml', 'compose.dev.yaml'], ['dev']);
 requireLoopbackPorts(devConfig, 'postgres');
 requireLoopbackPorts(devConfig, 'valkey');
 
-const observabilityConfig = renderCompose(['compose.yaml'], ['prod', 'observability'], {
-  ...process.env,
-  // The AI scrape credential is a Compose secret sourced from this variable; the value is
-  // never rendered into the Compose model, so a placeholder is enough for validation.
-  AI_SERVICE_API_KEY: process.env.AI_SERVICE_API_KEY || 'validation-only-ai-service-api-key-0000',
-});
+// Grafana must never fall back to its built-in admin/admin: the overlay requires the password.
+const withoutGrafanaPassword = { ...baseEnvironment, AI_SERVICE_API_KEY: 'validation-only' };
+delete withoutGrafanaPassword.GF_SECURITY_ADMIN_PASSWORD;
+let grafanaPasswordRequired = false;
+try {
+  renderCompose(
+    ['compose.yaml', 'compose.observability.yaml'],
+    ['prod', 'observability'],
+    withoutGrafanaPassword,
+  );
+} catch {
+  grafanaPasswordRequired = true;
+}
+if (!grafanaPasswordRequired)
+  throw new Error('compose.observability.yaml must require GF_SECURITY_ADMIN_PASSWORD');
+if (renderCompose(['compose.yaml'], ['prod', 'observability']).services?.grafana)
+  throw new Error('compose.yaml alone must not define observability services');
+
+const observabilityConfig = renderCompose(
+  ['compose.yaml', 'compose.observability.yaml'],
+  ['prod', 'observability'],
+  {
+    ...baseEnvironment,
+    GF_SECURITY_ADMIN_PASSWORD: 'validation-only-grafana-admin-password',
+    // The AI scrape credential is a Compose secret sourced from this variable; the value is
+    // never rendered into the Compose model, so a placeholder is enough for validation.
+    AI_SERVICE_API_KEY: process.env.AI_SERVICE_API_KEY || 'validation-only-ai-service-api-key-0000',
+  },
+);
 requireLoopbackPorts(observabilityConfig, 'prometheus');
 requireLoopbackPorts(observabilityConfig, 'grafana');
 

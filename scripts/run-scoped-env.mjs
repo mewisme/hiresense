@@ -31,6 +31,9 @@ if (input.shift() !== '--' || input.length === 0) {
 
 const environment = loadScopedEnvironment(scope, { envFile, configFile });
 if (production) environment.NODE_ENV = 'production';
+// The API treats every mode except development/test as production-like, so local
+// API and worker runs must say so explicitly.
+else if (['api', 'worker'].includes(scope)) environment.NODE_ENV ??= 'development';
 let [command, ...args] = input;
 if (command === 'node') command = process.execPath;
 const child = spawn(command, args, { env: environment, stdio: 'inherit' });

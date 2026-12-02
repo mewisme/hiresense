@@ -18,7 +18,10 @@ export const configSchema = {
     ai: { healthStartPeriod: 'INFRA_AI_HEALTH_START_PERIOD' },
   },
   database: { url: 'DATABASE_URL' },
-  serviceAuth: { apiKey: 'AI_SERVICE_API_KEY' },
+  serviceAuth: {
+    apiKey: 'AI_SERVICE_API_KEY',
+    allowUnauthenticated: 'AI_ALLOW_UNAUTHENTICATED',
+  },
   api: {
     port: 'API_PORT',
     disableDevEndpoints: 'API_DISABLE_DEV_ENDPOINTS',
@@ -29,8 +32,11 @@ export const configSchema = {
     rateLimit: {
       expensiveMax: 'API_RATE_LIMIT_EXPENSIVE_MAX',
       expensiveTtlMs: 'API_RATE_LIMIT_EXPENSIVE_TTL_MS',
+      publicMax: 'API_RATE_LIMIT_PUBLIC_MAX',
+      publicTtlMs: 'API_RATE_LIMIT_PUBLIC_TTL_MS',
     },
     auth: {
+      sessionMaxAge: 'API_AUTH_SESSION_MAX_AGE',
       jwt: {
         accessSecret: 'API_AUTH_JWT_ACCESS_SECRET',
         refreshSecret: 'API_AUTH_JWT_REFRESH_SECRET',
@@ -59,6 +65,18 @@ export const configSchema = {
       concurrency: 'WORKER_NOTIFICATIONS_CONCURRENCY',
       reconcileIntervalMs: 'WORKER_NOTIFICATIONS_RECONCILE_INTERVAL_MS',
     },
+    retention: {
+      enabled: 'WORKER_RETENTION_ENABLED',
+      intervalMs: 'WORKER_RETENTION_INTERVAL_MS',
+      batchSize: 'WORKER_RETENTION_BATCH_SIZE',
+      maxBatches: 'WORKER_RETENTION_MAX_BATCHES',
+      authSessionDays: 'WORKER_RETENTION_AUTH_SESSION_DAYS',
+      authTokenDays: 'WORKER_RETENTION_AUTH_TOKEN_DAYS',
+      notificationDays: 'WORKER_RETENTION_NOTIFICATION_DAYS',
+      embeddingDays: 'WORKER_RETENTION_EMBEDDING_DAYS',
+      uploadHours: 'WORKER_RETENTION_UPLOAD_HOURS',
+      auditDays: 'WORKER_RETENTION_AUDIT_DAYS',
+    },
   },
   backend: {
     database: {
@@ -82,6 +100,8 @@ export const configSchema = {
       prefix: 'BACKEND_QUEUE_PREFIX',
       maxAttempts: 'BACKEND_QUEUE_MAX_ATTEMPTS',
       backoffMs: 'BACKEND_QUEUE_BACKOFF_MS',
+      lockDurationMs: 'BACKEND_QUEUE_LOCK_DURATION_MS',
+      stalledIntervalMs: 'BACKEND_QUEUE_STALLED_INTERVAL_MS',
     },
     realtime: {
       enabled: 'BACKEND_REALTIME_ENABLED',
@@ -119,6 +139,7 @@ export const configSchema = {
       requestTimeoutMs: 'BACKEND_AI_REQUEST_TIMEOUT_MS',
       recommendationTimeoutMs: 'BACKEND_AI_RECOMMENDATION_TIMEOUT_MS',
       staleRunAfterMs: 'BACKEND_AI_STALE_RUN_AFTER_MS',
+      recommendationCorpusMaxJobs: 'BACKEND_AI_RECOMMENDATION_CORPUS_MAX_JOBS',
       api: {
         baseUrl: 'BACKEND_AI_API_BASE_URL',
         key: 'BACKEND_AI_API_KEY',
@@ -230,7 +251,16 @@ export const configSchema = {
   },
   ops: {
     databasePoolMax: 'OPS_DATABASE_POOL_MAX',
-    backup: { enabled: 'OPS_BACKUP_ENABLED', source: 'OPS_BACKUP_SOURCE' },
+    backup: {
+      enabled: 'OPS_BACKUP_ENABLED',
+      source: 'OPS_BACKUP_SOURCE',
+      directory: 'OPS_BACKUP_DIR',
+      restoreDatabase: 'OPS_RESTORE_DATABASE',
+      composeEnvFile: 'OPS_COMPOSE_ENV_FILE',
+      composeProject: 'OPS_COMPOSE_PROJECT',
+      composeGpu: 'OPS_COMPOSE_GPU',
+    },
+    seed: { allowDemo: 'OPS_SEED_ALLOW_DEMO' },
   },
 };
 

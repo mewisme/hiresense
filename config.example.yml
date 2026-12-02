@@ -6,7 +6,7 @@ compose:
   profiles: dev
 infra:
   postgres:
-    db: hiresense
+    db: hiresense_dev
     user: postgres
     password: postgres
     publishedPort: 5432
@@ -19,9 +19,10 @@ infra:
   ai:
     healthStartPeriod: 5m
 database:
-  url: postgresql://postgres:postgres@localhost:5432/hiresense?schema=public
+  url: postgresql://postgres:postgres@localhost:5432/hiresense_dev?schema=public
 serviceAuth:
   apiKey: ''
+  allowUnauthenticated: true
 api:
   port: 4000
   disableDevEndpoints: false
@@ -32,7 +33,10 @@ api:
   rateLimit:
     expensiveMax: 10
     expensiveTtlMs: 60000
+    publicMax: 120
+    publicTtlMs: 60000
   auth:
+    sessionMaxAge: 30d
     jwt:
       accessSecret: ''
       refreshSecret: ''
@@ -55,26 +59,39 @@ worker:
   notifications:
     concurrency: 10
     reconcileIntervalMs: 5000
+  retention:
+    enabled: true
+    intervalMs: 86400000
+    batchSize: 1000
+    maxBatches: 50
+    authSessionDays: 30
+    authTokenDays: 7
+    notificationDays: 90
+    embeddingDays: 30
+    uploadHours: 24
+    auditDays: 0
 backend:
   database:
     # host: localhost
     # port: 5432
     # user: postgres
     # password: postgres
-    # name: hiresense
+    # name: hiresense_dev
     # schema: public
   valkey:
     # url: redis://localhost:6379/0
     host: localhost
     port: 6379
     database: 0
-    tls: false
+    tls: ''
     username: ''
     password: ''
   queue:
     prefix: hiresense
     maxAttempts: 4
     backoffMs: 2000
+    lockDurationMs: 30000
+    stalledIntervalMs: 30000
   realtime:
     enabled: false
     maxConnectionsPerSession: 8
@@ -105,6 +122,7 @@ backend:
     requestTimeoutMs: 30000
     recommendationTimeoutMs: 135000
     staleRunAfterMs: 300000
+    recommendationCorpusMaxJobs: 2000
     api:
       baseUrl: ''
       key: ''
@@ -203,3 +221,10 @@ ops:
   backup:
     enabled: true
     source: local
+    directory: ''
+    restoreDatabase: ''
+    composeEnvFile: ''
+    composeProject: ''
+    composeGpu: false
+  seed:
+    allowDemo: ''

@@ -19,7 +19,42 @@ for (const serviceName of ['postgres', 'valkey']) {
   }
 }
 
-console.log('Production external images are pinned by immutable sha256 digests.');
+// The observability overlay needs its own required inputs; placeholders suffice to render images.
+const observability = JSON.parse(
+  execFileSync(
+    'docker',
+    [
+      'compose',
+      '-f',
+      'compose.yaml',
+      '-f',
+      'compose.observability.yaml',
+      '--profile',
+      'prod',
+      '--profile',
+      'observability',
+      'config',
+      '--format',
+      'json',
+    ],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GF_SECURITY_ADMIN_PASSWORD: process.env.GF_SECURITY_ADMIN_PASSWORD || 'validation-only',
+        AI_SERVICE_API_KEY: process.env.AI_SERVICE_API_KEY || 'validation-only',
+      },
+    },
+  ),
+);
+for (const serviceName of ['prometheus', 'grafana']) {
+  const image = observability.services?.[serviceName]?.image;
+  if (typeof image !== 'string' || !DIGEST_PATTERN.test(image)) {
+    throw new Error(`${serviceName} observability image must be pinned by sha256 digest`);
+  }
+}
+
+console.log('Production and observability images are pinned by immutable sha256 digests.');
 
 function validateDockerfile(file) {
   const stages = new Set();

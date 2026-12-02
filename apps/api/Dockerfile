@@ -19,8 +19,11 @@ COPY apps/api apps/api
 COPY packages/types packages/types
 COPY packages/eslint-config packages/eslint-config
 COPY packages/tsconfig packages/tsconfig
-ENV DATABASE_URL=postgresql://postgres:postgres@postgres:5432/hiresense
-RUN pnpm --filter @hiresense/types build && pnpm --filter @hiresense/api prisma:generate && pnpm --filter @hiresense/api build
+# prisma.config.ts requires a datasource URL even for `generate`, which never connects. The dummy
+# value is scoped to this one command so no credential-shaped ENV is inherited by later stages.
+RUN pnpm --filter @hiresense/types build \
+  && DATABASE_URL='postgresql://fixture:fixture@127.0.0.1:5432/hiresense_test_generate?schema=public' pnpm --filter @hiresense/api prisma:generate \
+  && pnpm --filter @hiresense/api build
 RUN pnpm --filter @hiresense/api deploy --prod /prod/api
 
 FROM builder AS migration
