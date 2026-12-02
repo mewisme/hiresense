@@ -164,15 +164,13 @@ services:
     profiles: [prod]
     build:
       context: .
-      dockerfile: apps/ai/Dockerfile
-      args:
-        INFRA_AI_TORCH_EXTRA: cpu
-    image: hiresense-ai:local
+      dockerfile: apps/ai-rust/Dockerfile
+      target: runner-cpu
+    image: hiresense-ai-rust:local
     environment:
       NODE_ENV: production
       API_DISABLE_DEV_ENDPOINTS: ${API_DISABLE_DEV_ENDPOINTS:-true}
       HF_HOME: /models/huggingface
-      HUGGINGFACE_HUB_CACHE: /models/huggingface/hub
       AI_EMBEDDING_ENABLED: ${AI_EMBEDDING_ENABLED:-false}
       AI_EMBEDDING_EAGER_LOAD: ${AI_EMBEDDING_EAGER_LOAD:-true}
       AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-BAAI/bge-m3}
@@ -202,7 +200,7 @@ services:
       AI_OCR_ENABLED: ${AI_OCR_ENABLED:-false}
       AI_OCR_EAGER_LOAD: ${AI_OCR_EAGER_LOAD:-true}
       AI_OCR_MODE: ${AI_OCR_MODE:-auto}
-      AI_OCR_VISION_MODEL: ${AI_OCR_VISION_MODEL:-Qwen/Qwen2-VL-2B-Instruct}
+      AI_OCR_VISION_MODEL: ${AI_OCR_VISION_MODEL:-PaddlePaddle/PaddleOCR-VL}
       AI_OCR_VISION_DEVICE: ${AI_OCR_VISION_DEVICE:-cuda}
       AI_OCR_VISION_DTYPE: ${AI_OCR_VISION_DTYPE:-auto}
       AI_OCR_TIMEOUT_SECONDS: ${AI_OCR_TIMEOUT_SECONDS:-60}
@@ -215,10 +213,8 @@ services:
     healthcheck:
       test:
         [
-          'CMD',
-          'python',
-          '-c',
-          "import os, urllib.request; req = urllib.request.Request('http://127.0.0.1:8000/ready?capabilities=pdf'); (lambda k: req.add_header('Authorization', f'Bearer {k}') if k else None)(os.environ.get('AI_SERVICE_API_KEY')); urllib.request.urlopen(req, timeout=2)",
+          'CMD-SHELL',
+          'curl -fsS -H "Authorization: Bearer $$AI_SERVICE_API_KEY" "http://127.0.0.1:8000/ready?capabilities=pdf" >/dev/null',
         ]
       interval: 10s
       timeout: 5s

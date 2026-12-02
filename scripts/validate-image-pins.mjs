@@ -2,7 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 const DIGEST_PATTERN = /@sha256:[a-f0-9]{64}$/;
-const dockerfiles = ['apps/api/Dockerfile', 'apps/web/Dockerfile', 'apps/ai/Dockerfile'];
+const dockerfiles = [
+  'apps/api/Dockerfile',
+  'apps/web/Dockerfile',
+  'apps/ai/Dockerfile',
+  'apps/ai-rust/Dockerfile',
+];
 
 for (const file of dockerfiles) validateDockerfile(file);
 

@@ -305,11 +305,13 @@ if ((config.services?.valkey?.ports ?? []).length > 0)
   throw new Error('Production Valkey must not publish a host port');
 if ((config.services?.worker?.ports ?? []).length > 0)
   throw new Error('Production worker must not publish a host port');
-if (config.services?.ai?.build?.args?.INFRA_AI_TORCH_EXTRA !== 'cpu')
-  throw new Error('Default production AI image must use the CPU PyTorch extra');
-if (gpuConfig.services?.ai?.build?.args?.INFRA_AI_TORCH_EXTRA !== 'cuda')
-  throw new Error('GPU production override must use the CUDA PyTorch extra');
-if (gpuConfig.services?.ai?.image !== 'hiresense-ai:cuda-local')
+if (config.services?.ai?.build?.dockerfile !== 'apps/ai-rust/Dockerfile')
+  throw new Error('Production AI must build the Rust service (apps/ai-rust/Dockerfile)');
+if (config.services?.ai?.build?.target !== 'runner-cpu')
+  throw new Error('Default production AI image must use the CPU target');
+if (gpuConfig.services?.ai?.build?.target !== 'runner-cuda')
+  throw new Error('GPU production override must use the CUDA target');
+if (gpuConfig.services?.ai?.image !== 'hiresense-ai-rust:cuda-local')
   throw new Error('GPU production override must use a distinct CUDA image tag');
 if ((gpuConfig.services?.ai?.gpus ?? []).length === 0)
   throw new Error('GPU production override must request GPU access');

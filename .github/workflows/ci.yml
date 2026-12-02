@@ -145,10 +145,10 @@ jobs:
           - image: web
             dockerfile: apps/web/Dockerfile
             args: ''
-          # CPU torch only: the CUDA wheels are far too large for a hosted runner.
+          # CPU target only: the CUDA devel image is far too large for a hosted runner.
           - image: ai
-            dockerfile: apps/ai/Dockerfile
-            args: --build-arg INFRA_AI_TORCH_EXTRA=cpu
+            dockerfile: apps/ai-rust/Dockerfile
+            args: --target runner-cpu
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -44,15 +44,19 @@ downloaded, never a whole repository.
 `/Zc:preprocessor` flag CUDA 13 needs, so `cargo` works from a plain shell. CUDA builds need the CUDA toolkit
 (`nvcc`); there is no Python, `uv` or PyTorch anywhere.
 
-## Docker
+## Docker and Compose
 
-`apps/ai-rust/Dockerfile` builds a CPU image (digest-pinned bases, PDFium pinned by tag and SHA-256, Tesseract `vie`/`eng`, non-root user):
+`apps/ai-rust/Dockerfile` has two targets with digest-pinned bases, PDFium pinned by tag and SHA-256, Tesseract `vie`/`eng` and a non-root user: `runner-cpu` (default) and `runner-cuda` (`nvidia/cuda` CUDA 13.0 runtime). `compose.yaml` builds the `ai` service from `runner-cpu` (image `hiresense-ai-rust:local`); `compose.gpu.yaml` switches it to `runner-cuda` (`hiresense-ai-rust:cuda-local`, `gpus: all`). The Python service is no longer built by Compose; `apps/ai` remains for host development (`pnpm dev:ai`).
 
 ```sh
 docker build -f apps/ai-rust/Dockerfile -t hiresense-ai-rust .
+docker build -f apps/ai-rust/Dockerfile --target runner-cuda -t hiresense-ai-rust:cuda .
 ```
 
-The container reads `AI_*` variables (it listens on `0.0.0.0:8000`; models cache in `/models/huggingface`, mount a volume there). Compose does not use it yet: `compose.yaml` still builds `apps/ai`. There is no CUDA image.
+- CUDA kernels are compiled to PTX for `CUDA_COMPUTE_CAP` (`infra.ai.cudaComputeCap` in `config.yml`, default 80) and JIT-compiled by the driver on newer GPUs; set the exact architecture (for example 120) to skip the JIT.
+- The CUDA image links `libcuda` and only starts under the NVIDIA container runtime.
+- The container reads `AI_*` variables, listens on `0.0.0.0:8000` and caches models in `/models/huggingface` (the `ai_model_cache` volume). The default `ai.ocr.visionModel` in Compose is `PaddlePaddle/PaddleOCR-VL`.
+- Healthcheck: `GET /ready?capabilities=pdf` through `curl` with the service key.
 
 ## Design
 

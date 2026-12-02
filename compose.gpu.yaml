@@ -1,9 +1,10 @@
 services:
   ai:
     build:
+      target: runner-cuda
       args:
-        INFRA_AI_TORCH_EXTRA: cuda
-    image: hiresense-ai:cuda-local
+        CUDA_COMPUTE_CAP: ${INFRA_AI_CUDA_COMPUTE_CAP:-80}
+    image: hiresense-ai-rust:cuda-local
     gpus: all
     environment:
       AI_EMBEDDING_ENABLED: ${AI_EMBEDDING_ENABLED:-true}
