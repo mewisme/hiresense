@@ -202,6 +202,12 @@ export const configSchema = {
     },
   },
   ai: {
+    // apps/ai-rust only (the Python service binds through uvicorn flags and HF_HOME).
+    host: 'AI_HOST',
+    port: 'AI_PORT',
+    logLevel: 'AI_LOG_LEVEL',
+    modelCacheDir: 'AI_MODEL_CACHE_DIR',
+    pdfium: { libraryPath: 'AI_PDFIUM_LIBRARY_PATH' },
     embedding: {
       enabled: 'AI_EMBEDDING_ENABLED',
       eagerLoad: 'AI_EMBEDDING_EAGER_LOAD',

@@ -1,0 +1,18 @@
+{
+  "name": "@hiresense/ai-rust",
+  "version": "0.0.1",
+  "description": "HireSense AI service, Rust implementation (same /v2 contract as @hiresense/ai); configured by the root config.yml",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "pdfium": "node scripts/fetch-pdfium.mjs",
+    "rust:build": "node scripts/cargo.mjs build --release --features cuda",
+    "rust:build:cpu": "node scripts/cargo.mjs build --release",
+    "rust:dev": "node ../../scripts/run-scoped-env.mjs ai -- node scripts/cargo.mjs run --profile fast --features cuda",
+    "rust:start": "node ../../scripts/run-scoped-env.mjs ai -- node scripts/cargo.mjs run --release --features cuda",
+    "rust:start:cpu": "node ../../scripts/run-scoped-env.mjs ai -- node scripts/cargo.mjs run --release",
+    "rust:check": "node scripts/cargo.mjs clippy --all-targets -- -D warnings && node scripts/cargo.mjs fmt --check",
+    "rust:test": "node scripts/cargo.mjs test",
+    "rust:bench": "node scripts/benchmark.mjs"
+  }
+}

@@ -211,6 +211,8 @@ importers:
 
   apps/ai: {}
 
+  apps/ai-rust: {}
+
   apps/api:
     dependencies:
       '@aws-sdk/client-s3':

@@ -174,6 +174,16 @@ backend:
         outputDimension: 1024
         normalize: true
 ai:
+  # --- AI — Local inference and PDF/OCR tool service (apps/ai, apps/ai-rust) ---
+  # apps/ai-rust only: listen address, log level (DEBUG|INFO|WARNING|ERROR), the shared Hugging Face
+  # cache (per-runtime cache dirs fall back to it; relative paths resolve from apps/ai-rust) and the
+  # PDFium shared library (a file or its directory; `pnpm --filter @hiresense/ai-rust pdfium` downloads it).
+  host: 127.0.0.1
+  port: 8000
+  logLevel: INFO
+  modelCacheDir: ../ai/.cache/huggingface
+  pdfium:
+    libraryPath: vendor/pdfium/bin
   embedding:
     enabled: true
     eagerLoad: true

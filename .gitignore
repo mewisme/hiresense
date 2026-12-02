@@ -54,3 +54,7 @@ config.*.yml
 
 # Legacy backup location (backups now go to OPS_BACKUP_DIR outside the checkout)
 /backups/
+
+# Rust AI service build output and downloaded PDFium
+/apps/ai-rust/target/
+/apps/ai-rust/vendor/
