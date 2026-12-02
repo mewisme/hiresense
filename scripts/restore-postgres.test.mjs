@@ -1,115 +1,23 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rmSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 
-// Failure-path tests for tools/ops/restore-postgres.sh. Every database/Docker/pnpm
-// command is a controlled fake placed on a minimal PATH, so nothing real is dropped,
-// restored, or migrated, and host clients (psql, docker, ...) can never leak in.
+import { repoPosix, run, skip, withSandbox } from './ops-test-harness.mjs';
 
-const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
-const scriptPath = join(repositoryRoot, 'tools', 'ops', 'restore-postgres.sh').replaceAll(
-  '\\',
-  '/',
-);
+// Failure-path and contract tests for tools/ops/restore-postgres.sh. Every database/Docker/pnpm
+// command is a controlled fake on a minimal PATH (see ops-test-harness.mjs). The script must
+// never drop or rename a database: it only creates a new staging database.
 
-function findBash() {
-  const candidates =
-    process.platform === 'win32'
-      ? [
-          join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe'),
-          join(process.env.ProgramW6432 ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe'),
-          join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Git', 'bin', 'bash.exe'),
-        ].filter((candidate) => existsSync(candidate))
-      : ['bash'];
-  return candidates[0];
-}
+const FAKES = ['psql', 'pg_restore', 'createdb', 'docker', 'pnpm'];
+const TARGET = 'hiresense_restore_20261127';
 
-const bash = findBash();
-
-function shell(command) {
-  const result = spawnSync(bash, ['-c', command], { encoding: 'utf8' });
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout.trim();
-}
-
-const posix = (path) => shell(`cd "${path.replaceAll('\\', '/')}" && pwd`);
-const bashPosix = shell('command -v bash');
-const repoPosix = posix(repositoryRoot);
-
-const BASE_TOOLS = ['dirname', 'basename', 'awk', 'tr', 'sha256sum'];
-const FAKE_TOOLS = ['psql', 'pg_restore', 'dropdb', 'createdb', 'docker', 'pnpm'];
-
-const FAKE_TEMPLATE = `#!${bashPosix}
-name="$(basename "$0")"
-printf '%s %s\\n' "$name" "$*" >> "$FAKE_LOG"
-if [[ -n "\${DATABASE_URL:-}" ]]; then printf 'ENV DATABASE_URL=%s\\n' "$DATABASE_URL" >> "$FAKE_LOG"; fi
-for rule in $FAKE_FAIL; do
-  if [[ "\${rule%%:*}" == "$name" && "$name $*" == *"\${rule#*:}"* ]]; then
-    echo "fake $name failure" >&2
-    exit 1
-  fi
-done
-case "$name $*" in
-  *information_schema*) echo "\${FAKE_TABLE_COUNT:-5}" ;;
-  *_prisma_migrations*) echo "\${FAKE_MIGRATION_COUNT:-3}" ;;
-  *"printenv POSTGRES_PASSWORD"*) echo "container-password" ;;
-esac
-exit 0
-`;
-
-function createSandbox({ withFakes = FAKE_TOOLS } = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'restore-postgres-test-'));
-  const bin = join(root, 'bin');
-  mkdirSync(bin);
-  for (const tool of BASE_TOOLS) {
-    const target = shell(`command -v ${tool}`);
-    writeFileSync(join(bin, tool), `#!${bashPosix}\nexec "${target}" "$@"\n`);
-    chmodSync(join(bin, tool), 0o755);
-  }
-  for (const tool of withFakes) {
-    writeFileSync(join(bin, tool), FAKE_TEMPLATE);
-    chmodSync(join(bin, tool), 0o755);
-  }
-  const dump = join(root, 'hiresense-test.dump').replaceAll('\\', '/');
-  writeFileSync(dump, 'not-a-real-dump');
-  const log = join(root, 'calls.log').replaceAll('\\', '/');
-  writeFileSync(log, '');
-  return {
-    root,
-    dump,
-    log,
-    bin: posix(bin),
-    calls: () => readFileSync(log, 'utf8'),
-    cleanup: () => rmSync(root, { recursive: true, force: true }),
-  };
-}
-
-function run(sandbox, env = {}, args = [sandbox.dump]) {
-  const result = spawnSync(bash, [scriptPath, ...args], {
-    encoding: 'utf8',
-    env: {
-      PATH: sandbox.bin,
-      FAKE_LOG: sandbox.log,
-      FAKE_FAIL: '',
-      OPS_BACKUP_RESTORE_CONFIRM: 'YES',
-      ...(process.platform === 'win32' ? { SYSTEMROOT: process.env.SYSTEMROOT } : {}),
-      ...env,
-    },
-  });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
-}
+const restore = (sandbox, env) =>
+  run(
+    'restore-postgres.sh',
+    sandbox,
+    { OPS_BACKUP_RESTORE_CONFIRM: 'YES', OPS_RESTORE_DATABASE: TARGET, ...env },
+    [sandbox.dump],
+  );
 
 const externalEnv = {
   OPS_BACKUP_SOURCE: 'external',
@@ -118,32 +26,25 @@ const externalEnv = {
   PGUSER: 'restore_user',
   PGDATABASE: 'scratch_db',
   PGPASSWORD: 'p@ss/w:rd',
+  PGSSLMODE: 'verify-full',
 };
-const localEnv = {
+const localEnv = (sandbox, extra = {}) => ({
   OPS_BACKUP_SOURCE: 'local',
-  INFRA_POSTGRES_USER: 'postgres',
-  INFRA_POSTGRES_DB: 'scratch_db',
-  INFRA_POSTGRES_PASSWORD: 'local-pass',
-};
-
-function withSandbox(options, body) {
-  const sandbox = createSandbox(options);
-  try {
-    return body(sandbox);
-  } finally {
-    sandbox.cleanup();
-  }
-}
-
-const skip = bash ? false : 'no usable bash found';
+  OPS_COMPOSE_ENV_FILE: sandbox.composeEnv,
+  ...extra,
+});
 
 function assertNoSuccess(result) {
   assert.doesNotMatch(result.stdout, /Restore completed successfully/);
 }
 
+function assertNeverDrops(calls) {
+  assert.doesNotMatch(calls, /dropdb|DROP DATABASE|ALTER DATABASE|--clean|--create/i);
+}
+
 test('refuses to run without explicit confirmation', { skip }, () =>
-  withSandbox({}, (sandbox) => {
-    const result = run(sandbox, { ...externalEnv, OPS_BACKUP_RESTORE_CONFIRM: 'yes' });
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const result = restore(sandbox, { ...externalEnv, OPS_BACKUP_RESTORE_CONFIRM: 'yes' });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /OPS_BACKUP_RESTORE_CONFIRM/);
     assert.equal(sandbox.calls(), '');
@@ -151,23 +52,60 @@ test('refuses to run without explicit confirmation', { skip }, () =>
   }),
 );
 
-test(
-  'rejects an invalid OPS_BACKUP_SOURCE and a missing dump before any command runs',
-  { skip },
-  () =>
-    withSandbox({}, (sandbox) => {
-      const invalid = run(sandbox, { ...externalEnv, OPS_BACKUP_SOURCE: 'cloud' });
-      assert.equal(invalid.status, 2);
-      const missing = run(sandbox, externalEnv, [`${sandbox.dump}.absent`]);
-      assert.equal(missing.status, 1);
-      assert.match(missing.stderr, /does not exist/);
-      assert.equal(sandbox.calls(), '');
-    }),
+test('rejects an invalid source and a missing dump before any command runs', { skip }, () =>
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const invalid = restore(sandbox, { ...externalEnv, OPS_BACKUP_SOURCE: 'cloud' });
+    assert.equal(invalid.status, 2);
+    const missing = run(
+      'restore-postgres.sh',
+      sandbox,
+      { OPS_BACKUP_RESTORE_CONFIRM: 'YES', OPS_RESTORE_DATABASE: TARGET, ...externalEnv },
+      [`${sandbox.dump}.absent`],
+    );
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /does not exist/);
+    assert.equal(sandbox.calls(), '');
+  }),
+);
+
+test('OPS_RESTORE_DATABASE must be a valid new hiresense_restore_ name', { skip }, () =>
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const cases = [
+      ['', /OPS_RESTORE_DATABASE is required/],
+      ['Hiresense_restore_x', /lowercase letters, digits and underscores/],
+      ['hiresense_restore_é', /lowercase letters, digits and underscores/],
+      ['hiresense-restore-x', /lowercase letters, digits and underscores/],
+      ['production', /must start with 'hiresense_restore_'/],
+      ['hiresense_restore_', /must start with 'hiresense_restore_'/],
+      [`hiresense_restore_${'a'.repeat(46)}`, /at most 63 bytes/],
+    ];
+    for (const [name, pattern] of cases) {
+      const result = restore(sandbox, { ...externalEnv, OPS_RESTORE_DATABASE: name });
+      assert.equal(result.status, 1, name);
+      assert.match(result.stderr, pattern, name);
+      assert.equal(sandbox.calls(), '', name);
+    }
+    const accepted = restore(sandbox, {
+      ...externalEnv,
+      OPS_RESTORE_DATABASE: `hiresense_restore_${'a'.repeat(45)}`,
+    });
+    assert.equal(accepted.status, 0, accepted.stderr);
+  }),
+);
+
+test('the staging database must differ from the source database', { skip }, () =>
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const result = restore(sandbox, { ...externalEnv, PGDATABASE: TARGET });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /must differ from the source database/);
+    assert.doesNotMatch(sandbox.calls(), /createdb|pg_restore -h/);
+    assertNoSuccess(result);
+  }),
 );
 
 test('external mode with missing host clients fails without falling back to Docker', { skip }, () =>
   withSandbox({ withFakes: ['docker', 'pnpm'] }, (sandbox) => {
-    const result = run(sandbox, externalEnv);
+    const result = restore(sandbox, externalEnv);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /required command 'psql'/);
     assert.equal(sandbox.calls(), '');
@@ -176,60 +114,89 @@ test('external mode with missing host clients fails without falling back to Dock
 );
 
 test('external mode requires an explicit target', { skip }, () =>
-  withSandbox({}, (sandbox) => {
-    const result = run(sandbox, { OPS_BACKUP_SOURCE: 'external' });
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const result = restore(sandbox, { OPS_BACKUP_SOURCE: 'external' });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /PGHOST, PGPORT, PGUSER, and PGDATABASE are required/);
     assert.equal(sandbox.calls(), '');
   }),
 );
 
-test('local mode without Docker fails before any destructive work', { skip }, () =>
+test('local mode needs Docker and the explicit Compose env file', { skip }, () => {
   withSandbox({ withFakes: ['psql', 'pg_restore'] }, (sandbox) => {
-    const result = run(sandbox, localEnv);
+    const result = restore(sandbox, localEnv(sandbox));
     assert.equal(result.status, 1);
     assert.match(result.stderr, /required command 'docker'/);
     assert.equal(sandbox.calls(), '');
+  });
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const result = restore(sandbox, localEnv(sandbox, { OPS_COMPOSE_ENV_FILE: '' }));
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /OPS_COMPOSE_ENV_FILE is required/);
+    assert.equal(sandbox.calls(), '');
+  });
+});
+
+test('a missing checksum sidecar aborts before creating anything', { skip }, () =>
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    rmSync(sandbox.sidecar);
+    const result = restore(sandbox, externalEnv);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /checksum sidecar .* is required but missing/);
+    assert.equal(sandbox.calls(), '');
+    assertNoSuccess(result);
   }),
 );
 
-test('a checksum mismatch aborts before dropping the database', { skip }, () =>
-  withSandbox({}, (sandbox) => {
-    writeFileSync(
-      sandbox.dump.replace(/\.dump$/, '.sha256'),
-      `${'0'.repeat(64)}  hiresense-test.dump\n`,
-    );
-    const result = run(sandbox, externalEnv);
+test('a checksum mismatch aborts before creating anything', { skip }, () =>
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    writeFileSync(sandbox.sidecar, `${'0'.repeat(64)}  hiresense-test.dump\n`);
+    const result = restore(sandbox, externalEnv);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /checksum mismatch/);
-    assert.doesNotMatch(sandbox.calls(), /dropdb/);
+    assert.doesNotMatch(sandbox.calls(), /createdb/);
     assertNoSuccess(result);
   }),
 );
 
-test('a corrupt dump aborts before dropping the database', { skip }, () =>
-  withSandbox({}, (sandbox) => {
-    const result = run(sandbox, { ...externalEnv, FAKE_FAIL: 'pg_restore:--list' });
+test('a corrupt dump aborts before creating anything', { skip }, () =>
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const result = restore(sandbox, { ...externalEnv, FAKE_FAIL: 'pg_restore:--list' });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /not a readable pg_restore archive/);
-    assert.doesNotMatch(sandbox.calls(), /dropdb|createdb/);
+    assert.doesNotMatch(sandbox.calls(), /createdb/);
     assertNoSuccess(result);
   }),
 );
 
-test('a non-zero pg_restore fails the restore and reports no success', { skip }, () =>
-  withSandbox({}, (sandbox) => {
-    const result = run(sandbox, { ...externalEnv, FAKE_FAIL: 'pg_restore:--exit-on-error' });
+test('createdb failing (database exists) never reuses or drops it', { skip }, () =>
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const result = restore(sandbox, { ...externalEnv, FAKE_FAIL: 'createdb:' });
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /RESTORE FAILED/);
-    assert.doesNotMatch(sandbox.calls(), /pnpm/);
+    assert.match(result.stderr, /could not create staging database/);
+    const calls = sandbox.calls();
+    assert.doesNotMatch(calls, /pg_restore -h/);
+    assertNeverDrops(calls);
+    assertNoSuccess(result);
+  }),
+);
+
+test('a non-zero pg_restore marks the staging database unusable and stops', { skip }, () =>
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const result = restore(sandbox, { ...externalEnv, FAKE_FAIL: 'pg_restore:--exit-on-error' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /staging database '.*' is NOT usable/);
+    assert.match(result.stderr, /choose a new OPS_RESTORE_DATABASE name/);
+    const calls = sandbox.calls();
+    assert.doesNotMatch(calls, /pnpm/);
+    assertNeverDrops(calls);
     assertNoSuccess(result);
   }),
 );
 
 test('a failing count query fails the restore and reports no success', { skip }, () =>
-  withSandbox({}, (sandbox) => {
-    const result = run(sandbox, { ...externalEnv, FAKE_FAIL: 'psql:information_schema' });
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const result = restore(sandbox, { ...externalEnv, FAKE_FAIL: 'psql:information_schema' });
     assert.notEqual(result.status, 0);
     assert.doesNotMatch(sandbox.calls(), /pnpm/);
     assertNoSuccess(result);
@@ -237,11 +204,15 @@ test('a failing count query fails the restore and reports no success', { skip },
 );
 
 test('zero restored tables or migrations is a failure', { skip }, () =>
-  withSandbox({}, (sandbox) => {
-    const noTables = run(sandbox, { ...externalEnv, FAKE_TABLE_COUNT: '0' });
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const noTables = restore(sandbox, { ...externalEnv, FAKE_TABLE_COUNT: '0' });
     assert.notEqual(noTables.status, 0);
     assert.match(noTables.stderr, /no public tables/);
-    const noMigrations = run(sandbox, { ...externalEnv, FAKE_MIGRATION_COUNT: '0' });
+    const noMigrations = restore(sandbox, {
+      ...externalEnv,
+      OPS_RESTORE_DATABASE: `${TARGET}_b`,
+      FAKE_MIGRATION_COUNT: '0',
+    });
     assert.notEqual(noMigrations.status, 0);
     assert.match(noMigrations.stderr, /no completed migrations/);
     assert.doesNotMatch(sandbox.calls(), /pnpm/);
@@ -250,32 +221,55 @@ test('zero restored tables or migrations is a failure', { skip }, () =>
   }),
 );
 
-test('a failed migration deploy fails the restore and reports no success', { skip }, () =>
-  withSandbox({}, (sandbox) => {
-    const result = run(sandbox, { ...externalEnv, FAKE_FAIL: 'pnpm:migrate' });
+test('a failed staging migration leaves the source database untouched', { skip }, () =>
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const result = restore(sandbox, { ...externalEnv, FAKE_FAIL: 'pnpm:migrate' });
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /RESTORE FAILED/);
+    assert.match(result.stderr, /staging database '.*' is NOT usable/);
+    const calls = sandbox.calls();
+    assert.doesNotMatch(calls, /auth_sessions/, 'revoke must not run after a failed migration');
+    assert.doesNotMatch(calls, /(createdb|pg_restore|psql).*\bscratch_db\b/);
+    assertNeverDrops(calls);
+    assertNoSuccess(result);
+  }),
+);
+
+test('a failed session revoke fails the restore', { skip }, () =>
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const result = restore(sandbox, { ...externalEnv, FAKE_FAIL: 'psql:auth_sessions' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /NOT usable/);
     assertNoSuccess(result);
   }),
 );
 
 test(
-  'external success restores into the explicit target and migrates that exact target',
+  'external success restores, migrates and revokes sessions on the new database only',
   { skip },
   () =>
-    withSandbox({}, (sandbox) => {
-      const result = run(sandbox, externalEnv);
+    withSandbox({ withFakes: FAKES }, (sandbox) => {
+      const result = restore(sandbox, externalEnv);
       assert.equal(result.status, 0, result.stderr);
       assert.match(result.stdout, /Restore completed successfully/);
+      assert.match(result.stdout, /scratch_db' was not modified/);
       const calls = sandbox.calls();
+      assertNeverDrops(calls);
       assert.match(
         calls,
-        /^dropdb -h db\.example -p 5433 -U restore_user --if-exists scratch_db$/m,
+        new RegExp(`^createdb -h db\\.example -p 5433 -U restore_user ${TARGET}$`, 'm'),
       );
-      assert.match(calls, /^createdb -h db\.example -p 5433 -U restore_user scratch_db$/m);
       assert.match(
         calls,
-        /pg_restore -h db\.example -p 5433 -U restore_user -d scratch_db --exit-on-error --no-owner --no-privileges /,
+        new RegExp(
+          `pg_restore -h db\\.example -p 5433 -U restore_user -d ${TARGET} --exit-on-error --no-owner --no-privileges `,
+        ),
+      );
+      assert.match(
+        calls,
+        new RegExp(
+          `^psql -h db\\.example -p 5433 -U restore_user -d ${TARGET} .*information_schema`,
+          'm',
+        ),
       );
       assert.match(
         calls,
@@ -283,48 +277,75 @@ test(
       );
       assert.match(
         calls,
-        /^ENV DATABASE_URL=postgresql:\/\/restore_user:p%40ss%2Fw%3Ard@db\.example:5433\/scratch_db\?schema=public$/m,
+        new RegExp(
+          `^ENV DATABASE_URL=postgresql://restore_user:p%40ss%2Fw%3Ard@db\\.example:5433/${TARGET}\\?schema=public&sslmode=verify-full$`,
+          'm',
+        ),
+      );
+      const revoke = calls.indexOf('UPDATE public.auth_sessions SET revoked_at');
+      assert.ok(revoke > calls.indexOf('prisma migrate deploy'), 'revoke runs after the migration');
+      assert.match(calls, /UPDATE public\.web_push_subscriptions SET revoked_at/);
+      assert.match(
+        calls,
+        /UPDATE public\.notification_deliveries SET status = 'SKIPPED' WHERE status = 'PENDING'/,
       );
       assert.doesNotMatch(calls, /^docker /m);
-      assert.doesNotMatch(calls, /\|\| true/);
+      assert.doesNotMatch(calls, /psql .*-d scratch_db/);
     }),
 );
 
-test(
-  'local success restores through Compose and migrates through the migrate service',
-  { skip },
-  () =>
-    withSandbox({}, (sandbox) => {
-      const result = run(sandbox, localEnv);
-      assert.equal(result.status, 0, result.stderr);
-      assert.match(result.stdout, /Restore completed successfully/);
-      const calls = sandbox.calls();
-      assert.match(calls, /exec -T postgres dropdb -U postgres --if-exists scratch_db/);
-      assert.match(calls, /exec -T postgres createdb -U postgres scratch_db/);
-      assert.match(
-        calls,
-        /exec -T postgres pg_restore -U postgres -d scratch_db --exit-on-error --no-owner --no-privileges/,
-      );
-      assert.match(calls, /run --rm --no-deps -e DATABASE_URL migrate/);
-      assert.match(
-        calls,
-        /^ENV DATABASE_URL=postgresql:\/\/postgres:local-pass@postgres:5432\/scratch_db\?schema=public$/m,
-      );
-      assert.doesNotMatch(calls, /^pnpm /m);
-    }),
-);
-
-test('local mode never invents a fallback database password', { skip }, () =>
-  withSandbox({}, (sandbox) => {
-    const { INFRA_POSTGRES_PASSWORD: _unused, ...envWithoutPassword } = localEnv;
-    const result = run(sandbox, envWithoutPassword);
+test('local success uses the explicit Compose selection and the new database', { skip }, () =>
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const result = restore(
+      sandbox,
+      localEnv(sandbox, { OPS_COMPOSE_PROJECT: 'hs-prod', OPS_COMPOSE_GPU: 'true' }),
+    );
     assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Restore completed successfully/);
+    const selection = `compose -p hs-prod --project-directory ${repoPosix} --env-file \\S+/compose\\.env --profile prod -f ${repoPosix}/compose\\.yaml -f ${repoPosix}/compose\\.gpu\\.yaml`;
     const calls = sandbox.calls();
-    assert.match(calls, /printenv POSTGRES_PASSWORD/);
+    assertNeverDrops(calls);
     assert.match(
       calls,
-      /ENV DATABASE_URL=postgresql:\/\/postgres:container-password@postgres:5432\//,
+      new RegExp(`^docker ${selection} exec -T postgres createdb -U postgres ${TARGET}$`, 'm'),
     );
-    assert.doesNotMatch(calls, /:postgres@postgres/);
+    assert.match(
+      calls,
+      new RegExp(
+        `^docker ${selection} exec -T postgres pg_restore -U postgres -d ${TARGET} --exit-on-error --no-owner --no-privileges$`,
+        'm',
+      ),
+    );
+    assert.match(
+      calls,
+      new RegExp(
+        `^docker ${selection} exec -T postgres psql -U postgres -d ${TARGET} .*information_schema`,
+        'm',
+      ),
+    );
+    assert.match(
+      calls,
+      new RegExp(
+        `^docker ${selection} run --rm --no-deps -e BACKEND_DATABASE_NAME=${TARGET} migrate$`,
+        'm',
+      ),
+    );
+    assert.match(
+      calls,
+      /exec -T postgres psql -U postgres -d hiresense_restore_\d+ .*UPDATE public\.auth_sessions/s,
+    );
+    assert.doesNotMatch(calls, /^pnpm /m);
+    assert.doesNotMatch(calls, /psql .*-d source_db/);
+  }),
+);
+
+test('local mode never touches the source database name', { skip }, () =>
+  withSandbox({ withFakes: FAKES }, (sandbox) => {
+    const result = restore(sandbox, localEnv(sandbox, { PGUSER: 'u', PGDATABASE: 'prod_db' }));
+    assert.equal(result.status, 0, result.stderr);
+    const calls = sandbox.calls();
+    assert.doesNotMatch(calls, /-d prod_db/);
+    assert.doesNotMatch(calls, /printenv/);
+    assert.doesNotMatch(calls, /compose\.gpu\.yaml/);
   }),
 );

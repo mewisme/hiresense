@@ -44,3 +44,13 @@ config.*.yml
 
 # Local agent skill installation metadata
 /skills-lock.json
+
+# tools/ops and tools/seed sources are tracked; local data, auth state and dumps never are
+/tools/seed/.local/
+/tools/seed/SITE_CONFIG.md
+/tools/**/*.dump
+/tools/**/*.schema.sql
+/tools/**/*.sha256
+
+# Legacy backup location (backups now go to OPS_BACKUP_DIR outside the checkout)
+/backups/

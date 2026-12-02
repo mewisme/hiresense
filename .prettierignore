@@ -12,3 +12,6 @@ apps/api/src/generated
 test-results
 data/seed/market/*.json
 .react-email
+
+# Recorded third-party pages used as extractor fixtures
+tools/seed/fixtures/

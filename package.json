@@ -52,7 +52,7 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm test:env && pnpm -r --if-present test",
     "test:node": "pnpm test:env && pnpm -r --if-present --filter \"!@hiresense/ai\" test",
-    "test:env": "node --test scripts/scoped-env.test.mjs scripts/restore-postgres.test.mjs scripts/email-theme.test.mjs",
+    "test:env": "node --test scripts/scoped-env.test.mjs scripts/restore-postgres.test.mjs scripts/backup-postgres.test.mjs scripts/email-theme.test.mjs",
     "emails:theme": "node scripts/generate-email-theme.mjs",
     "emails:theme:check": "node scripts/generate-email-theme.mjs --check",
     "emails:dev": "pnpm --filter @hiresense/api emails:dev",
