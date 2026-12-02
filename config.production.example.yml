@@ -1,0 +1,308 @@
+# HireSense production configuration (config.yml), the only configuration file.
+# Copy to a deployment-only file outside Git with restricted permissions; start with
+#   node scripts/run-scoped-env.mjs compose --config /etc/hiresense/config.yml -- docker compose --profile prod up -d --build
+# (or pnpm compose:prod with that file as config.yml). Keys are camelCase groups that
+# scripts/config-schema.mjs maps to the environment variables named in the comments below.
+# null (or a missing key) leaves a variable unset; '' sets it empty.
+
+infra:
+  postgres:
+    # --- INFRA — Compose provisioning and published host ports ---
+    db: hiresense
+    user: hiresense
+    password: ''
+  api:
+    publishedPort: 4000
+  web:
+    publishedPort: 3000
+  ai:
+    healthStartPeriod: 5m
+    # compose.gpu.yaml only: CUDA architecture the apps/ai-rust kernels are compiled for (PTX, JIT-compiled
+    # by the driver on newer GPUs). 80 runs on every GPU from Ampere on; set e.g. 120 for Blackwell-only fleets.
+    cudaComputeCap: 80
+  cliproxy:
+    # CLIProxyAPI (Codex OAuth gateway) client key; must equal BACKEND_AI_API_KEY. Only A-Z a-z 0-9 _ -.
+    apiKey: ''
+  prometheus:
+    # Observability overlay only (compose.observability.yaml): loopback host port, default 9090.
+    # publishedPort: 9090
+  grafana:
+    # Required when the observability profile is deployed; loopback host port defaults to 3001.
+    # adminPassword: ''
+    # publishedPort: 3001
+serviceAuth:
+  # --- BACKEND — AI client and shared service-auth contract ---
+  # Pre-shared key for service-to-service auth between backend (api, worker) and AI service (apps/ai).
+  # Required in production (minimum 32 UTF-8 bytes). Both services must receive this exact same value.
+  apiKey: ''
+  allowUnauthenticated: false
+api:
+  # --- API — HTTP runtime, authentication, email and rate limits ---
+  port: 4000
+  # Recommended for public deployments: hides demo credentials and AI docs.
+  # Production NODE_ENV always disables the demo-account API, whatever this says; keep true for the AI docs.
+  disableDevEndpoints: true
+  corsAllowedOrigins: https://app.example.com
+  emailVerificationTtlHours: 24
+  rateLimit:
+    expensiveMax: 10
+    expensiveTtlMs: 60000
+    # Anonymous job search and facets, per IP.
+    publicMax: 120
+    publicTtlMs: 60000
+  auth:
+    # Absolute session lifetime from sign-in; refresh rotation never extends it.
+    sessionMaxAge: 30d
+    jwt:
+      accessSecret: ''
+      refreshSecret: ''
+      accessTtl: 15m
+      refreshTtl: 30d
+worker:
+  queue:
+    # --- WORKER — Runtime and workload scheduling ---
+    concurrency: 2
+    reconcileIntervalMs: 30000
+  recovery:
+    enabled: true
+    maxAttempts: 5
+    baseDelayMs: 60000
+    maxDelayMs: 7200000
+    batchSize: 50
+    failedWindowHours: 24
+    missingWindowHours: 72
+  notifications:
+    concurrency: 10
+    reconcileIntervalMs: 5000
+  retention:
+    # Daily bounded purge of expired sessions/tokens/notifications/embeddings/abandoned uploads.
+    # Audit events are kept forever unless WORKER_RETENTION_AUDIT_DAYS is greater than 0.
+    enabled: true
+    intervalMs: 86400000
+    batchSize: 1000
+    maxBatches: 50
+    authSessionDays: 30
+    authTokenDays: 7
+    notificationDays: 90
+    embeddingDays: 30
+    uploadHours: 24
+    auditDays: 0
+backend:
+  database:
+    # --- DATABASE — API, worker and database tools ---
+    user: hiresense
+    password: ''
+    name: hiresense
+  valkey:
+    # --- BACKEND — Valkey and queue contract ---
+    # Valkey connection: Connection string (BACKEND_VALKEY_URL) or individual variables below
+    # url: rediss://default:password@valkey.example.com:6380/0
+    database: 0
+    # Empty = the BACKEND_VALKEY_URL scheme decides (rediss:// is TLS). true upgrades redis:// to TLS;
+    # false together with rediss:// fails startup.
+    tls: ''
+    username: ''
+    password: ''
+  queue:
+    prefix: hiresense
+    maxAttempts: 4
+    backoffMs: 2000
+    lockDurationMs: 30000
+    stalledIntervalMs: 30000
+  realtime:
+    # --- BACKEND — Realtime invalidation (WebSocket; REST remains the source of truth) ---
+    enabled: false
+    maxConnectionsPerSession: 8
+    maxSubscriptionsPerConnection: 64
+  email:
+    # --- BACKEND — Shared email and recruitment notifications ---
+    webPublicUrl: https://app.example.com
+    resendApiKey: ''
+    from: HireSense <noreply@example.com>
+  notifications:
+    # Enable only after migration and channel-specific provider smoke.
+    enabled: false
+    emailEnabled: false
+  push:
+    enabled: false
+    vapidPublicKey: ''
+    vapidPrivateKey: ''
+    vapidSubject: ''
+  storage:
+    # --- BACKEND — Storage providers ---
+    # Storage provider: r2 or seed (seed is disk-backed, for development and CI only)
+    provider: r2
+    seedDir: ''
+    r2:
+      accountId: ''
+      accessKeyId: ''
+      secretAccessKey: ''
+      bucket: ''
+      publicUrl: ''
+  systemOne:
+    # TypeSafe System One (Jev) verifier, called directly (https://docs.typesafe.ai). It never generates
+    # text: it checks that resume skills and recommendation requirement judgments are supported by their
+    # cited source text. Pin the versioned model id (an alias such as jev-latest moves with new releases).
+    # Enabling it requires BASE_URL, KEY and MODEL. Fail-closed for recommendations, fail-open for resume skills.
+    enabled: false
+    baseUrl: https://api.typesafe.ai/v1
+    key: ''
+    model: jev-1.14.0
+    timeoutSeconds: 30
+    concurrency: 8
+    # A requirement judgment is downgraded to NOT_EVIDENCED when Jev answers NOT_EVIDENCED at or above this confidence.
+    requirementUnsupportedConfidence: 0.8
+    # A resume skill is dropped when Jev's probability that its excerpt claims the skill is below this value.
+    skillRejectProbability: 0.15
+  ai:
+    requestTimeoutMs: 30000
+    staleRunAfterMs: 300000
+    recommendationCorpusMaxJobs: 2000
+    api:
+      # --- BACKEND — AI inference orchestration (API + worker) ---
+      # The backend owns prompts, schemas and every remote OpenAI-compatible/Anthropic call; the AI service
+      # (apps/ai) only runs local models and PDF/OCR tools. Names below are read by api and worker only.
+      # No alias reads the old AI_API_* / AI_{LLM,OCR,EMBEDDING}_API_* names.
+      #
+      # Shared remote endpoint. PROVIDER picks the wire protocol:
+      #   openai-compatible (default): chat-completions server, include /v1 in BASE_URL, Bearer auth.
+      #   anthropic: Anthropic Messages API (https://api.anthropic.com), x-api-key auth.
+      # Per-capability BACKEND_AI_{LLM,OCR,EMBEDDING}_API_{BASE_URL,KEY,PROVIDER,MODEL,TIMEOUT_SECONDS,COOLDOWN_SECONDS}
+      # override the shared values when set. Embeddings are OpenAI-protocol only (no /embeddings on Anthropic).
+      baseUrl: ''
+      key: ''
+      cooldownSeconds: 30
+      provider: openai-compatible
+      # Anthropic only: anthropic-version header sent with every Messages request.
+      anthropicVersion: 2026-10-21
+    llm:
+      # Business enablement per capability (false when unset). Mirror the local AI_*_ENABLED flags below.
+      enabled: false
+      # Provider per capability: auto | local | openai-compatible | anthropic (embeddings: no anthropic).
+      # auto = remote first when configured, local fallback only if *_LOCAL_FALLBACK=true.
+      # local = Python service only. openai-compatible/anthropic = that endpoint only, no failover.
+      provider: auto
+      localFallback: true
+      profile:
+        maxNewTokens: 1536
+        timeoutSeconds: 40
+      recommendation:
+        maxNewTokens: 3072
+        timeoutSeconds: 120
+      remote:
+        # Sampling temperature sent on remote calls; local generation budgets live in AI_LLM_DEFAULT_* below.
+        temperature: '0.0'
+        # --- BACKEND — AI LLM (remote model, budgets, local request limits) ---
+        # Remote model id; required for an explicit remote provider, with auto it is tried first when set.
+        model: ''
+        timeoutSeconds: 300
+        # auto omits reasoning_effort; native levels: none, minimal, low, medium, high, xhigh, max.
+        reasoningEffort: max
+        maxContextLength: 1100000
+        structuredOutput: json_schema
+        budgetRatio: 0.5
+        # Concurrent remote LLM calls per process; one CV analysis fans out into several parts.
+        concurrency: 8
+        # Output cap sent as max_tokens on every remote call (min(request, cap)).
+        maxTokens: 4096
+    ocr:
+      enabled: false
+      provider: auto
+      localFallback: true
+      # Optional lightweight HTTP OCR service called directly by the backend (multipart PNG `file` -> {text}).
+      httpOcrUrl: ''
+      remote:
+        # --- BACKEND — AI OCR (remote vision model, fallback budget, HTTP OCR) ---
+        # Remote vision model id: tried first when set (provider auto), then local OCR, then HTTP OCR if configured.
+        model: ''
+        timeoutSeconds: 300
+        reasoningEffort: max
+        maxTokens: 4096
+        budgetRatio: 0.6
+    embedding:
+      enabled: true
+      provider: auto
+      localFallback: true
+      remote:
+        # --- BACKEND — AI embeddings (remote endpoint parameters; local identity comes from the AI service) ---
+        # Remote model id on the shared API. The remote identity needs an explicit dimension and max length
+        # unless the model is BAAI/bge-m3 (1024 dims, 8192 tokens).
+        model: ''
+        timeoutSeconds: 30
+        batchSize: 8
+        maxLength: 8192
+        outputDimension: 1024
+        normalize: true
+ai:
+  # --- AI — Local inference and PDF/OCR tool service (apps/ai, apps/ai-rust) ---
+  # apps/ai-rust only; see config.example.yml.
+  host: 0.0.0.0
+  port: 8000
+  logLevel: INFO
+  modelCacheDir: /models/huggingface
+  pdfium:
+    libraryPath: /opt/pdfium/lib
+  embedding:
+    # Only local model/device/cache/pixel settings; remote providers are configured in BACKEND_AI_* above.
+    # Embedding runtime.
+    enabled: true
+    eagerLoad: true
+    provider: auto
+    model: BAAI/bge-m3
+    revision: e1f456861c4ba62db1cf7fc31093d04e66b5040f
+    device: cuda
+    dtype: auto
+    batchSize: 8
+    maxLength: 8192
+    outputDimension: 1024
+    normalize: true
+    trustRemoteCode: false
+    allowRestrictedLicense: false
+  llm:
+    # LLM runtime (generic local text generation). Disable eager load/warmup when the LLM is remote-only.
+    enabled: false
+    eagerLoad: true
+    warmup: true
+    model: Qwen/Qwen2.5-1.5B-Instruct
+    device: cuda
+    dtype: auto
+    # Technical ceilings: requests above these (or the model context) are rejected, never clamped.
+    maxOutputTokens: 8192
+    maxRequestTimeoutSeconds: 300
+    defaultMaxNewTokens: 2048
+    defaultTemperature: '0.0'
+    defaultTimeoutSeconds: 60
+  ocr:
+    # OCR runtime (local vision VLM, then Tesseract; no HTTP/remote path inside the AI service).
+    enabled: false
+    eagerLoad: true
+    mode: auto
+    visionModel: Qwen/Qwen2-VL-2B-Instruct
+    visionDevice: cuda
+    visionDtype: auto
+    timeoutSeconds: 60
+    maxImagePixels: 25000000
+    maxDocumentPixels: 100000000
+web:
+  # --- WEB — Server configuration and browser-public values ---
+  port: 3000
+  apiInternalUrl: http://api:4000
+  # Empty keeps browser requests on the current origin through the web /api proxy.
+  publicApiUrl: ''
+  # Public wss:// URL ending in /api/realtime/ws; required when BACKEND_REALTIME_ENABLED=true.
+  # The reverse proxy must forward Upgrade/Connection headers to the API for this path.
+  publicRealtimeUrl: ''
+ops:
+  backup:
+    # --- OPS — Operational tools ---
+    # Backup configuration
+    enabled: true
+    source: local
+    # Absolute directory OUTSIDE the checkout; backups are published only after dump, schema and checksum succeed.
+    directory: ''
+    # restore-postgres.sh restores into a NEW database named hiresense_restore_<name>; it never drops one.
+    restoreDatabase: ''
+    # Local backup/restore use exactly this Compose selection (the config.yml used to deploy the stack).
+    composeConfigFile: ''
+    composeProject: ''
+    composeGpu: false

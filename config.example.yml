@@ -1,8 +1,11 @@
-# HireSense configuration (config.yml). Copy to config.yml; never commit real secrets.
-# Overrides .env per variable; .env remains the fallback. Keys are camelCase, groups are free-form
-# but must match scripts/config-schema.mjs. null (or a missing key) leaves a variable unset; "" sets it empty.
+# HireSense development configuration (config.yml), the only configuration file.
+# Copy to config.yml (gitignored); never commit real secrets. Keys are camelCase groups that
+# scripts/config-schema.mjs maps to the environment variables named in the comments below.
+# null (or a missing key) leaves a variable unset; '' sets it empty.
+# The launcher (scripts/run-scoped-env.mjs) hands each process only the variables of its scope.
 
 compose:
+  # --- INFRA — Compose provisioning and published host ports ---
   profiles: dev
 infra:
   postgres:
@@ -18,14 +21,35 @@ infra:
     publishedPort: 3000
   ai:
     healthStartPeriod: 5m
+    # compose.gpu.yaml only: CUDA architecture the apps/ai-rust kernels are compiled for (PTX, JIT-compiled
+    # by the driver on newer GPUs). 80 runs on every GPU from Ampere on; set e.g. 120 for Blackwell-only fleets.
+    cudaComputeCap: 80
+  cliproxy:
+    # CLIProxyAPI (Codex OAuth gateway). Client key the API/worker send; must equal BACKEND_AI_API_KEY
+    # when BACKEND_AI_API_BASE_URL points at it. Only A-Z a-z 0-9 _ -, e.g. `openssl rand -hex 24`.
+    apiKey: ''
+    publishedPort: 8317
+  prometheus:
+    # Observability overlay only (compose.observability.yaml): loopback host port, default 9090.
+    # publishedPort: 9090
+  grafana:
+    # Required when the observability profile is deployed; loopback host port defaults to 3001.
+    # adminPassword: ''
+    # publishedPort: 3001
 database:
+  # --- DATABASE — API, worker and database tools ---
   url: postgresql://postgres:postgres@localhost:5432/hiresense_dev?schema=public
 serviceAuth:
   apiKey: ''
   allowUnauthenticated: true
 api:
+  # --- API — HTTP runtime, authentication, email and rate limits ---
   port: 4000
+  # Demo-account API and AI docs exist only when NODE_ENV is development or test and this is not true.
+  # Any other NODE_ENV (production, staging, unset) always disables them and sets Secure cookies.
+  # WARNING: demo credentials include ADMIN; disable on public deployments.
   disableDevEndpoints: false
+  # Per process: API + worker + offline evaluator must fit the server/session pool budget.
   databasePoolMax: 4
   corsAllowedOrigins: http://localhost:3000,http://127.0.0.1:3000
   trustProxyHops: 1
@@ -33,17 +57,21 @@ api:
   rateLimit:
     expensiveMax: 10
     expensiveTtlMs: 60000
+    # Anonymous job search and facets, per IP.
     publicMax: 120
     publicTtlMs: 60000
   auth:
+    # Absolute session lifetime from sign-in; refresh rotation never extends it.
     sessionMaxAge: 30d
     jwt:
+      # Required for API startup. Use distinct random values of at least 32 bytes.
       accessSecret: ''
       refreshSecret: ''
       accessTtl: 15m
       refreshTtl: 30d
 worker:
   port: 4100
+  # --- WORKER — Runtime and workload scheduling ---
   databasePoolMax: 4
   queue:
     concurrency: 2
@@ -60,6 +88,8 @@ worker:
     concurrency: 10
     reconcileIntervalMs: 5000
   retention:
+    # Daily bounded purge of expired sessions/tokens/notifications/embeddings/abandoned uploads.
+    # Audit events are kept forever unless WORKER_RETENTION_AUDIT_DAYS is greater than 0.
     enabled: true
     intervalMs: 86400000
     batchSize: 1000
@@ -72,6 +102,7 @@ worker:
     auditDays: 0
 backend:
   database:
+    # --- BACKEND — AI client and shared service-auth contract ---
     # host: localhost
     # port: 5432
     # user: postgres
@@ -81,8 +112,11 @@ backend:
   valkey:
     # url: redis://localhost:6379/0
     host: localhost
+    # --- BACKEND — Valkey and queue contract ---
     port: 6379
     database: 0
+    # Empty = the BACKEND_VALKEY_URL scheme decides (rediss:// is TLS). true upgrades redis:// to TLS;
+    # false together with rediss:// fails startup.
     tls: ''
     username: ''
     password: ''
@@ -93,14 +127,17 @@ backend:
     lockDurationMs: 30000
     stalledIntervalMs: 30000
   realtime:
+    # --- BACKEND — Realtime invalidation (WebSocket; REST remains the source of truth) ---
     enabled: false
     maxConnectionsPerSession: 8
     maxSubscriptionsPerConnection: 64
   email:
+    # --- BACKEND — Shared email and recruitment notifications ---
     webPublicUrl: http://localhost:3000
     resendApiKey: ''
     from: HireSense <onboarding@resend.dev>
   notifications:
+    # Enable in-app after migration; external channels require separate opt-in and configuration.
     enabled: false
     emailEnabled: false
   push:
@@ -109,6 +146,7 @@ backend:
     vapidPrivateKey: ''
     vapidSubject: ''
   storage:
+    # --- BACKEND — Storage providers ---
     provider: seed
     seedDir: ''
     r2:
@@ -136,16 +174,33 @@ backend:
     baseUrl: http://localhost:8000
     requestTimeoutMs: 30000
     recommendationTimeoutMs: 135000
+    # Stale-run window (minimum 30000). Heartbeats run every min(30s, window / 3).
     staleRunAfterMs: 300000
+    # Most recently published eligible jobs considered per recommendation run (1-20000).
     recommendationCorpusMaxJobs: 2000
     api:
+      # --- BACKEND — AI inference orchestration (API + worker) ---
+      # The backend owns prompts, schemas and every remote OpenAI-compatible/Anthropic call; the AI service
+      # (apps/ai) only runs local models and PDF/OCR tools. Names below are read by api and worker only.
+      # No alias reads the old AI_API_* / AI_{LLM,OCR,EMBEDDING}_API_* names.
+      #
+      # Shared remote endpoint. PROVIDER picks the wire protocol:
+      #   openai-compatible (default): chat-completions server, include /v1 in BASE_URL, Bearer auth.
+      #   anthropic: Anthropic Messages API (https://api.anthropic.com), x-api-key auth.
+      # Per-capability BACKEND_AI_{LLM,OCR,EMBEDDING}_API_{BASE_URL,KEY,PROVIDER,MODEL,TIMEOUT_SECONDS,COOLDOWN_SECONDS}
+      # override the shared values when set. Embeddings are OpenAI-protocol only (no /embeddings on Anthropic).
       baseUrl: ''
       key: ''
       cooldownSeconds: 30
       provider: openai-compatible
+      # Anthropic only: anthropic-version header sent with every Messages request.
       anthropicVersion: 2026-10-21
     llm:
+      # Business enablement per capability (false when unset). Mirror the local AI_*_ENABLED flags below.
       enabled: true
+      # Provider per capability: auto | local | openai-compatible | anthropic (embeddings: no anthropic).
+      # auto = remote first when configured, local fallback only if *_LOCAL_FALLBACK=true.
+      # local = Python service only. openai-compatible/anthropic = that endpoint only, no failover.
       provider: auto
       localFallback: true
       profile:
@@ -155,22 +210,32 @@ backend:
         maxNewTokens: 3072
         timeoutSeconds: 120
       remote:
+        # Sampling temperature sent on remote calls; local generation budgets live in AI_LLM_DEFAULT_* below.
         temperature: 0.1
-        # revision: ""
+        # Optional pinned identity of the remote model; defaults to a hash of provider, model and endpoint.
+        # revision: ''
+        # --- BACKEND — AI LLM (remote model, budgets, local request limits) ---
+        # Remote model id; required for an explicit remote provider, with auto it is tried first when set.
         model: ''
         timeoutSeconds: 300
+        # auto omits reasoning_effort; native levels: none, minimal, low, medium, high, xhigh, max.
         reasoningEffort: max
         maxContextLength: 1100000
         structuredOutput: json_schema
         budgetRatio: 0.5
+        # Concurrent remote LLM calls per process; one CV analysis fans out into several parts.
         concurrency: 8
+        # Output cap sent as max_tokens on every remote call (min(request, cap)).
         maxTokens: 4096
     ocr:
       enabled: true
       provider: auto
       localFallback: true
+      # Optional lightweight HTTP OCR service called directly by the backend (multipart PNG `file` -> {text}).
       httpOcrUrl: ''
       remote:
+        # --- BACKEND — AI OCR (remote vision model, fallback budget, HTTP OCR) ---
+        # Remote vision model id: tried first when set (provider auto), then local OCR, then HTTP OCR if configured.
         model: ''
         timeoutSeconds: 300
         reasoningEffort: max
@@ -181,9 +246,12 @@ backend:
       provider: auto
       localFallback: true
       remote:
+        # --- BACKEND — AI embeddings (remote endpoint parameters; local identity comes from the AI service) ---
+        # Remote model id on the shared API. Requests are batched/normalized as below; the remote identity needs
+        # an explicit dimension and max length unless the model is BAAI/bge-m3 (1024 dims, 8192 tokens).
         model: ''
         timeoutSeconds: 30
-        # revision: ""
+        # revision: ''
         batchSize: 8
         maxLength: 8192
         outputDimension: 1024
@@ -200,6 +268,9 @@ ai:
   pdfium:
     libraryPath: vendor/pdfium/bin
   embedding:
+    # Only local model/device/cache/pixel settings; remote providers are configured in BACKEND_AI_* above.
+    # Embedding runtime. Disabled in the base production stack until semantic features need embeddings.
+    # compose.gpu.yaml defaults these first three to true/true/cuda.
     enabled: true
     eagerLoad: true
     provider: auto
@@ -214,42 +285,56 @@ ai:
     trustRemoteCode: true
     allowRestrictedLicense: true
   llm:
+    # LLM runtime (generic local text generation). Disable eager load/warmup when the LLM is remote-only.
     enabled: true
     eagerLoad: true
     warmup: true
     model: Qwen/Qwen2.5-1.5B-Instruct
+    # Floating configured revision is resolved to an immutable loaded snapshot for recommendation caching.
     revision: main
     device: cuda
     dtype: auto
+    # Technical ceilings: requests above these (or the model context) are rejected, never clamped.
     maxOutputTokens: 8192
     maxRequestTimeoutSeconds: 300
+    # Local generation defaults the backend discovers via GET /v2/limits (clamped to the ceilings above).
     defaultMaxNewTokens: 1536
     defaultTemperature: 0.1
-    defaultTimeoutSeconds: 25.0
+    defaultTimeoutSeconds: '25.0'
   ocr:
+    # OCR runtime (local vision VLM, then Tesseract; no HTTP/remote path inside the AI service).
     enabled: true
     eagerLoad: true
     mode: auto
     visionModel: Qwen/Qwen2-VL-2B-Instruct
     visionDevice: cuda
     visionDtype: auto
-    timeoutSeconds: 35.0
+    timeoutSeconds: '35.0'
     maxImagePixels: 25000000
     maxDocumentPixels: 100000000
 web:
+  # --- WEB — Server configuration and browser-public values ---
   port: 3000
   apiInternalUrl: http://127.0.0.1:4000
+  # Empty keeps browser requests on the current origin through the web /api proxy.
   publicApiUrl: ''
+  # Browser-visible absolute ws(s) URL to the API socket (path /api/realtime/ws). Empty = polling only.
   publicRealtimeUrl: ws://localhost:4000/api/realtime/ws
 ops:
+  # --- OPS — Operational tools ---
   databasePoolMax: 4
   backup:
     enabled: true
     source: local
+    # Absolute directory OUTSIDE this checkout for tools/ops/backup-postgres.sh (required to back up).
     directory: ''
+    # restore-postgres.sh restores into a NEW database named hiresense_restore_<name>; it never drops one.
     restoreDatabase: ''
-    composeEnvFile: ''
+    # Local backup/restore use exactly this Compose selection (the config.yml used to deploy the stack).
+    composeConfigFile: ''
     composeProject: ''
     composeGpu: false
   seed:
+    # Demo seed (pnpm prisma:seed, seed:market:apply) creates known-password accounts: it only runs
+    # on a loopback database named hiresense_dev* / hiresense_test* and only with YES. Never in production.
     allowDemo: ''

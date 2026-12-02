@@ -4,38 +4,39 @@ Covers Docker Compose deployments, host production processes, observability, not
 
 ## 1. Docker Compose Deployment
 
-Copy `.env.production.example` to a deployment-only env file outside Git (restricted permissions). Runtime secrets are never passed as image build arguments.
+Copy `config.production.example.yml` to a deployment-only `config.yml` outside Git (restricted permissions, e.g. `/etc/hiresense/config.yml`). The launcher turns it into the variables Compose interpolates (`scripts/run-scoped-env.mjs compose --config <file> -- docker compose ...`; `pnpm compose:prod` does the same with the repository `config.yml`). There is no `.env` and no `--env-file`. Runtime secrets are never passed as image build arguments. Set `infra.cliproxy.apiKey` (and `backend.ai.api.key` to the same value) when using the bundled CLIProxyAPI gateway; see `docs/AI_SYSTEM.md` §7.
 
 ```bash
 # CPU deployment (postgres, valkey, ai, migrate, api, worker)
-docker compose --env-file .env.production --profile prod up -d --build
+node scripts/run-scoped-env.mjs compose --config /etc/hiresense/config.yml -- docker compose --profile prod up -d --build
 
-# NVIDIA GPU deployment (CUDA 13.2 AI image + eager CUDA/float16 embeddings)
-docker compose --env-file .env.production -f compose.yaml -f compose.gpu.yaml --profile prod up -d --build
+# NVIDIA GPU deployment (apps/ai-rust CUDA 13.0 image + eager CUDA/float16 embeddings)
+node scripts/run-scoped-env.mjs compose --config /etc/hiresense/config.yml -- docker compose -f compose.yaml -f compose.gpu.yaml --profile prod up -d --build
 
 # Include containerized web
-docker compose --env-file .env.production --profile prod --profile web up -d --build
+node scripts/run-scoped-env.mjs compose --config /etc/hiresense/config.yml -- docker compose --profile prod --profile web up -d --build
 
-# Prometheus + Grafana observability overlay (requires GF_SECURITY_ADMIN_PASSWORD in the environment)
-docker compose --env-file .env.production -f compose.yaml -f compose.observability.yaml --profile prod --profile observability up -d --build
+# Prometheus + Grafana observability overlay (requires infra.grafana.adminPassword in config.yml)
+node scripts/run-scoped-env.mjs compose --config /etc/hiresense/config.yml -- docker compose -f compose.yaml -f compose.observability.yaml --profile prod --profile observability up -d --build
 
 # External managed PostgreSQL + Valkey (disables local postgres/valkey containers)
-docker compose --env-file .env.production -f compose.yaml -f compose.external-data.yaml --profile prod up -d --build
+node scripts/run-scoped-env.mjs compose --config /etc/hiresense/config.yml -- docker compose -f compose.yaml -f compose.external-data.yaml --profile prod up -d --build
 ```
 
 ### Service & Profile Topology (`compose.yaml`)
 
-| Service      | Profiles                                       | Port Publishing                                           | Dependencies & Notes                                                                                                 |
-| ------------ | ---------------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `postgres`   | `dev`, `prod`                                  | Dev overlay only (`127.0.0.1:5432`)                       | `pgvector/pgvector:pg18-trixie` (`@sha256`), volume `postgres_data`                                                  |
-| `valkey`     | `dev`, `prod`                                  | Dev overlay only (`127.0.0.1:6379`)                       | `valkey/valkey:9.1.2-alpine` (`@sha256`), AOF (`everysec`), `noeviction`, volume `valkey_data`                       |
-| `migrate`    | `prod`                                         | None                                                      | One-shot `prisma migrate deploy` (`restart: 'no'`), waits for `postgres` healthy                                     |
-| `ai`         | `prod`                                         | Internal only (`:8000`)                                   | Volume `ai_model_cache:/models`, healthcheck `GET /ready?capabilities=pdf` (grace `INFRA_AI_HEALTH_START_PERIOD=5m`) |
-| `api`        | `prod`                                         | `127.0.0.1:${INFRA_API_PUBLISHED_PORT:-4000}:4000`        | Waits for `postgres`/`ai`/`valkey` healthy + `migrate` completed                                                     |
-| `worker`     | `prod`                                         | Internal only (`:4100`)                                   | Same image as `api` (`node dist/worker.js`), waits for same deps                                                     |
-| `web`        | `web`                                          | `${INFRA_WEB_PUBLISHED_PORT:-3000}:3000`                  | Standalone Next.js (`WEB_BUILD_STANDALONE=true`), waits for `api` healthy                                            |
-| `prometheus` | `observability` (`compose.observability.yaml`) | `127.0.0.1:${INFRA_PROMETHEUS_PUBLISHED_PORT:-9090}:9090` | Scrapes `api`, `worker`, `ai` (uses secret `ai_service_api_key`)                                                     |
-| `grafana`    | `observability` (`compose.observability.yaml`) | `127.0.0.1:${INFRA_GRAFANA_PUBLISHED_PORT:-3001}:3000`    | Provisioned Prometheus datasource + `HireSense Production Overview` dashboard                                        |
+| Service      | Profiles                                       | Port Publishing                                           | Dependencies & Notes                                                                                                                                                                                           |
+| ------------ | ---------------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `postgres`   | `dev`, `prod`                                  | Dev overlay only (`127.0.0.1:5432`)                       | `pgvector/pgvector:pg18-trixie` (`@sha256`), volume `postgres_data`                                                                                                                                            |
+| `valkey`     | `dev`, `prod`                                  | Dev overlay only (`127.0.0.1:6379`)                       | `valkey/valkey:9.1.2-alpine` (`@sha256`), AOF (`everysec`), `noeviction`, volume `valkey_data`                                                                                                                 |
+| `cliproxy`   | `dev`, `prod`                                  | Dev overlay only (`127.0.0.1:8317`)                       | `eceasy/cli-proxy-api:v8.1.12` (`@sha256`), OpenAI-compatible Codex gateway, config rendered from `deploy/cliproxyapi/config.template.yaml`, volume `cliproxy_auth`, login `pnpm cliproxy:login` (device code) |
+| `migrate`    | `prod`                                         | None                                                      | One-shot `prisma migrate deploy` (`restart: 'no'`), waits for `postgres` healthy                                                                                                                               |
+| `ai`         | `prod`                                         | Internal only (`:8000`)                                   | Volume `ai_model_cache:/models`, healthcheck `GET /ready?capabilities=pdf` (grace `INFRA_AI_HEALTH_START_PERIOD=5m`)                                                                                           |
+| `api`        | `prod`                                         | `127.0.0.1:${INFRA_API_PUBLISHED_PORT:-4000}:4000`        | Waits for `postgres`/`ai`/`valkey` healthy + `migrate` completed                                                                                                                                               |
+| `worker`     | `prod`                                         | Internal only (`:4100`)                                   | Same image as `api` (`node dist/worker.js`), waits for same deps                                                                                                                                               |
+| `web`        | `web`                                          | `${INFRA_WEB_PUBLISHED_PORT:-3000}:3000`                  | Standalone Next.js (`WEB_BUILD_STANDALONE=true`), waits for `api` healthy                                                                                                                                      |
+| `prometheus` | `observability` (`compose.observability.yaml`) | `127.0.0.1:${INFRA_PROMETHEUS_PUBLISHED_PORT:-9090}:9090` | Scrapes `api`, `worker`, `ai` (uses secret `ai_service_api_key`)                                                                                                                                               |
+| `grafana`    | `observability` (`compose.observability.yaml`) | `127.0.0.1:${INFRA_GRAFANA_PUBLISHED_PORT:-3001}:3000`    | Provisioned Prometheus datasource + `HireSense Production Overview` dashboard                                                                                                                                  |
 
 Validate Compose invariants after any overlay edit:
 
@@ -121,14 +122,14 @@ Both API and worker `/metrics` expose `hiresense_event_loop_delay_seconds{stat="
 ## 6. Backup, Restore & Migration Rollback
 
 - **Dev round-trip validation** (non-destructive temp DB): `pnpm ops:validate:postgres-backup`.
-- **Backups (`tools/ops/backup-postgres.sh`)**: Requires `OPS_BACKUP_DIR` (absolute, resolving **outside** the checkout; runs with `umask 077` and needs `sha256sum`/`shasum`). It writes the dump, `.schema.sql` and `.sha256` under temporary names in that directory and publishes the final names only after all three succeeded (checksum last), so a failure never leaves a partial backup or prints success. Sources: `OPS_BACKUP_SOURCE=local` (default; the Compose `postgres` of one explicit selection: `OPS_COMPOSE_ENV_FILE` = the env file used to deploy, optional `OPS_COMPOSE_PROJECT`, `OPS_COMPOSE_GPU=true` to add `compose.gpu.yaml`; no ambient `.env`) or `external` (`PGHOST`/`PGPORT`/`PGUSER`/`PGDATABASE`/`PGPASSWORD`, host `pg_dump`, never Docker). Always back up the object-store bucket prefixes (`resumes/`, `avatars/`, `resume-profiles/`, `company-assets/`) at the same point in time — PostgreSQL holds only pointer rows and SHA-256 hashes for `resume-profiles`.
+- **Backups (`tools/ops/backup-postgres.sh`)**: Requires `OPS_BACKUP_DIR` (absolute, resolving **outside** the checkout; runs with `umask 077` and needs `sha256sum`/`shasum`). It writes the dump, `.schema.sql` and `.sha256` under temporary names in that directory and publishes the final names only after all three succeeded (checksum last), so a failure never leaves a partial backup or prints success. Sources: `OPS_BACKUP_SOURCE=local` (default; the Compose `postgres` of one explicit selection: `OPS_COMPOSE_CONFIG_FILE` = the `config.yml` used to deploy (compose runs through the launcher with it), optional `OPS_COMPOSE_PROJECT`, `OPS_COMPOSE_GPU=true` to add `compose.gpu.yaml`; needs `node`) or `external` (`PGHOST`/`PGPORT`/`PGUSER`/`PGDATABASE`/`PGPASSWORD`, host `pg_dump`, never Docker). Always back up the object-store bucket prefixes (`resumes/`, `avatars/`, `resume-profiles/`, `company-assets/`) at the same point in time — PostgreSQL holds only pointer rows and SHA-256 hashes for `resume-profiles`.
 - **Restore into a new database (`tools/ops/restore-postgres.sh`)**: It never drops, renames or overwrites a database. Requires `OPS_BACKUP_RESTORE_CONFIRM=YES`, the `.sha256` sidecar (mandatory, verified), a readable archive (`pg_restore --list`), and `OPS_RESTORE_DATABASE` — a database that does not exist yet, ASCII lowercase letters/digits/underscore, at most 63 bytes, prefixed `hiresense_restore_`, different from the source (`createdb` fails if it exists; it is never reused). It creates that database, runs `pg_restore --exit-on-error`, verifies table/migration counts, applies `prisma migrate deploy` to it (local: the Compose `migrate` service with `BACKEND_DATABASE_NAME` overridden; external: `DATABASE_URL` with the connection's `sslmode`/`sslrootcert`/`sslcert`/`sslkey`), then in one transaction revokes every session and web-push subscription and skips pending push deliveries in the new database. If any step fails it reports that the staging database is not usable and exits non-zero; nothing is deleted — re-run with a new name. The same Compose selection variables as backup apply in local mode.
 - **Cutover (owner decision, separate from restore)**: verify the object-store snapshot, stop `api`/`worker`, point `DATABASE_URL` (or `INFRA_POSTGRES_DB`/`BACKEND_DATABASE_NAME`) explicitly at the restored database, start the services. The previous database stays untouched as the rollback. The tools never restart anything.
 
 ```bash
 docker compose --profile prod stop api worker
 OPS_BACKUP_RESTORE_CONFIRM=YES OPS_RESTORE_DATABASE=hiresense_restore_20261127 \
-  OPS_COMPOSE_ENV_FILE=/etc/hiresense/prod.env \
+  OPS_COMPOSE_CONFIG_FILE=/etc/hiresense/config.yml \
   ./tools/ops/restore-postgres.sh /var/backups/hiresense/<file>.dump
 # then, after verification, repoint the stack at hiresense_restore_20261127 and start api worker
 ```

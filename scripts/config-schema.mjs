@@ -1,7 +1,8 @@
 /**
- * Shape of config.yml. Every leaf is the environment variable it feeds; keys are camelCase and
- * groups are free-form. Adding a variable means adding exactly one leaf here (a test compares this
- * tree with .env.example and .env.production.example).
+ * Shape of config.yml, the only configuration file. Every leaf is the environment variable it
+ * feeds; keys are camelCase and groups are free-form. Adding a variable means adding exactly one
+ * leaf here and the matching key to config.example.yml and config.production.example.yml (a test
+ * compares the tree with both templates).
  */
 export const configSchema = {
   compose: { profiles: 'COMPOSE_PROFILES' },
@@ -15,7 +16,16 @@ export const configSchema = {
     valkey: { publishedPort: 'INFRA_VALKEY_PUBLISHED_PORT' },
     api: { publishedPort: 'INFRA_API_PUBLISHED_PORT' },
     web: { publishedPort: 'INFRA_WEB_PUBLISHED_PORT' },
-    ai: { healthStartPeriod: 'INFRA_AI_HEALTH_START_PERIOD' },
+    ai: {
+      healthStartPeriod: 'INFRA_AI_HEALTH_START_PERIOD',
+      cudaComputeCap: 'INFRA_AI_CUDA_COMPUTE_CAP',
+    },
+    cliproxy: { apiKey: 'INFRA_CLIPROXY_API_KEY', publishedPort: 'INFRA_CLIPROXY_PUBLISHED_PORT' },
+    prometheus: { publishedPort: 'INFRA_PROMETHEUS_PUBLISHED_PORT' },
+    grafana: {
+      adminPassword: 'GF_SECURITY_ADMIN_PASSWORD',
+      publishedPort: 'INFRA_GRAFANA_PUBLISHED_PORT',
+    },
   },
   database: { url: 'DATABASE_URL' },
   serviceAuth: {
@@ -272,7 +282,7 @@ export const configSchema = {
       source: 'OPS_BACKUP_SOURCE',
       directory: 'OPS_BACKUP_DIR',
       restoreDatabase: 'OPS_RESTORE_DATABASE',
-      composeEnvFile: 'OPS_COMPOSE_ENV_FILE',
+      composeConfigFile: 'OPS_COMPOSE_CONFIG_FILE',
       composeProject: 'OPS_COMPOSE_PROJECT',
       composeGpu: 'OPS_COMPOSE_GPU',
     },
