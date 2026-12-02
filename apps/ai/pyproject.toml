@@ -16,6 +16,7 @@ dependencies = [
     "uvicorn[standard]>=0.52.3",
     "prometheus-client>=0.26.0",
     "pillow>=13.0.0",
+    "pytesseract>=0.3.13",
     "accelerate>=1.15.0",
     "lm-format-enforcer==0.11.3",
 ]

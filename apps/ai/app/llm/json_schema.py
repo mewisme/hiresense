@@ -162,7 +162,7 @@ def validate_decoding_schema(schema: Any) -> None:
     walk(schema, 0, frozenset())
     try:
         JsonSchemaParser(schema).get_allowed_characters()
-    except Exception:
+    except Exception:  # noqa: BLE001  model backends can raise anything; mapped to a typed error
         raise UnsupportedJsonSchema(
             "JSON schema is not supported by the decoder"
         ) from None

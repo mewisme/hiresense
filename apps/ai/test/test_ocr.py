@@ -58,9 +58,11 @@ class OcrRuntimeTests(unittest.IsolatedAsyncioTestCase):
         # Remote/HTTP OCR belongs to the Node backend, not to this service.
         self.assertFalse(hasattr(settings, "api_base_url"))
         self.assertFalse(hasattr(settings, "http_ocr_url"))
-        with patch.dict("os.environ", {"AI_OCR_MODE": "openai-compatible"}, clear=True):
-            with self.assertRaises(ValueError):
-                OcrSettings()
+        with (
+            patch.dict("os.environ", {"AI_OCR_MODE": "openai-compatible"}, clear=True),
+            self.assertRaises(ValueError),
+        ):
+            OcrSettings()
 
     def test_disabled_by_default(self) -> None:
         runtime = OcrRuntime(OcrSettings(enabled=False))
@@ -341,9 +343,11 @@ async def wait_for_free_slot(runtime: OcrRuntime) -> None:
 class LightweightOcrProviderTests(unittest.IsolatedAsyncioTestCase):
     def test_load_fails_without_tesseract(self):
         provider = LightweightOcrProvider(OcrSettings(enabled=True, mode="lightweight"))
-        with patch.dict(sys.modules, {"pytesseract": None}):
-            with self.assertRaises(RuntimeError):
-                provider.load()
+        with (
+            patch.dict(sys.modules, {"pytesseract": None}),
+            self.assertRaises(RuntimeError),
+        ):
+            provider.load()
         self.assertIsNone(provider.pytesseract)
         broken = SimpleNamespace(
             pytesseract=SimpleNamespace(tesseract_cmd=None),
@@ -351,16 +355,36 @@ class LightweightOcrProviderTests(unittest.IsolatedAsyncioTestCase):
                 side_effect=OSError("tesseract is not installed")
             ),
         )
-        with patch.dict(sys.modules, {"pytesseract": broken}):
-            with self.assertRaises(RuntimeError):
-                provider.load()
+        with (
+            patch.dict(sys.modules, {"pytesseract": broken}),
+            self.assertRaises(RuntimeError),
+        ):
+            provider.load()
         self.assertIsNone(provider.pytesseract)
+
+    def test_load_fails_when_a_required_language_is_missing(self):
+        for installed in (["eng", "osd"], ["vie"], []):
+            provider = LightweightOcrProvider(
+                OcrSettings(enabled=True, mode="lightweight")
+            )
+            engine = SimpleNamespace(
+                pytesseract=SimpleNamespace(tesseract_cmd=None),
+                get_tesseract_version=Mock(return_value="5.3.0"),
+                get_languages=Mock(return_value=installed),
+            )
+            with (
+                patch.dict(sys.modules, {"pytesseract": engine}),
+                self.assertRaisesRegex(RuntimeError, "language data"),
+            ):
+                provider.load()
+            self.assertIsNone(provider.pytesseract)
 
     def test_load_succeeds_with_working_tesseract_and_returns_one_page_per_image(self):
         texts = iter([" first ", "   ", "third"])
         working = SimpleNamespace(
             pytesseract=SimpleNamespace(tesseract_cmd=None),
             get_tesseract_version=Mock(return_value="5.3.0"),
+            get_languages=Mock(return_value=["eng", "osd", "vie"]),
             image_to_string=Mock(
                 side_effect=lambda image, lang=None, timeout=None: next(texts)
             ),
@@ -384,9 +408,11 @@ class LightweightOcrProviderTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_lightweight_mode_runtime_fails_without_an_engine(self):
         runtime = OcrRuntime(OcrSettings(enabled=True, mode="lightweight"))
-        with patch.dict(sys.modules, {"pytesseract": None}):
-            with self.assertRaises(OcrRuntimeError) as raised:
-                await runtime.initialize()
+        with (
+            patch.dict(sys.modules, {"pytesseract": None}),
+            self.assertRaises(OcrRuntimeError) as raised,
+        ):
+            await runtime.initialize()
         self.assertEqual(raised.exception.code, "OCR_INIT_FAILED")
         self.assertEqual(runtime.state, OcrRuntimeState.FAILED)
         self.assertFalse(runtime.is_ready())
@@ -434,9 +460,9 @@ class LightweightOcrProviderTests(unittest.IsolatedAsyncioTestCase):
                 "load",
                 side_effect=RuntimeError("no OCR engine"),
             ),
+            self.assertRaises(OcrRuntimeError) as raised,
         ):
-            with self.assertRaises(OcrRuntimeError) as raised:
-                await nothing.initialize()
+            await nothing.initialize()
         self.assertEqual(raised.exception.code, "OCR_INIT_FAILED")
         self.assertEqual(nothing.state, OcrRuntimeState.FAILED)
 
@@ -452,11 +478,13 @@ class LightweightOcrProviderTests(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("PRIVATE CV SENTINEL in provider error")
 
         runtime.primary_provider = LeakyProvider()
-        with self.assertLogs("app.ocr.runtime", "WARNING") as captured:
-            with self.assertRaises(OcrRuntimeError) as raised:
-                await runtime.extract_text_from_images(
-                    [Image.new("RGB", (20, 20), "white")]
-                )
+        with (
+            self.assertLogs("app.ocr.runtime", "WARNING") as captured,
+            self.assertRaises(OcrRuntimeError) as raised,
+        ):
+            await runtime.extract_text_from_images(
+                [Image.new("RGB", (20, 20), "white")]
+            )
         self.assertEqual(raised.exception.code, "OCR_ALL_PROVIDERS_FAILED")
         output = "\n".join(captured.output)
         self.assertIn("RuntimeError", output)
@@ -560,9 +588,11 @@ class OcrAdmissionTests(unittest.IsolatedAsyncioTestCase):
                         OcrSettings(enabled=True, mode="fake", **settings)
                     )
                     self.addAsyncCleanup(runtime.aclose)
-                    with ConvertTracker() as tracker:
-                        with self.assertRaises(OcrRuntimeError) as raised:
-                            await runtime.extract_text_from_pdf_bytes(pdf, selection)
+                    with (
+                        ConvertTracker() as tracker,
+                        self.assertRaises(OcrRuntimeError) as raised,
+                    ):
+                        await runtime.extract_text_from_pdf_bytes(pdf, selection)
                     self.assertEqual(raised.exception.code, "PDF_IMAGE_BUDGET_EXCEEDED")
                     self.assertEqual(
                         raised.exception.message,
@@ -668,6 +698,7 @@ class OcrProviderDeadlineTests(unittest.TestCase):
         working = SimpleNamespace(
             pytesseract=SimpleNamespace(tesseract_cmd=None),
             get_tesseract_version=Mock(return_value="5.3.0"),
+            get_languages=Mock(return_value=["eng", "vie"]),
             image_to_string=image_to_string,
         )
         provider = LightweightOcrProvider(OcrSettings(enabled=True, mode="lightweight"))
@@ -675,16 +706,16 @@ class OcrProviderDeadlineTests(unittest.TestCase):
             provider.load()
         return provider
 
-    def test_tesseract_receives_the_remaining_deadline_and_retries_only_engine_errors(
+    def test_tesseract_receives_the_remaining_deadline_and_never_retries_silently(
         self,
     ):
         timeouts = []
 
         def image_to_string(image, lang=None, timeout=None):
             timeouts.append((lang, timeout))
-            if lang == "vie+eng":
-                raise RuntimeError("language data missing")
-            return " text "
+            if len(timeouts) == 1:
+                return " text "
+            raise RuntimeError("engine failed")
 
         provider = self.lightweight(image_to_string)
         result = provider.extract_text(
@@ -693,9 +724,16 @@ class OcrProviderDeadlineTests(unittest.TestCase):
             deadline_monotonic=time.monotonic() + 30,
         )
         self.assertEqual(result.text, "text")
-        self.assertEqual([lang for lang, _ in timeouts], ["vie+eng", None])
-        for _, timeout in timeouts:
-            self.assertTrue(0 < timeout <= 30)
+        self.assertEqual([lang for lang, _ in timeouts], ["vie+eng"])
+        self.assertTrue(0 < timeouts[0][1] <= 30)
+        # An engine error is a provider failure: one call, no default-language retry.
+        with self.assertRaises(RuntimeError):
+            provider.extract_text(
+                [Image.new("RGB", (10, 10))],
+                cancel_event=threading.Event(),
+                deadline_monotonic=time.monotonic() + 30,
+            )
+        self.assertEqual([lang for lang, _ in timeouts], ["vie+eng", "vie+eng"])
 
     def test_expired_deadline_or_cancel_stops_before_tesseract_runs(self):
         calls = Mock(return_value="never")

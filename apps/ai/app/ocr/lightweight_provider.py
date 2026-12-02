@@ -11,6 +11,8 @@ from app.ocr.base import OcrPage, OcrProvider, OcrResult
 
 logger = logging.getLogger(__name__)
 
+OCR_LANGUAGES = ("vie", "eng")
+
 
 class LightweightOcrProvider(OcrProvider):
     """Local Tesseract. The HTTP OCR endpoint is a backend (Node) provider now."""
@@ -27,10 +29,17 @@ class LightweightOcrProvider(OcrProvider):
                 pytesseract.pytesseract.tesseract_cmd = self.settings.tesseract_cmd
             # Verify if tesseract binary exists
             version = pytesseract.get_tesseract_version()
-        except Exception:
+            installed = set(pytesseract.get_languages(config=""))
+        except Exception:  # noqa: BLE001  OCR backends can raise anything; mapped to a typed error
             raise RuntimeError(
                 "Lightweight OCR requires the Tesseract binary"
             ) from None
+        missing = [lang for lang in OCR_LANGUAGES if lang not in installed]
+        if missing:
+            raise RuntimeError(
+                "Lightweight OCR requires Tesseract language data: "
+                + ", ".join(missing)
+            )
         self.pytesseract = pytesseract
         logger.info("Lightweight OCR loaded Tesseract (v%s)", version)
 
@@ -82,17 +91,11 @@ class LightweightOcrProvider(OcrProvider):
 
         try:
             text = pytesseract.image_to_string(
-                image, lang="vie+eng", timeout=remaining()
+                image, lang="+".join(OCR_LANGUAGES), timeout=remaining()
             )
         except Exception:
-            # A deadline/cancel stop ends the document; only an engine error
-            # retries with the default language.
+            # A deadline/cancel stop ends the document; an engine error is a provider
+            # failure (no silent retry with another language).
             stop.raise_if_stopped()
-            try:
-                text = pytesseract.image_to_string(image, timeout=remaining())
-            except GenerationInterrupted:
-                raise
-            except Exception:
-                stop.raise_if_stopped()
-                raise
+            raise
         return text.strip()

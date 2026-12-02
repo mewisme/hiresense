@@ -54,7 +54,7 @@ class PdfImageRef:
 def _page_entries(document: Any, page_number: int) -> list[tuple[Any, ...]]:
     try:
         return list(document.get_page_images(page_number - 1, full=True))
-    except Exception:
+    except Exception:  # noqa: BLE001  untrusted PDF parser can raise anything; mapped to a typed error
         raise PdfDocumentError(
             "PDF_IMAGE_UNREADABLE", "PDF images could not be listed"
         ) from None
@@ -100,7 +100,7 @@ def render_pdf_image_png(
     """Lossless RGB PNG at the original size. The size is checked before conversion."""
     try:
         pixmap = pymupdf.Pixmap(document, ref.xref)
-    except Exception:
+    except Exception:  # noqa: BLE001  untrusted PDF parser can raise anything; mapped to a typed error
         raise PdfDocumentError(
             "PDF_IMAGE_UNREADABLE", "A PDF image could not be decoded"
         ) from None
@@ -108,7 +108,7 @@ def render_pdf_image_png(
         raise budget_exceeded()
     try:
         return _rgb_pixmap_from(pixmap).tobytes("png")
-    except Exception:
+    except Exception:  # noqa: BLE001  untrusted PDF parser can raise anything; mapped to a typed error
         raise PdfDocumentError(
             "PDF_IMAGE_UNREADABLE", "A PDF image could not be decoded"
         ) from None
@@ -117,7 +117,7 @@ def render_pdf_image_png(
 def _raw_size(document: Any, xref: int) -> int:
     try:
         return len(document.xref_stream_raw(xref))
-    except Exception:
+    except Exception:  # noqa: BLE001  untrusted PDF parser can raise anything; mapped to a typed error
         return 0
 
 
@@ -134,6 +134,7 @@ def collect_ocr_images(
     document: Any,
     *,
     selection: ImageSelection,
+    page_numbers: list[int] | None = None,
     max_image_pixels: int,
     max_document_pixels: int,
 ) -> list[tuple[int, bytes]]:
@@ -142,11 +143,23 @@ def collect_ocr_images(
     `all` fails the document when an image cannot be decoded; `largest` keeps the page
     image with the most stream data (first on ties) and skips it when undecodable.
     Declared sizes are checked first, then the actual size of each decoded image.
+    `page_numbers` (absolute, 1-based, unique) restricts the pages before any image of
+    them is looked at; `None` is every page.
     """
     strict = selection == "all"
     budget = PixelBudget(max_image_pixels, max_document_pixels)
     collected: list[tuple[int, bytes]] = []
-    for page_number in range(1, document.page_count + 1):
+    if page_numbers is None:
+        pages = range(1, document.page_count + 1)
+    else:
+        if any(not 1 <= page <= document.page_count for page in page_numbers):
+            raise PdfDocumentError(
+                "PDF_PAGE_NUMBERS_INVALID", "A requested page is not in the PDF"
+            )
+        if not page_numbers:
+            return []
+        pages = sorted(set(page_numbers))
+    for page_number in pages:
         entries = _page_entries(document, page_number)
         for entry in entries:
             declared = (
@@ -162,7 +175,7 @@ def collect_ocr_images(
         for entry in selected:
             try:
                 pixmap = pymupdf.Pixmap(document, entry[0])
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001  untrusted PDF parser can raise anything; mapped to a typed error
                 if strict:
                     raise PdfDocumentError(
                         "OCR_PDF_UNREADABLE", "A PDF image could not be decoded"
@@ -176,7 +189,7 @@ def collect_ocr_images(
             budget.admit(pixmap.width, pixmap.height)
             try:
                 png = _rgb_pixmap_from(pixmap).tobytes("png")
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001  untrusted PDF parser can raise anything; mapped to a typed error
                 if strict:
                     raise PdfDocumentError(
                         "OCR_PDF_UNREADABLE", "A PDF image could not be decoded"

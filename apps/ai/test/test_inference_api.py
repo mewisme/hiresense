@@ -5,6 +5,7 @@ import threading
 import time
 import unittest
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
 
 from app.api import inference as inference_api
@@ -599,7 +600,7 @@ class RealDecoderTests(unittest.TestCase):
 
         class Tokenizer:
             eos_token_id = len(characters)
-            all_special_ids = [eos_token_id]
+            all_special_ids: ClassVar[list[int]] = [eos_token_id]
 
             def __len__(self):
                 return len(characters) + 1
@@ -635,7 +636,7 @@ class RealDecoderTests(unittest.TestCase):
         self.assertIn(eos, allowed(0, SimpleNamespace(tolist=lambda: list(tokens))))
         return None
 
-    TAGS = {
+    TAGS: ClassVar[dict] = {
         "type": "object",
         "properties": {"tags": {"type": "array", "items": {"type": "string"}}},
         "required": ["tags"],

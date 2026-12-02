@@ -56,7 +56,7 @@ class SentenceTransformersEmbeddingProvider:
                     self.device = "cuda"
                     logger.info("Loaded embedding model %s on CUDA", self.profile.model)
                     return
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001  model backends can raise anything; mapped to a typed error
                     logger.warning(
                         "Failed to load embedding model on CUDA (%s); falling back to CPU",
                         type(error).__name__,
@@ -150,6 +150,13 @@ class SentenceTransformersEmbeddingProvider:
                 if hasattr(torch, "cuda") and torch.cuda.is_available():
                     torch.cuda.empty_cache()
                 self.model = self.model.to("cpu")
+                if self.profile.dtype in ("float16", "bfloat16"):
+                    # The cold-load CPU policy: half precision is not used on CPU.
+                    logger.warning(
+                        "dtype %s is not supported/recommended on CPU; using float32",
+                        self.profile.dtype,
+                    )
+                    self.model = self.model.to(torch.float32)
                 self.device = "cpu"
                 self.dtype = str(self.model.dtype).removeprefix("torch.")
                 encoded = self.model.encode(texts, **encode_kwargs)

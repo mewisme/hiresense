@@ -124,10 +124,10 @@ def resolve_embedding_profile(settings: EmbeddingSettings) -> ResolvedEmbeddingP
             f"of {known.max_length}"
         )
 
+    # Remote code runs only for profiles that require it, and the operator can
+    # still switch it off; a setting alone never enables it for other models.
     trust_remote_code = (
-        settings.trust_remote_code
-        if settings.trust_remote_code is not None
-        else known.trust_remote_code
+        known.trust_remote_code and settings.trust_remote_code is not False
     )
     if known is JINA_EMBEDDINGS_V3:
         if not trust_remote_code:

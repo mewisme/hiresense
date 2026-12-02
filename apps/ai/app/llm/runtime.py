@@ -163,7 +163,7 @@ class LlmRuntime:
             self.failure = "LLM configuration is invalid"
             self._set_state(LlmRuntimeState.FAILED)
             raise LlmRuntimeError(self._failure_code, self.failure) from None
-        except Exception:
+        except Exception:  # noqa: BLE001  model backends can raise anything; mapped to a typed error
             load_result = "failure"
             self._discard(provider)
             self._failure_code = "LLM_MODEL_LOAD_FAILED"
@@ -266,7 +266,7 @@ class LlmRuntime:
                     provider.render_prompt(messages, assistant_prefix)
                 )
             )
-        except Exception:
+        except Exception:  # noqa: BLE001  model backends can raise anything; mapped to a typed error
             raise LlmRuntimeError(
                 "LLM_CONFIG_INVALID", "LLM tokenizer is unavailable"
             ) from None
@@ -373,7 +373,7 @@ class LlmRuntime:
             )
         except LlmRuntimeError:
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001  model backends can raise anything; mapped to a typed error
             # Never interpolate provider exceptions: they may contain input text.
             raise LlmRuntimeError(
                 "LLM_GENERATION_FAILED", "LLM generation failed"

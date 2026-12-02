@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import Mock, patch
 
 from app.core.generation import GenerationStop, stopping_criteria_class
@@ -179,9 +180,11 @@ class LlmSettingsTests(unittest.TestCase):
 
     def test_remote_provider_names_are_not_local_providers(self):
         for value in ("openai-compatible", "anthropic"):
-            with patch.dict("os.environ", {"AI_LLM_PROVIDER": value}, clear=True):
-                with self.assertRaises(ValueError):
-                    LlmSettings()
+            with (
+                patch.dict("os.environ", {"AI_LLM_PROVIDER": value}, clear=True),
+                self.assertRaises(ValueError),
+            ):
+                LlmSettings()
 
 
 class LlmRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -799,7 +802,7 @@ class LlmProviderBoundaryTests(unittest.TestCase):
         for kind in ("cancelled", "timeout"):
             event = threading.Event()
 
-            def interrupted_generate(**kwargs):
+            def interrupted_generate(*, kind=kind, event=event, **kwargs):
                 if kind == "cancelled":
                     event.set()
                 else:
@@ -896,7 +899,7 @@ class ConstrainedDecoderBoundaryTests(unittest.TestCase):
 
         class Tokenizer:
             eos_token_id = len(characters)
-            all_special_ids = [eos_token_id]
+            all_special_ids: ClassVar[list[int]] = [eos_token_id]
 
             def __len__(self):
                 return len(characters) + 1
@@ -928,14 +931,17 @@ class ConstrainedDecoderBoundaryTests(unittest.TestCase):
                 tokens = [eos]
                 for character in text:
                     next_tokens = allowed(
-                        0, SimpleNamespace(tolist=lambda: list(tokens))
+                        0, SimpleNamespace(tolist=lambda tokens=tokens: list(tokens))
                     )
                     self.assertNotIn(eos, next_tokens)
                     token = characters.index(character)
                     self.assertIn(token, next_tokens)
                     tokens.append(token)
                 self.assertIn(
-                    eos, allowed(0, SimpleNamespace(tolist=lambda: list(tokens)))
+                    eos,
+                    allowed(
+                        0, SimpleNamespace(tolist=lambda tokens=tokens: list(tokens))
+                    ),
                 )
             self.assertEqual(build.call_count, 1)
 
@@ -963,14 +969,14 @@ class ConstrainedDecoderBoundaryTests(unittest.TestCase):
     def test_identity_hash_covers_actual_runtime_and_decoder_version_not_request_data(
         self,
     ):
-        arguments = dict(
-            provider="huggingface",
-            model="m",
-            revision="a" * 40,
-            device="cuda:0",
-            dtype="bfloat16",
-            max_context_length=32768,
-        )
+        arguments = {
+            "provider": "huggingface",
+            "model": "m",
+            "revision": "a" * 40,
+            "device": "cuda:0",
+            "dtype": "bfloat16",
+            "max_context_length": 32768,
+        }
         with patch("app.llm.profiles.version", return_value="0.11.3"):
             first = local_config_hash(**arguments)
             self.assertEqual(first, local_config_hash(**arguments))

@@ -1,11 +1,13 @@
 import asyncio
 import hashlib
 import math
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.api.embeddings import create_embeddings, get_embedding_profile
 from app.api.embeddings import router as embeddings_router
@@ -25,6 +27,27 @@ from app.embeddings.sentence_transformers_provider import (
 from app.schemas.embedding import EmbeddingRequest
 from fastapi import HTTPException
 from pydantic import ValidationError
+
+_AMBIENT_ENV = None
+
+
+def setUpModule():
+    # Tests must not inherit the operator's AI_EMBEDDING_* configuration.
+    global _AMBIENT_ENV
+    _AMBIENT_ENV = patch.dict(
+        "os.environ",
+        {
+            k: v
+            for k, v in os.environ.items()
+            if not k.upper().startswith("AI_EMBEDDING_")
+        },
+        clear=True,
+    )
+    _AMBIENT_ENV.start()
+
+
+def tearDownModule():
+    _AMBIENT_ENV.stop()
 
 
 def fake_settings(**overrides: object) -> EmbeddingSettings:
@@ -280,8 +303,10 @@ class EmbeddingRuntimeTests(IsolatedAsyncioTestCase):
             )
         )
         runtime = EmbeddingRuntime(fake_settings())
+        request = SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
         response = await create_embeddings(
             EmbeddingRequest(texts=["Financial analyst"], task="retrieval_document"),
+            request,
             runtime,
         )
         serialized = response.model_dump(by_alias=True)
@@ -321,9 +346,11 @@ class EmbeddingRuntimeTests(IsolatedAsyncioTestCase):
         runtime = EmbeddingRuntime(fake_settings())
         provider = MagicMock()
         provider.load.side_effect = RuntimeError("private model cache detail")
-        with patch.object(runtime, "_create_provider", return_value=provider):
-            with self.assertRaises(HTTPException) as caught:
-                await get_embedding_profile(runtime, initialize=True)
+        with (
+            patch.object(runtime, "_create_provider", return_value=provider),
+            self.assertRaises(HTTPException) as caught,
+        ):
+            await get_embedding_profile(runtime, initialize=True)
         self.assertEqual(caught.exception.status_code, 503)
         self.assertEqual(caught.exception.detail["code"], "EMBEDDING_MODEL_LOAD_FAILED")
         self.assertNotIn("private model cache detail", str(caught.exception.detail))
@@ -695,6 +722,53 @@ class SentenceTransformersProviderTests(TestCase):
         empty_cache.assert_called_once()
         self.assertEqual(result.vectors, [[0.5, 0.6, 0.7, 0.8]])
 
+    def test_cuda_fallback_applies_the_cold_load_cpu_dtype_policy(self):
+        profile = resolve_embedding_profile(
+            EmbeddingSettings(
+                enabled=True,
+                provider="sentence-transformers",
+                model="acme/custom-model",
+                revision="rev-123",
+                device="cuda",
+                dtype="float16",
+                max_length=128,
+                output_dimension=4,
+            )
+        )
+        provider = SentenceTransformersEmbeddingProvider(profile)
+        provider.device = "cuda"
+        provider.dtype = "float16"
+        float32_model = MagicMock()
+        float32_model.dtype = "torch.float32"
+        float32_model.encode.return_value = [[0.5, 0.6, 0.7, 0.8]]
+        cpu_model = MagicMock()
+        cpu_model.to.return_value = float32_model
+        cuda_model = MagicMock()
+        cuda_model.encode.side_effect = RuntimeError("CUDA error: out of memory")
+        cuda_model.to.return_value = cpu_model
+        provider.model = cuda_model
+
+        import torch
+
+        with (
+            patch("torch.cuda.is_available", return_value=False),
+        ):
+            result = provider.encode(
+                ["test text"],
+                task="generic",
+                batch_size=1,
+                max_length=128,
+                output_dimension=4,
+                normalize=True,
+            )
+
+        cuda_model.to.assert_called_once_with("cpu")
+        cpu_model.to.assert_called_once_with(torch.float32)
+        # The response declares the dtype that really encoded it.
+        self.assertEqual(
+            (result.identity["device"], result.identity["dtype"]), ("cpu", "float32")
+        )
+
     def test_concurrent_encodes_never_interleave_model_mutation(self):
         profile = resolve_embedding_profile(
             EmbeddingSettings(
@@ -820,14 +894,16 @@ class SentenceTransformersProviderTests(TestCase):
                 normalize=True,
             )
 
-        with patch("torch.cuda.is_available", return_value=False):
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                first = pool.submit(encode)
-                self.assertTrue(cuda_model.entered.wait(2))
-                second = pool.submit(encode)
-                time.sleep(0.1)  # blocked until the fallback finishes
-                cuda_model.release.set()
-                results = [first.result(5), second.result(5)]
+        with (
+            patch("torch.cuda.is_available", return_value=False),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            first = pool.submit(encode)
+            self.assertTrue(cuda_model.entered.wait(2))
+            second = pool.submit(encode)
+            time.sleep(0.1)  # blocked until the fallback finishes
+            cuda_model.release.set()
+            results = [first.result(5), second.result(5)]
 
         self.assertEqual(
             cuda_model.calls, 1

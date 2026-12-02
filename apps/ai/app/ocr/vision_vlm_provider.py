@@ -70,7 +70,7 @@ class VisionVlmOcrProvider(OcrProvider):
                     dtype,
                 )
                 return
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001  OCR backends can raise anything; mapped to a typed error
                 logger.warning(
                     "Failed to load Vision VLM on CUDA (%s); falling back to CPU",
                     type(error).__name__,

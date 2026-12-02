@@ -47,7 +47,7 @@ def extract_native_pdf_text(document: Any) -> PdfNativeTextResult:
             # Content-stream order, not sort=True: sorting interleaves sidebar labels
             # with body lines and breaks section-heading detection.
             page_text = page.get_text("text") or ""
-        except Exception:
+        except Exception:  # noqa: BLE001  untrusted PDF parser can raise anything; mapped to a typed error
             page_text = ""
             warnings.append(f"PAGE_{index}_TEXT_EXTRACTION_FAILED")
 
@@ -75,7 +75,7 @@ def _page_links(page: Any) -> list[str]:
     """http(s)/mailto URIs of the page's links; malformed ones are skipped."""
     try:
         entries = page.get_links()
-    except Exception:
+    except Exception:  # noqa: BLE001  untrusted PDF parser can raise anything; mapped to a typed error
         return []
     urls: list[str] = []
     for entry in entries:
@@ -99,5 +99,5 @@ def _page_has_image(page: Any) -> bool:
     """
     try:
         return len(page.get_images(full=True)) > 0
-    except Exception:
+    except Exception:  # noqa: BLE001  untrusted PDF parser can raise anything; mapped to a typed error
         return True

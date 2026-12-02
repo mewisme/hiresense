@@ -1,3 +1,4 @@
+import json
 from typing import Annotated
 
 from fastapi import (
@@ -14,7 +15,7 @@ from fastapi import (
 from app.api.dependencies import get_ocr_runtime, get_pdf_tools
 from app.ocr.errors import OcrRuntimeError
 from app.ocr.runtime import OcrRuntime
-from app.pdf.document import PdfDocumentError, read_pdf_upload
+from app.pdf.document import MAX_PDF_PAGES, PdfDocumentError, read_pdf_upload
 from app.pdf.service import PdfToolService
 from app.schemas.pdf_tools import (
     ImageSelection,
@@ -35,6 +36,35 @@ _OCR_REQUEST_ERRORS = frozenset(
         "OCR_PDF_UNREADABLE",
     }
 )
+
+
+def _parse_page_numbers(raw: str | None) -> list[int] | None:
+    """`pageNumbers` form field: absent is every page, else a JSON array of unique
+    absolute 1-based page numbers (1..MAX_PDF_PAGES). An empty array selects none."""
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        value = None
+    if (
+        not isinstance(value, list)
+        or any(
+            type(page) is not int or not 1 <= page <= MAX_PDF_PAGES for page in value
+        )
+        or len(set(value)) != len(value)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "PDF_PAGE_NUMBERS_INVALID",
+                "message": (
+                    "pageNumbers must be a JSON array of unique page numbers "
+                    f"between 1 and {MAX_PDF_PAGES}"
+                ),
+            },
+        )
+    return value
 
 
 def _pdf_http_error(error: PdfDocumentError) -> HTTPException:
@@ -117,12 +147,14 @@ async def ocr_pdf(
     file: Annotated[UploadFile, File()],
     image_selection: Annotated[ImageSelection, Form(alias="imageSelection")],
     runtime: Annotated[OcrRuntime, Depends(get_ocr_runtime)],
+    page_numbers: Annotated[str | None, Form(alias="pageNumbers")] = None,
 ) -> PdfOcrResponse:
+    pages = _parse_page_numbers(page_numbers)
     try:
         data = await read_pdf_upload(file)
         # The runtime applies the same header/size/page/encryption gate before it
         # considers whether OCR is enabled, and opens the PDF only once.
-        result = await runtime.extract_text_from_pdf_bytes(data, image_selection)
+        result = await runtime.extract_text_from_pdf_bytes(data, image_selection, pages)
     except PdfDocumentError as error:
         raise _pdf_http_error(error) from error
     except OcrRuntimeError as error:

@@ -3,15 +3,15 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import FastAPI, Request
 
-from app.api.dependencies import require_service_auth
 from app.api.health import router as health_router
 from app.api.router import v2_router
 from app.core.logging import configure_logging, log_event
 from app.core.request_context import resolve_request_id
 from app.core.services import AiServices
 from app.core.settings import AiSettings
+from app.core.v2_admission import V2AdmissionMiddleware
 
 logger = logging.getLogger("hiresense.ai.http")
 
@@ -44,6 +44,10 @@ def create_app(settings: AiSettings | None = None) -> FastAPI:
         redoc_url=None if disabled else "/redoc",
         openapi_url=None if disabled else "/openapi.json",
     )
+
+    # Added before the request-id middleware so it runs inside it: its 401/413
+    # answers still carry the request id and are logged.
+    app.add_middleware(V2AdmissionMiddleware, service_auth=settings.service_auth)
 
     @app.middleware("http")
     async def request_id_middleware(request: Request, call_next):
@@ -80,6 +84,7 @@ def create_app(settings: AiSettings | None = None) -> FastAPI:
         )
         return response
 
-    app.include_router(v2_router, dependencies=[Depends(require_service_auth)])
+    # `/v2` is authenticated by V2AdmissionMiddleware before any body is read.
+    app.include_router(v2_router)
     app.include_router(health_router)
     return app

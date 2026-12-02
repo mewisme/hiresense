@@ -123,7 +123,7 @@ class HuggingFaceLlmProvider(LlmProvider):
                     trust_remote_code=self.profile.trust_remote_code,
                 )
                 self.model.eval()
-            except Exception:
+            except Exception:  # noqa: BLE001  model backends can raise anything; mapped to a typed error
                 # Never interpolate model exceptions: they may contain input text.
                 logger.warning("LLM CUDA load failed; falling back to CPU")
                 self.model = None

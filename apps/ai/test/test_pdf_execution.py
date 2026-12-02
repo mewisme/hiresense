@@ -29,7 +29,7 @@ class PdfExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(service.aclose)
         return service
 
-    async def test_one_worker_operation_at_a_time_until_it_really_finishes(self):
+    async def test_one_worker_two_waiters_and_the_rest_are_busy(self):
         service = await self.service()
         pool = ThreadPoolExecutor(
             max_workers=4
@@ -56,7 +56,7 @@ class PdfExecutionTests(unittest.IsolatedAsyncioTestCase):
         data = mixed_pdf()
         with patch("app.pdf.service.run_in_worker", blocking_worker):
             callers = [
-                asyncio.create_task(service.render_image(data, 1, 0)) for _ in range(6)
+                asyncio.create_task(service.render_image(data, 1, 0)) for _ in range(5)
             ]
             for _ in range(100):
                 if state["started"] >= 1:
@@ -64,29 +64,101 @@ class PdfExecutionTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.02)
             await asyncio.sleep(0.1)
             self.assertEqual((state["active"], state["started"]), (1, 1))
-            # Cancelling every caller frees no worker: the operation still runs, the slot stays held.
+            # Admission is bounded: the two callers beyond the owner and its two
+            # waiters failed at once with PDF_BUSY.
+            busy = [task for task in callers if task.done()]
+            self.assertEqual(len(busy), 2)
+            for task in busy:
+                error = task.exception()
+                self.assertIsInstance(error, PdfDocumentError)
+                self.assertEqual((error.code, error.status_code), ("PDF_BUSY", 503))
+            # Cancelling every caller frees no worker: the operation still runs, the
+            # slot stays held, and the cancelled waiters left the queue.
             for caller in callers:
                 caller.cancel()
             await asyncio.gather(*callers, return_exceptions=True)
             self.assertEqual(state["active"], 1)
+            self.assertEqual(len(service._waiters), 0)
             more = [
-                asyncio.create_task(service.render_image(data, 1, 0)) for _ in range(3)
+                asyncio.create_task(service.render_image(data, 1, 0)) for _ in range(2)
             ]
             await asyncio.sleep(0.1)
             self.assertEqual((state["active"], state["started"]), (1, 1))
             gate.set()
-            self.assertEqual(await asyncio.gather(*more), [b"png"] * 3)
+            self.assertEqual(await asyncio.gather(*more), [b"png"] * 2)
         self.assertEqual(state["maximum"], 1)
         self.assertEqual(state["active"], 0)
 
-    async def test_a_deadline_bounds_the_wait_for_the_slot_not_the_worker(self):
+    async def test_a_deadline_bounds_the_wait_and_never_touches_the_worker(self):
         service = await self.service()
-        await service._slot.acquire()
+        service._active = True  # the worker is busy with something else
         loop = asyncio.get_running_loop()
-        with self.assertRaises(TimeoutError):
+        with self.assertRaises(PdfDocumentError) as raised:
             await service.validate(mixed_pdf(), deadline=loop.time() + 0.05)
-        service._slot.release()
+        self.assertEqual(
+            (raised.exception.code, raised.exception.status_code),
+            ("PDF_WORKER_TIMEOUT", 503),
+        )
+        self.assertIsNone(service._executor)
+        self.assertEqual(len(service._waiters), 0)
+        service._release_slot()
         await service.validate(mixed_pdf())
+
+    async def test_a_running_operation_past_its_deadline_kills_the_pool_and_recovers(
+        self,
+    ):
+        service = await self.service()
+        release = threading.Event()
+        killed: list[object] = []
+
+        class StuckPool(ThreadPoolExecutor):
+            def kill_workers(self):
+                killed.append(self)
+                release.set()  # the killed process is gone: its thread ends
+                self.shutdown(wait=False, cancel_futures=True)
+
+        pools = [StuckPool(max_workers=1), ThreadPoolExecutor(max_workers=1)]
+        self.addCleanup(lambda: [pool.shutdown() for pool in pools])
+        service._worker_executor = lambda: pools.pop(0) if len(pools) > 1 else pools[0]
+
+        def stuck_worker(operation, data, options):
+            release.wait(5)
+            return WorkerOutcome(kind="ok", value=b"late")
+
+        data = mixed_pdf()
+        with (
+            patch("app.pdf.service.OPERATION_BUDGET_SECONDS", 0.2),
+            patch("app.pdf.service.run_in_worker", stuck_worker),
+            self.assertRaises(PdfDocumentError) as raised,
+        ):
+            await service.render_image(data, 1, 0)
+        self.assertEqual(
+            (raised.exception.code, raised.exception.status_code),
+            ("PDF_WORKER_TIMEOUT", 503),
+        )
+        self.assertEqual(len(killed), 1)
+        # The slot was released only after the kill, and the next call gets a new pool.
+        self.assertFalse(service._active)
+        self.assertIsNone(service.readiness_error())
+        with patch(
+            "app.pdf.service.run_in_worker",
+            lambda *args: WorkerOutcome(kind="ok", value=b"png"),
+        ):
+            self.assertEqual(await service.render_image(data, 1, 0), b"png")
+
+    async def test_readiness_follows_closing_recycling_and_failure(self):
+        service = make_service()
+        self.assertIsNone(service.readiness_error())  # lazy pool, never created
+        service._failed = True
+        self.assertEqual(service.readiness_error()[0], "PDF_WORKER_FAILED")
+        # An idle failed service starts a fresh worker and becomes ready again.
+        self.assertIsNone(await service.check_ready())
+        self.assertFalse(service._failed)
+        service._recycling = True
+        self.assertEqual(service.readiness_error()[0], "PDF_WORKER_RECYCLING")
+        service._recycling = False
+        await service.aclose()
+        self.assertEqual(service.readiness_error()[0], "PDF_UNAVAILABLE")
 
     async def test_every_operation_runs_in_one_child_process_that_ends_with_the_service(
         self,
@@ -106,12 +178,16 @@ class PdfExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(processes[0].is_alive())
         await service.aclose()
         self.assertFalse(processes[0].is_alive())
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(PdfDocumentError) as closed:
             await service.extract_native(data)
+        self.assertEqual(
+            (closed.exception.code, closed.exception.status_code),
+            ("PDF_UNAVAILABLE", 503),
+        )
 
     async def test_event_loop_keeps_running_while_work_waits_for_its_slot(self):
         service = await self.service()
-        await service._slot.acquire()
+        service._active = True
         ticks = 0
         stop = False
 
@@ -126,7 +202,7 @@ class PdfExecutionTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.2)
         self.assertFalse(waiting.done())
         self.assertGreater(ticks, 5)
-        service._slot.release()
+        service._release_slot()
         self.assertEqual((await waiting).pages[0].text.strip(), MIXED_PDF_NATIVE_TEXT)
         stop = True
         await beat
@@ -150,11 +226,16 @@ class PdfExecutionTests(unittest.IsolatedAsyncioTestCase):
             process.kill()
         for process in list(service._executor._processes.values()):
             await asyncio.to_thread(process.join, 5)
-        with self.assertRaises(RuntimeError) as raised:
+        with self.assertRaises(PdfDocumentError) as raised:
             await service.extract_native(mixed_pdf())
-        self.assertEqual(str(raised.exception), "PDF worker failed")
+        self.assertEqual(
+            (raised.exception.code, raised.exception.status_code),
+            ("PDF_WORKER_FAILED", 503),
+        )
+        self.assertEqual(service.readiness_error()[0], "PDF_WORKER_FAILED")
         recovered = await service.extract_native(mixed_pdf())
         self.assertEqual(recovered.pages[0].text.strip(), MIXED_PDF_NATIVE_TEXT)
+        self.assertIsNone(service.readiness_error())
 
 
 if __name__ == "__main__":

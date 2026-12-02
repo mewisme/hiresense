@@ -16,10 +16,14 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-def _capability_error(services: AiServices, capability: str) -> tuple[str, str] | None:
+async def _capability_error(
+    services: AiServices, capability: str
+) -> tuple[str, str] | None:
     """Why a capability the caller asked for cannot serve, or None when it can."""
     if capability == "pdf":
-        return None  # PDF tools load no model
+        # No model to load: ready unless the worker pool is closing, being recycled
+        # or failed (a failed one gets a chance to start a fresh worker here).
+        return await services.pdf.check_ready()
     runtime, disabled_code, label = {
         "llm": (services.llm, "LLM_DISABLED", "Local LLM"),
         "ocr": (services.ocr, "OCR_DISABLED", "Local OCR"),
@@ -43,6 +47,7 @@ async def ready(
             services.embeddings.readiness_error()
             or services.llm.readiness_error()
             or services.ocr.readiness_error()
+            or await services.pdf.check_ready()
         )
     else:
         requested = [item.strip() for item in capabilities.split(",") if item.strip()]
@@ -55,14 +60,11 @@ async def ready(
                     "message": f"Capabilities must be among: {', '.join(READY_CAPABILITIES)}",
                 },
             )
-        error = next(
-            (
-                found
-                for item in requested
-                if (found := _capability_error(services, item)) is not None
-            ),
-            None,
-        )
+        error = None
+        for item in requested:
+            error = await _capability_error(services, item)
+            if error is not None:
+                break
     if error is not None:
         code, message = error
         raise HTTPException(

@@ -20,9 +20,11 @@ def authorize_service_call(
 ) -> None:
     configured_key = settings.api_key
 
-    # In dev/test, if no API key is configured, auth is bypassed
     if configured_key is None:
-        return
+        # Bypass only when explicitly allowed; otherwise fail closed.
+        if settings.allow_unauthenticated:
+            return
+        raise _unauthorized()
 
     expected_bytes = configured_key.get_secret_value().encode("utf-8")
 

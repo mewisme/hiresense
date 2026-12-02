@@ -10,7 +10,11 @@ from app.core.services import AiServices
 from app.core.settings import EmbeddingSettings, LlmSettings
 from app.embeddings.base import EmbeddingProviderResult
 from app.embeddings.fake import FakeEmbeddingProvider
-from app.embeddings.runtime import EmbeddingRuntime, EmbeddingRuntimeState
+from app.embeddings.runtime import (
+    EmbeddingRuntime,
+    EmbeddingRuntimeError,
+    EmbeddingRuntimeState,
+)
 from app.llm.fake import FakeLlmProvider
 from app.llm.profiles import resolve_llm_profile
 from app.llm.runtime import LlmRuntime, LlmRuntimeError, LlmRuntimeState
@@ -273,7 +277,7 @@ class EmbeddingAdmissionTests(unittest.IsolatedAsyncioTestCase):
             await runtime.initialize()
         return runtime, provider
 
-    async def test_concurrent_callers_encode_one_at_a_time_without_blocked_threads(
+    async def test_one_owner_two_waiters_and_the_rest_are_busy_without_blocked_threads(
         self,
     ):
         runtime, provider = await self.runtime()
@@ -284,17 +288,67 @@ class EmbeddingAdmissionTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertTrue(await asyncio.to_thread(provider.started.wait, 2))
         await asyncio.sleep(0.1)
-        # Seven callers wait as coroutines: exactly one encode was ever submitted.
+        # Five callers were refused at admission; two wait as coroutines: exactly one
+        # encode was ever submitted.
         self.assertEqual((provider.calls, provider.active), (1, 1))
         provider.gate.set()
-        results = await asyncio.gather(*callers)
-        self.assertEqual(provider.calls, 8)
+        results = await asyncio.gather(*callers, return_exceptions=True)
+        busy = [r for r in results if isinstance(r, EmbeddingRuntimeError)]
+        done = [r for r in results if not isinstance(r, BaseException)]
+        self.assertEqual(len(busy), 5)
+        self.assertEqual({r.code for r in busy}, {"EMBEDDING_BUSY"})
+        self.assertEqual(len(done), 3)
+        self.assertEqual(provider.calls, 3)
         self.assertEqual(provider.maximum_active, 1)
-        for index, result in enumerate(results):
-            self.assertEqual(
-                result.input_hashes, [EmbeddingRuntime._input_hash(f"text {index}")]
-            )
+        for result in done:
             self.assertEqual(len(result.vectors[0]), 8)
+
+    async def test_waiters_that_expire_never_encode_and_the_owner_keeps_its_slot(self):
+        runtime, provider = await self.runtime()
+        provider.gated = True
+        with patch("app.embeddings.runtime.REQUEST_BUDGET_SECONDS", 0.3):
+            owner = asyncio.create_task(runtime.embed(["owner"], "generic"))
+            self.assertTrue(await asyncio.to_thread(provider.started.wait, 2))
+            waiter = asyncio.create_task(runtime.embed(["waiter"], "generic"))
+            with self.assertRaises(EmbeddingRuntimeError) as expired:
+                await waiter
+            self.assertEqual(expired.exception.code, "EMBEDDING_TIMEOUT")
+            with self.assertRaises(EmbeddingRuntimeError) as late_owner:
+                await owner
+            self.assertEqual(late_owner.exception.code, "EMBEDDING_TIMEOUT")
+        # The owner's thread is still running: its slot is held and nothing else encodes.
+        self.assertEqual((provider.calls, provider.active), (1, 1))
+        provider.gate.set()
+        provider.gated = False
+        await runtime.embed(["after"], "generic")
+        self.assertEqual(provider.calls, 2)
+        self.assertEqual(provider.maximum_active, 1)
+
+    async def test_expiry_during_shared_initialization_never_encodes(self):
+        runtime = EmbeddingRuntime(EmbeddingSettings(**FAKE_EMBEDDINGS))
+        self.addAsyncCleanup(runtime.aclose)
+        provider = CountingEmbeddingProvider()
+        load_started = threading.Event()
+        load_gate = threading.Event()
+
+        def slow_load():
+            load_started.set()
+            load_gate.wait(5)
+
+        provider.load = slow_load
+        with (
+            patch.object(runtime, "_create_provider", return_value=provider),
+            patch("app.embeddings.runtime.REQUEST_BUDGET_SECONDS", 0.3),
+        ):
+            with self.assertRaises(EmbeddingRuntimeError) as expired:
+                await runtime.embed(["text"], "generic")
+            self.assertEqual(expired.exception.code, "EMBEDDING_TIMEOUT")
+            self.assertTrue(load_started.is_set())
+            load_gate.set()
+            await runtime.initialize()
+        self.assertEqual(provider.calls, 0)
+        await runtime.embed(["text"], "generic")
+        self.assertEqual(provider.calls, 1)
 
     async def test_a_waiter_cancelled_before_admission_never_encodes(self):
         runtime, provider = await self.runtime()

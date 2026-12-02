@@ -46,7 +46,7 @@ def open_pdf(data: bytes) -> Any:
     """Open a PDF, rejecting invalid, encrypted, empty and oversized documents."""
     try:
         document = pymupdf.open(stream=data, filetype="pdf")
-    except Exception:
+    except Exception:  # noqa: BLE001  untrusted PDF parser can raise anything; mapped to a typed error
         raise PdfDocumentError("INVALID_PDF", "Unable to read PDF document") from None
     try:
         if document.is_encrypted or document.needs_pass:
@@ -65,7 +65,7 @@ def open_pdf(data: bytes) -> Any:
     except PdfDocumentError:
         document.close()
         raise
-    except Exception:
+    except Exception:  # noqa: BLE001  untrusted PDF parser can raise anything; mapped to a typed error
         document.close()
         raise PdfDocumentError("INVALID_PDF", "Unable to read PDF document") from None
     return document
@@ -107,6 +107,8 @@ def run_in_worker(
 ) -> WorkerOutcome:
     """Entry point of the worker process (picklable, top level)."""
     try:
+        if operation == "probe":  # starts the worker process; no document involved
+            return WorkerOutcome(kind="ok")
         document = open_pdf(data)
         try:
             return WorkerOutcome(
@@ -121,5 +123,5 @@ def run_in_worker(
             message=error.message,
             status_code=error.status_code,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001  untrusted PDF parser can raise anything; mapped to a typed error
         return WorkerOutcome(kind="failed")

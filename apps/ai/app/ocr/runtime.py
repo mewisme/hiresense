@@ -118,7 +118,7 @@ class OcrRuntime:
                     await asyncio.to_thread(load_model, vision_provider.load)
                     primary = vision_provider
                     loaded.append(vision_provider)
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001  OCR backends can raise anything; mapped to a typed error
                     logger.warning(
                         "Vision VLM initialization failed (%s); loading lightweight fallback",
                         type(error).__name__,
@@ -128,7 +128,7 @@ class OcrRuntime:
                     await asyncio.to_thread(load_model, lightweight_provider.load)
                     fallback = lightweight_provider
                     loaded.append(lightweight_provider)
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001  OCR backends can raise anything; mapped to a typed error
                     logger.warning(
                         "Lightweight OCR fallback initialization failed (%s)",
                         type(error).__name__,
@@ -143,7 +143,7 @@ class OcrRuntime:
             self.primary_provider, self.fallback_provider = primary, fallback
             self.state = OcrRuntimeState.READY
             logger.info("OCR runtime successfully initialized (ready)")
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001  OCR backends can raise anything; mapped to a typed error
             for provider in loaded:
                 provider.close()
             self.state = OcrRuntimeState.FAILED
@@ -208,13 +208,18 @@ class OcrRuntime:
         return await self._await_document(task, deadline)
 
     async def extract_text_from_pdf_bytes(
-        self, data: bytes, image_selection: ImageSelection = "largest"
+        self,
+        data: bytes,
+        image_selection: ImageSelection = "largest",
+        page_numbers: list[int] | None = None,
     ) -> OcrResult:
         """OCR a scanned PDF. Nothing is decoded on the event loop.
 
         `image_selection="all"` OCRs every image and fails the document when one cannot
         be decoded; `"largest"` OCRs the biggest image of each page and skips
         undecodable ones. Result pages carry absolute 1-based PDF page numbers.
+        `page_numbers` (absolute, 1-based, unique) limits OCR to those pages; an empty
+        list reads nothing and returns an empty result without loading OCR.
 
         The PDF input gate runs before the runtime state is considered (an invalid PDF
         is a PDF error even when OCR is disabled). PyMuPDF work happens in the PDF
@@ -223,18 +228,25 @@ class OcrRuntime:
         deadline = self._loop_deadline()
         try:
             await self._pdf.validate(data, deadline=deadline)
-        except TimeoutError:
-            raise _timeout() from None
+        except PdfDocumentError as error:
+            if error.code == "PDF_WORKER_TIMEOUT":
+                raise _timeout() from None
+            raise
+        if page_numbers is not None and not page_numbers:
+            return OcrResult(text="", provider="none")
         await self.ensure_available(deadline=deadline)
 
         async def work(cancel_event: threading.Event, until: float) -> OcrResult:
             try:
                 pages = await self._pdf.ocr_images(
-                    data, image_selection, deadline=deadline
+                    data,
+                    image_selection,
+                    page_numbers=page_numbers,
+                    deadline=deadline,
                 )
-            except TimeoutError:
-                raise _timeout() from None
             except PdfDocumentError as error:
+                if error.code == "PDF_WORKER_TIMEOUT":
+                    raise _timeout() from None
                 if error.code in _IMAGE_STAGE_CODES:
                     raise OcrRuntimeError(error.code, error.message) from None
                 raise
@@ -361,7 +373,7 @@ class OcrRuntime:
             except GenerationInterrupted:
                 # A stop is not a provider failure: no fallback runs after it.
                 raise
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001  OCR backends can raise anything; mapped to a typed error
                 logger.warning(
                     "OCR primary provider failed (%s); attempting fallback",
                     type(error).__name__,
@@ -390,7 +402,7 @@ class OcrRuntime:
                 )
             except GenerationInterrupted:
                 raise
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001  OCR backends can raise anything; mapped to a typed error
                 logger.error(
                     "OCR fallback provider also failed: %s", type(error).__name__
                 )

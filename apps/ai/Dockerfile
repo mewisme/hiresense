@@ -8,6 +8,9 @@ ENV PATH=/opt/venv/bin:$PATH
 ENV HF_HOME=/models/huggingface
 ENV HUGGINGFACE_HUB_CACHE=/models/huggingface/hub
 WORKDIR /app
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie \
+  && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /uvx /bin/
 COPY apps/ai/pyproject.toml apps/ai/uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project --extra "$INFRA_AI_TORCH_EXTRA"

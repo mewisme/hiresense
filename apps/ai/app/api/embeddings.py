@@ -1,6 +1,8 @@
+import asyncio
+from contextlib import suppress
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.api.dependencies import get_embedding_runtime
 from app.embeddings.runtime import EmbeddingRuntime, EmbeddingRuntimeError
@@ -12,6 +14,19 @@ from app.schemas.embedding import (
 )
 
 router = APIRouter(prefix="/embeddings", tags=["embeddings-v2"])
+
+_DISCONNECT_POLL_SECONDS = 0.1
+_CLIENT_CLOSED_REQUEST = 499
+
+
+async def _cancel_on_disconnect(request: Request, embedding: asyncio.Task) -> None:
+    # A request still queued leaves the queue when cancelled; one whose encode thread
+    # already started keeps its slot until the thread ends (the runtime owns it).
+    while not embedding.done():
+        if await request.is_disconnected():
+            embedding.cancel()
+            return
+        await asyncio.sleep(_DISCONNECT_POLL_SECONDS)
 
 
 def _profile_identity(runtime: EmbeddingRuntime) -> EmbeddingProfileIdentity:
@@ -55,15 +70,34 @@ async def get_embedding_profile(
 @router.post("", response_model=EmbeddingResponse)
 async def create_embeddings(
     payload: EmbeddingRequest,
+    request: Request,
     runtime: Annotated[EmbeddingRuntime, Depends(get_embedding_runtime)],
 ) -> EmbeddingResponse:
+    embedding = asyncio.create_task(runtime.embed(payload.texts, payload.task))
+    watcher = asyncio.create_task(_cancel_on_disconnect(request, embedding))
     try:
-        result = await runtime.embed(payload.texts, payload.task)
+        result = await embedding
     except EmbeddingRuntimeError as error:
         raise HTTPException(
             status_code=_status_for_error(error.code),
             detail={"code": error.code, "message": error.message},
         ) from error
+    except asyncio.CancelledError:
+        current = asyncio.current_task()
+        if embedding.cancelled() and (current is None or not current.cancelling()):
+            raise HTTPException(
+                status_code=_CLIENT_CLOSED_REQUEST,
+                detail={
+                    "code": "CLIENT_DISCONNECTED",
+                    "message": "The client closed the request",
+                },
+            ) from None
+        embedding.cancel()
+        raise
+    finally:
+        watcher.cancel()
+        with suppress(asyncio.CancelledError):
+            await watcher
 
     return EmbeddingResponse(
         profile=EmbeddingProfileIdentity(

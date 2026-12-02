@@ -45,6 +45,7 @@ def make_settings(
     llm: LlmSettings | dict[str, Any] | None = None,
     ocr: OcrSettings | dict[str, Any] | None = None,
     api_key: str | None = None,
+    allow_unauthenticated: bool | None = None,
     dev_endpoints_disabled: bool = False,
 ) -> AiSettings:
     """Everything disabled unless asked for, whatever the environment says."""
@@ -53,7 +54,14 @@ def make_settings(
             embedding=_build(EmbeddingSettings, embedding),
             llm=_build(LlmSettings, llm),
             ocr=_build(OcrSettings, ocr),
-            service_auth=ServiceAuthSettings(api_key=api_key),
+            service_auth=ServiceAuthSettings(
+                api_key=api_key,
+                allow_unauthenticated=(
+                    api_key is None
+                    if allow_unauthenticated is None
+                    else allow_unauthenticated
+                ),
+            ),
             dev_endpoints_disabled=dev_endpoints_disabled,
         )
 

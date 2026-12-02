@@ -104,9 +104,15 @@ class ServiceAuthSettings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
         hide_input_in_errors=True,
+        populate_by_name=True,
     )
 
     api_key: SecretStr | None = None
+    # Explicit opt-out for local development only; never inferred from the
+    # environment name or from a missing key.
+    allow_unauthenticated: bool = Field(
+        default=False, validation_alias="AI_ALLOW_UNAUTHENTICATED"
+    )
 
     @field_validator("api_key", mode="before")
     @classmethod
@@ -124,6 +130,11 @@ class ServiceAuthSettings(BaseSettings):
         is_production = os.getenv("NODE_ENV", "").strip().lower() == "production"
         if is_production and self.api_key is None:
             raise ValueError("AI_SERVICE_API_KEY is required in production")
+        if self.api_key is None and not self.allow_unauthenticated:
+            raise ValueError(
+                "AI_SERVICE_API_KEY is required; set AI_ALLOW_UNAUTHENTICATED=true "
+                "only for local development without service authentication"
+            )
         if self.api_key is not None:
             secret_bytes = self.api_key.get_secret_value().encode("utf-8")
             if len(secret_bytes) < 32:
@@ -148,8 +159,10 @@ class AiSettings:
             llm=LlmSettings(),
             ocr=OcrSettings(),
             service_auth=ServiceAuthSettings(),
+            # Production never exposes the OpenAPI docs, whatever the flag says.
             dev_endpoints_disabled=(
-                os.getenv("API_DISABLE_DEV_ENDPOINTS", "false").strip().lower()
+                os.getenv("NODE_ENV", "").strip().lower() == "production"
+                or os.getenv("API_DISABLE_DEV_ENDPOINTS", "false").strip().lower()
                 == "true"
             ),
         )
