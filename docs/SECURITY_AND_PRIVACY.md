@@ -35,6 +35,7 @@
   - Protected/identity attributes (`sensitive`) are excluded from matching and recommendations.
   - Candidates can opt out of recommendations via `recommendationsOptOut` on their profile. Recommendation runs store pinned sources/checkpoints in PostgreSQL for 15-minute reuse, but never track behavioral click/dismiss/save profiles and omit model/pipeline/private-unit diagnostics from candidate responses.
   - When remote AI providers (`BACKEND_AI_*`) are enabled, CV and job text leaves the host to the configured provider; backend HTTP clients never follow redirects and never log request/response bodies or API keys.
+  - When the System One verifier (`BACKEND_SYSTEMONE_*`) is enabled, short resume excerpts and job requirement text are also sent to TypeSafe for support checks; see [AI_SYSTEM.md](./AI_SYSTEM.md) section 6. The key is stripped from the `ops` scope.
 - **Log Redaction**: Structured logs (Pino in API/worker, JSON logger in AI) redact tokens, cookies, passwords, and AI payload fields (`rawText`, `rawOutput`, `raw_text`, `raw_output`, `resume_text`). Uvicorn access logging is disabled; AI exceptions log frame metadata only.
 
 ## 4. Admin Auditability

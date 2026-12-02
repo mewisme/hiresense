@@ -9,7 +9,7 @@ import { MatchingCoreModule } from '../matching/matching.module';
 import { ResumeProfilesCoreModule } from '../resume-profiles/resume-profiles.module';
 import { ResumeParsingCoreModule } from '../resume-parsing/resume-parsing.module';
 import { NotificationsCoreModule } from '../notifications/notifications.module';
-import { InterviewsModule } from '../interviews/interviews.module';
+import { InterviewsCoreModule } from '../interviews/interviews.module';
 import { ApplicationsController } from './applications.controller';
 import { ApplicationsService } from './applications.service';
 import { RecruiterResumeAnalysisService } from './recruiter-resume-analysis.service';
@@ -34,7 +34,7 @@ import { RecruiterApplicationInboxController } from './recruiter-application-inb
     FilesModule,
     AuditModule,
     ResumeProfilesCoreModule,
-    InterviewsModule,
+    InterviewsCoreModule,
     ResumeParsingCoreModule,
     MetricsModule,
     CompanyAccessModule,

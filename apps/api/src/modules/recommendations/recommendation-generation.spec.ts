@@ -701,6 +701,31 @@ describe('createRecommendationGeneration', () => {
     expect(isRecommendationLlmProfile(response.profile)).toBe(true);
   });
 
+  it('sends remote providers bounded free-text quotes and local decoders the enumerated phrases', async () => {
+    const { generation } = build();
+    const localAttempt = await generation.plan.buildRequest(
+      'local',
+      local,
+      90_000,
+    );
+    const remoteAttempt = await generation.plan.buildRequest(
+      'openai-compatible',
+      remote,
+      60_000,
+    );
+    const enumerated = JSON.stringify(localAttempt.jsonSchema);
+    const compact = JSON.stringify(remoteAttempt.jsonSchema);
+    expect(enumerated).toContain('"quote":{"type":"string","enum"');
+    expect(compact).toContain(
+      '"quote":{"type":"string","minLength":1,"maxLength":80}',
+    );
+    expect(compact).not.toContain('"quote":{"type":"string","enum"');
+    expect(compact.length).toBeLessThan(enumerated.length);
+    // Statuses, sources and unit ids stay closed sets on every provider.
+    expect(compact).toContain('"unitId":{"type":"string","enum":["r-role"]}');
+    expect(compact).toContain('"status":{"type":"string","enum":["DIRECT"');
+  });
+
   it('fits the remote budget including schema overhead and never slices evidence', async () => {
     const { generation, countTokens } = build();
     const tiny = { ...remote, maxContextLength: 3500 };
@@ -804,6 +829,29 @@ describe('recommendation profile identity', () => {
         3072,
       ).configHash,
     ).not.toBe(profile.configHash);
+  });
+
+  it('keeps the unverified identity byte for byte and separates verified ones', () => {
+    const plain = composeRecommendationProfile(local, 3072);
+    expect(composeRecommendationProfile(local, 3072, null)).toEqual(plain);
+    const verified = composeRecommendationProfile(
+      local,
+      3072,
+      'support-v1:m:0.8',
+    );
+    expect(verified.configHash).not.toBe(plain.configHash);
+    expect(
+      composeRecommendationProfile(local, 3072, 'support-v1:m:0.9').configHash,
+    ).not.toBe(verified.configHash);
+    expect(isRecommendationLlmProfile(verified)).toBe(true);
+  });
+
+  it('separates the free-text remote quote contract from a local one in the identity', () => {
+    const remoteHash = composeRecommendationProfile(remote, 3072).configHash;
+    expect(
+      composeRecommendationProfile({ ...remote, device: 'cpu' } as never, 3072)
+        .configHash,
+    ).not.toBe(remoteHash);
   });
 
   it('validates local and remote branches separately and accepts only v7/v8', () => {

@@ -155,7 +155,7 @@ function parseRun(state: ServerState) {
     detectedLanguage: null,
     errorCode: null,
     errorMessage: null,
-    pipeline: { code: 'resume-parser-v4.2', semanticVersion: '4.2.0' },
+    pipeline: { code: 'resume-parser-v4.3', semanticVersion: '4.3.0' },
     result: null,
     progress: null,
   };

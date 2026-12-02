@@ -16,6 +16,7 @@ import {
   RecommendationAssessmentService,
   recommendationAssessmentKey,
 } from './recommendation-assessment.service';
+import type { RecommendationRequirementVerifier } from './recommendation-requirement-verifier.service';
 import {
   buildJobRecommendationEvidence,
   buildRecommendationPairRequest,
@@ -39,7 +40,13 @@ const runtimeIdentity: InferenceModelIdentity = {
 };
 
 /** The router is faked at its public methods; everything else is the real service. */
-function newService(ai: Record<string, unknown> = {}) {
+function newService(
+  ai: Record<string, unknown> = {},
+  verifier: Pick<RecommendationRequirementVerifier, 'identity' | 'verify'> = {
+    identity: null,
+    verify: async (assessment) => assessment,
+  },
+) {
   return new RecommendationAssessmentService(
     ai as unknown as AiInferenceService,
     {
@@ -48,6 +55,7 @@ function newService(ai: Record<string, unknown> = {}) {
         recommendationTimeoutMs: 120_000,
       }),
     } as unknown as ConfigService,
+    verifier as RecommendationRequirementVerifier,
   );
 }
 
@@ -397,5 +405,67 @@ describe('RecommendationAssessmentService inference boundary', () => {
     await expect(service.assess(request, resume, job)).rejects.toMatchObject({
       code: 'PAIR_ASSESSMENT_INVALID_EVIDENCE',
     });
+  });
+
+  function generating(request: RecommendationPairAssessmentRequest) {
+    return {
+      countTokens: async () => ({ tokens: 10, identity: runtimeIdentity }),
+      generate: async (plan: InferenceGenerationPlan) => {
+        await plan.buildRequest('local', runtimeIdentity, 100_000);
+        return {
+          text: JSON.stringify(output(request)),
+          tokensGenerated: null,
+          finishReason: 'stop' as const,
+          identity: runtimeIdentity,
+          target: 'local' as const,
+        };
+      },
+    };
+  }
+
+  it('verifies the generated judgment and binds the verifier into the identity', async () => {
+    const { request, resume, job } = pair();
+    const verify = jest.fn(
+      async (assessment: RecommendationPairAssessmentResponse) => ({
+        ...assessment,
+        warnings: [
+          ...assessment.warnings,
+          'RECOMMENDATION_CITATION_UNSUPPORTED:1',
+        ],
+      }),
+    );
+    const verified = await newService(generating(request), {
+      identity: 'requirement-support-v1:jev-1.14.0:0.8',
+      verify,
+    }).assess(request, resume, job);
+    const plain = await newService(generating(request)).assess(
+      request,
+      resume,
+      job,
+    );
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(verify.mock.calls[0]![0].role.status).toBe('DIRECT');
+    expect(verified.assessment.warnings).toEqual([
+      'RECOMMENDATION_CITATION_UNSUPPORTED:1',
+    ]);
+    // An unverified and a verified judgment of the same pair must never share a key.
+    expect(verified.assessment.profile.configHash).not.toBe(
+      plain.assessment.profile.configHash,
+    );
+    expect(verified.assessmentKey).not.toBe(plain.assessmentKey);
+  });
+
+  it('fails the pair instead of returning an unverified judgment, without echoing vendor text', async () => {
+    const { request, resume, job } = pair();
+    const error = await newService(generating(request), {
+      identity: 'requirement-support-v1:jev-1.14.0:0.8',
+      verify: async () => {
+        throw new AiClientError('AI_UNAVAILABLE', 'PRIVATE vendor body', 503);
+      },
+    })
+      .assess(request, resume, job)
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ code: 'AI_UNAVAILABLE' });
+    expect((error as Error).message).not.toContain('PRIVATE');
   });
 });

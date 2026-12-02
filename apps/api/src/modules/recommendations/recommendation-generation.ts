@@ -84,6 +84,8 @@ function invalidOutput(message: string): AiClientError {
 export function composeRecommendationProfile(
   identity: InferenceModelIdentity,
   maxNewTokens: number,
+  /** Post-generation verification identity; absent keeps the unverified identity byte for byte. */
+  verification: string | null = null,
 ): RecommendationLlmProfile {
   return {
     provider: identity.provider,
@@ -97,6 +99,11 @@ export function composeRecommendationProfile(
       generation: {
         contract: RECOMMENDATION_GENERATION_CONTRACT,
         maxQuoteUtf16Length: MAX_QUOTE_UTF16_LENGTH,
+        ...(verification ? { verification } : {}),
+        // Remote providers get free-text quotes (see buildGeneratedSchema), a different decoder contract.
+        ...(identity.device === 'remote'
+          ? { quoteSchema: 'free-text-v1' }
+          : {}),
       },
     }),
     promptVersion: RECOMMENDATION_PROMPT_VERSION,
@@ -144,6 +151,12 @@ export function sourceQuoteFragments(text: string): string[] {
 export function buildGeneratedSchema(
   context: PairContextUnits,
   quotes: Map<string, string[]> = new Map(),
+  /**
+   * Remote providers cannot take the enumerated phrase list (megabytes, far
+   * over provider schema limits); quotes stay a bounded string there and are
+   * still validated against the source text after generation.
+   */
+  compactQuotes = false,
 ): Json {
   const objectSchema = (properties: Record<string, Json>): Json => ({
     type: 'object',
@@ -166,6 +179,21 @@ export function buildGeneratedSchema(
   ): Json => {
     const choices: Json[] = [];
     for (const unit of units) {
+      if (compactQuotes) {
+        if (unit.text.trim().length > 0)
+          choices.push(
+            objectSchema({
+              source: enumOf([source]),
+              unitId: enumOf([unit.id]),
+              quote: {
+                type: 'string',
+                minLength: 1,
+                maxLength: MAX_QUOTE_UTF16_LENGTH,
+              },
+            }),
+          );
+        continue;
+      }
       const phrases = fragments(unit.text);
       if (phrases.length > 0)
         choices.push(
@@ -512,6 +540,8 @@ export function estimateRemoteTokens(
 export interface RecommendationGenerationOptions {
   request: RecommendationPairAssessmentRequest;
   maxNewTokens: number;
+  /** See composeRecommendationProfile. */
+  verification?: string | null;
   timeoutMs: number;
   /** Local tokenizer endpoint; identity proves count and generation use one model. */
   countTokens: (
@@ -556,6 +586,7 @@ export function createRecommendationGeneration(
       const profile = composeRecommendationProfile(
         identity,
         options.maxNewTokens,
+        options.verification ?? null,
       );
       const context = await selectPairContext(request, async (candidate) => {
         let tokens: number;
@@ -575,7 +606,7 @@ export function createRecommendationGeneration(
         } else {
           tokens = estimateRemoteTokens(
             candidate.messages,
-            buildGeneratedSchema(candidate, quotes),
+            buildGeneratedSchema(candidate, quotes, true),
           );
         }
         return tokens + profile.maxNewTokens <= profile.maxContextLength;
@@ -585,7 +616,7 @@ export function createRecommendationGeneration(
       attempts.set(target, { identity, profile, context });
       const attempt: InferenceAttemptRequest = {
         messages: context.messages,
-        jsonSchema: buildGeneratedSchema(context, quotes),
+        jsonSchema: buildGeneratedSchema(context, quotes, target !== 'local'),
         maxNewTokens: profile.maxNewTokens,
         temperature: 0,
         timeoutMs: Math.min(remainingMs, options.timeoutMs),

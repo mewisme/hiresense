@@ -5,6 +5,7 @@ import { EmbeddingModule } from '../../infrastructure/embeddings/embedding.modul
 import { JobVersionsRepository } from '../jobs/repositories/job-versions.repository';
 import { RecommendationAssessmentService } from './recommendation-assessment.service';
 import { RecommendationCorpusService } from './recommendation-corpus.service';
+import { RecommendationRequirementVerifier } from './recommendation-requirement-verifier.service';
 
 /** Shared by the worker and read-only offline evaluation. No queues, controllers or timers. */
 @Module({
@@ -12,6 +13,7 @@ import { RecommendationCorpusService } from './recommendation-corpus.service';
   providers: [
     JobVersionsRepository,
     RecommendationCorpusService,
+    RecommendationRequirementVerifier,
     RecommendationAssessmentService,
   ],
   exports: [

@@ -21,6 +21,7 @@ import {
   type ApiResumePartCode,
 } from './resume-document.schema';
 import { ResumeDocumentProcessor } from './resume-document-processor.service';
+import type { ResumeSkillVerifier } from './resume-skill-verifier.service';
 
 const LOCAL_IDENTITY: LocalModelIdentity = {
   provider: 'huggingface',
@@ -98,6 +99,7 @@ function create(options: {
   localState?: 'READY' | 'UNINITIALIZED';
   handler?: Handler;
   contextTokens?: number;
+  skillVerifier?: Pick<ResumeSkillVerifier, 'verify'>;
 }) {
   const llm = options.llm ?? BASE_LLM;
   const targets = options.targets ?? ['local'];
@@ -173,6 +175,9 @@ function create(options: {
   const processor = new ResumeDocumentProcessor(
     config,
     inference as unknown as AiInferenceService,
+    (options.skillVerifier ?? {
+      verify: async (skills) => ({ skills, dropped: 0, unavailable: false }),
+    }) as ResumeSkillVerifier,
   );
   return { processor, inference, calls, generate };
 }
@@ -430,6 +435,46 @@ describe('rule-only processing', () => {
     );
     expect(intelligence.experiences[1].employmentType).toBe('CONTRACT');
     expect(intelligence.educations[0].degreeLevel).toBe('BACHELOR');
+  });
+
+  it('drops the skills the verifier rejects and records why', async () => {
+    const disabled = { ...BASE_LLM, enabled: false };
+    const baseline = await create({ llm: disabled }).processor.process(
+      request(),
+      PDF,
+    );
+    expect(baseline.intelligence.skills.length).toBeGreaterThan(1);
+    const { intelligence, profile } = await create({
+      llm: disabled,
+      skillVerifier: {
+        verify: async (skills) => ({
+          skills: skills.slice(1),
+          dropped: 1,
+          unavailable: false,
+        }),
+      },
+    }).processor.process(request(), PDF);
+    expect(intelligence.skills).toEqual(baseline.intelligence.skills.slice(1));
+    expect(intelligence.warnings).toContain('SKILL_CLAIM_UNSUPPORTED_DROPPED');
+    expect(profile?.skills.recognized).toHaveLength(
+      baseline.profile!.skills.recognized.length - 1,
+    );
+  });
+
+  it('keeps every skill and warns when the verifier is unreachable', async () => {
+    const disabled = { ...BASE_LLM, enabled: false };
+    const baseline = await create({ llm: disabled }).processor.process(
+      request(),
+      PDF,
+    );
+    const { intelligence } = await create({
+      llm: disabled,
+      skillVerifier: {
+        verify: async (skills) => ({ skills, dropped: 0, unavailable: true }),
+      },
+    }).processor.process(request(), PDF);
+    expect(intelligence.skills).toEqual(baseline.intelligence.skills);
+    expect(intelligence.warnings).toContain('SKILL_VERIFICATION_UNAVAILABLE');
   });
 
   it('reports a not-ready local model and keeps the rule result', async () => {

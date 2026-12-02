@@ -117,6 +117,21 @@ backend:
       secretAccessKey: ''
       bucket: ''
       publicUrl: ''
+  systemOne:
+    # TypeSafe System One (Jev) verifier, called directly (https://docs.typesafe.ai). It never generates
+    # text: it checks that resume skills and recommendation requirement judgments are supported by their
+    # cited source text. Pin the versioned model id (an alias such as jev-latest moves with new releases).
+    # Enabling it requires BASE_URL, KEY and MODEL. Fail-closed for recommendations, fail-open for resume skills.
+    enabled: false
+    baseUrl: https://api.typesafe.ai/v1
+    key: ''
+    model: jev-1.14.0
+    timeoutSeconds: 30
+    concurrency: 8
+    # A requirement judgment is downgraded to NOT_EVIDENCED when Jev answers NOT_EVIDENCED at or above this confidence.
+    requirementUnsupportedConfidence: 0.8
+    # A resume skill is dropped when Jev's probability that its excerpt claims the skill is below this value.
+    skillRejectProbability: 0.15
   ai:
     baseUrl: http://localhost:8000
     requestTimeoutMs: 30000

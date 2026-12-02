@@ -169,6 +169,28 @@ test('API and worker receive BACKEND_AI_* remote settings and secrets; AI and we
   }
 });
 
+test('System One settings and key reach API, worker and compose only', () => {
+  const systemOne = {
+    BACKEND_SYSTEMONE_ENABLED: 'true',
+    BACKEND_SYSTEMONE_API_KEY: 'systemone-secret',
+    BACKEND_SYSTEMONE_API_MODEL: 'jev-1.14.0',
+  };
+  const inherited = { ...settings, ...systemOne };
+  for (const scope of ['api', 'worker', 'compose']) {
+    const selected = buildScopedEnvironment(scope, inherited);
+    for (const [name, value] of Object.entries(systemOne)) {
+      assert.equal(selected[name], value, `${scope} ${name}`);
+    }
+  }
+  // Ops tools (seeding, offline evaluation) never send resume text to a remote verifier.
+  for (const scope of ['ai', 'web', 'database', 'ops']) {
+    const selected = buildScopedEnvironment(scope, inherited);
+    for (const name of Object.keys(systemOne)) {
+      assert.equal(selected[name], undefined, `${scope} ${name}`);
+    }
+  }
+});
+
 test('local AI runtime settings reach the AI service but not API or worker', () => {
   const inherited = {
     ...settings,

@@ -26,8 +26,8 @@ Root scripts run through `scripts/run-scoped-env.mjs <scope>`, which loads confi
 | `ai`       | `AI_*`, `HF_*`, `HUGGINGFACE_*`, `HUGGING_FACE_*`, `CUDA_*`, `NVIDIA_*`, `TORCH_*`, `PYTORCH_*`, `TRANSFORMERS_*`, `UV_*`, `PYTHON*`, `NODE_ENV`, `VIRTUAL_ENV`, `TOKENIZERS_PARALLELISM`, `API_DISABLE_DEV_ENDPOINTS` |
 | `web`      | `WEB_*`, `NEXT_PUBLIC_*`, `VERCEL_*`, `NODE_ENV`, `PORT`, `HOSTNAME`, `VERCEL`, `NEXT_RUNTIME`, `NEXT_TELEMETRY_DISABLED`                                                                                              |
 | `database` | `BACKEND_DATABASE_*`, `DATABASE_URL`, `NODE_ENV`                                                                                                                                                                       |
-| `ops`      | `OPS_*`, `BACKEND_*`, `INFRA_POSTGRES_*`, `PG*`, `DOCKER_*`, `DATABASE_URL`, `AI_SERVICE_API_KEY`, `NODE_ENV` _(strips `BACKEND_EMAIL_*`, `BACKEND_PUSH_*`, `BACKEND_AI_*_API_KEY`)_                                   |
-| `compose`  | `INFRA_*`, `API_*`, `WORKER_*`, `AI_*`, `WEB_*`, `BACKEND_*`, `NEXT_PUBLIC_*`, `COMPOSE_*`, `DOCKER_*`, `DATABASE_URL`, `NODE_ENV`, `HF_HOME`, `HUGGINGFACE_HUB_CACHE`                                                 |
+| `ops`      | `OPS_*`, `BACKEND_*`, `INFRA_POSTGRES_*`, `PG*`, `DOCKER_*`, `DATABASE_URL`, `AI_SERVICE_API_KEY`, `NODE_ENV` _(strips `BACKEND_EMAIL_*`, `BACKEND_PUSH_*`, `BACKEND_SYSTEMONE_*`, `BACKEND_AI_*_API_KEY`)_            |
+| `compose`  | `INFRA_*`, `API_*`, `WORKER_*`, `AI_*`, `WEB_*`, `BACKEND_*`, `NEXT_PUBLIC_*`, `COMPOSE_*`, `DOCKER_*`, `GF_*`, `DATABASE_URL`, `NODE_ENV`, `HF_HOME`, `HUGGINGFACE_HUB_CACHE`                                         |
 
 - Add new environment variables to a matching prefix and update `scripts/config-schema.mjs`, `.env.example`, `.env.production.example`, and `config.example.yml`.
 - Direct package commands (`pnpm --filter ...`) bypass `run-scoped-env.mjs` and require explicit process environment variables (e.g. `DATABASE_URL`).

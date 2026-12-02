@@ -7,6 +7,7 @@ import { AnthropicProvider } from './providers/anthropic.provider';
 import { HttpOcrProvider } from './providers/http-ocr.provider';
 import { OpenAiCompatibleProvider } from './providers/openai-compatible.provider';
 import { AiPipelineVersionsRepository } from './repositories/ai-pipeline-versions.repository';
+import { SystemOneClient } from './system-one/system-one.client';
 
 @Module({
   providers: [
@@ -18,6 +19,7 @@ import { AiPipelineVersionsRepository } from './repositories/ai-pipeline-version
     HttpOcrProvider,
     AiRunPolicyService,
     AiPipelineVersionsRepository,
+    SystemOneClient,
   ],
   exports: [
     AiClientService,
@@ -25,6 +27,7 @@ import { AiPipelineVersionsRepository } from './repositories/ai-pipeline-version
     PdfDocumentService,
     AiRunPolicyService,
     AiPipelineVersionsRepository,
+    SystemOneClient,
   ],
 })
 export class AiClientModule {}

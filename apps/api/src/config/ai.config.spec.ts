@@ -5,7 +5,11 @@ const original = { ...process.env };
 
 function setEnv(values: Record<string, string>) {
   for (const key of Object.keys(process.env)) {
-    if (key.startsWith('BACKEND_AI_') || key === 'AI_SERVICE_API_KEY') {
+    if (
+      key.startsWith('BACKEND_AI_') ||
+      key.startsWith('BACKEND_SYSTEMONE_') ||
+      key === 'AI_SERVICE_API_KEY'
+    ) {
       delete process.env[key];
     }
   }
@@ -101,5 +105,41 @@ describe('aiConfig', () => {
   it('rejects out-of-range numbers', () => {
     setEnv({ BACKEND_AI_LLM_API_TEMPERATURE: '9' });
     expect(() => aiConfig()).toThrow(/BACKEND_AI_LLM_API_TEMPERATURE/);
+  });
+
+  it('keeps System One off by default and parses its documented settings', () => {
+    setEnv({});
+    expect(aiConfig().ai.systemOne).toMatchObject({
+      enabled: false,
+      timeoutMs: 30_000,
+      concurrency: 8,
+      requirementUnsupportedConfidence: 0.8,
+      skillRejectProbability: 0.15,
+    });
+    setEnv({
+      BACKEND_SYSTEMONE_ENABLED: 'true',
+      BACKEND_SYSTEMONE_API_BASE_URL: 'https://api.typesafe.example/v1/',
+      BACKEND_SYSTEMONE_API_KEY: 'k',
+      BACKEND_SYSTEMONE_API_MODEL: 'jev-1.14.0',
+      BACKEND_SYSTEMONE_REQUIREMENT_UNSUPPORTED_CONFIDENCE: '0.9',
+    });
+    expect(aiConfig().ai.systemOne).toMatchObject({
+      enabled: true,
+      baseUrl: 'https://api.typesafe.example/v1',
+      model: 'jev-1.14.0',
+      requirementUnsupportedConfidence: 0.9,
+    });
+  });
+
+  it('requires every System One credential when it is enabled and bounds its thresholds', () => {
+    setEnv({
+      BACKEND_SYSTEMONE_ENABLED: 'true',
+      BACKEND_SYSTEMONE_API_KEY: 'k',
+    });
+    expect(() => aiConfig()).toThrow(/SYSTEMONE_CONFIG_INVALID/);
+    setEnv({ BACKEND_SYSTEMONE_SKILL_REJECT_PROBABILITY: '0.9' });
+    expect(() => aiConfig()).toThrow(
+      /BACKEND_SYSTEMONE_SKILL_REJECT_PROBABILITY/,
+    );
   });
 });

@@ -28,6 +28,7 @@ import type { ResumeVersionsRepository } from '../resumes/repositories/resume-ve
 import type { ResumesRepository } from '../resumes/repositories/resumes.repository';
 import type { CandidateJobRecommendationRunsRepository } from './candidate-job-recommendation-runs.repository';
 import { CandidateJobRecommendationsService } from './candidate-job-recommendations.service';
+import type { RecommendationRequirementVerifier } from './recommendation-requirement-verifier.service';
 import type {
   CvJobAssessmentInput,
   CvJobAssessmentService,
@@ -531,6 +532,7 @@ function harness(jobCount = 1) {
     new RecommendationAssessmentService(
       {} as AiInferenceService,
       {} as ConfigService,
+      { identity: null } as RecommendationRequirementVerifier,
     ),
     {
       // Inference is faked at the profile/assess boundary; validate() stays the real gate.

@@ -134,6 +134,16 @@ export const configSchema = {
         publicUrl: 'BACKEND_STORAGE_R2_PUBLIC_URL',
       },
     },
+    systemOne: {
+      enabled: 'BACKEND_SYSTEMONE_ENABLED',
+      baseUrl: 'BACKEND_SYSTEMONE_API_BASE_URL',
+      key: 'BACKEND_SYSTEMONE_API_KEY',
+      model: 'BACKEND_SYSTEMONE_API_MODEL',
+      timeoutSeconds: 'BACKEND_SYSTEMONE_API_TIMEOUT_SECONDS',
+      concurrency: 'BACKEND_SYSTEMONE_API_CONCURRENCY',
+      requirementUnsupportedConfidence: 'BACKEND_SYSTEMONE_REQUIREMENT_UNSUPPORTED_CONFIDENCE',
+      skillRejectProbability: 'BACKEND_SYSTEMONE_SKILL_REJECT_PROBABILITY',
+    },
     ai: {
       baseUrl: 'BACKEND_AI_BASE_URL',
       requestTimeoutMs: 'BACKEND_AI_REQUEST_TIMEOUT_MS',

@@ -148,6 +148,9 @@ for (const rendered of [config, gpuConfig, webConfig]) {
   for (const key of [
     'BACKEND_AI_API_KEY',
     'BACKEND_AI_API_BASE_URL',
+    'BACKEND_SYSTEMONE_ENABLED',
+    'BACKEND_SYSTEMONE_API_KEY',
+    'BACKEND_SYSTEMONE_API_MODEL',
     'BACKEND_AI_LLM_PROVIDER',
     'BACKEND_AI_LLM_API_REVISION',
     'BACKEND_AI_EMBEDDING_API_REVISION',

@@ -26,6 +26,7 @@ import {
   type RecommendationEvidenceDocument,
   validateRecommendationSourceQuote,
 } from './recommendation-evidence';
+import { RecommendationRequirementVerifier } from './recommendation-requirement-verifier.service';
 import {
   classifyRecommendation,
   RECOMMENDATION_POLICY_VERSION,
@@ -63,11 +64,22 @@ export function recommendationAssessmentKey(
   });
 }
 
+/** Upstream failures must not carry document text into persisted run diagnostics. */
+function maskFailure(error: unknown): unknown {
+  if (!(error instanceof AiClientError)) return error;
+  return new AiClientError(
+    GENERATION_CODES[error.code] ?? error.code,
+    'Recommendation assessment request failed',
+    error.statusCode,
+  );
+}
+
 @Injectable()
 export class RecommendationAssessmentService {
   constructor(
     private readonly ai: AiInferenceService,
     private readonly config: ConfigService,
+    private readonly verifier: RecommendationRequirementVerifier,
   ) {}
 
   private get llm(): AiLlmConfig {
@@ -87,6 +99,7 @@ export class RecommendationAssessmentService {
         ? composeRecommendationProfile(
             runtime.profile,
             this.llm.recommendationMaxNewTokens,
+            this.verifier.identity,
           )
         : null,
     });
@@ -104,22 +117,23 @@ export class RecommendationAssessmentService {
       request: input,
       maxNewTokens: llm.recommendationMaxNewTokens,
       timeoutMs: llm.recommendationTimeoutMs,
+      verification: this.verifier.identity,
       countTokens: (tokenInput) => this.ai.countTokens(tokenInput, metadata),
     });
     let result;
     try {
       result = await this.ai.generate(generation.plan, metadata);
     } catch (error) {
-      // Upstream failures must not carry document text into persisted run diagnostics.
-      if (error instanceof AiClientError)
-        throw new AiClientError(
-          GENERATION_CODES[error.code] ?? error.code,
-          'Recommendation assessment request failed',
-          error.statusCode,
-        );
-      throw error;
+      throw maskFailure(error);
     }
-    return this.validate(generation.resolve(result), input, resume, job);
+    const resolved = generation.resolve(result);
+    let verified;
+    try {
+      verified = await this.verifier.verify(resolved, input, metadata);
+    } catch (error) {
+      throw maskFailure(error);
+    }
+    return this.validate(verified, input, resume, job);
   }
 
   /** The same check gates fresh inference and same-candidate checkpoint reuse. */

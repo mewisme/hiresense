@@ -13,6 +13,7 @@ import { ResumeParseRunsRepository } from './repositories/resume-parse-runs.repo
 import { ResumeParsingSourceRepository } from './repositories/resume-parsing-source.repository';
 import { ResumeSkillsRepository } from './repositories/resume-skills.repository';
 import { ResumeDocumentProcessor } from './extraction/resume-document-processor.service';
+import { ResumeSkillVerifier } from './extraction/resume-skill-verifier.service';
 import { ResumeParsingController } from './resume-parsing.controller';
 import { ResumeParsingService } from './resume-parsing.service';
 import { SkillsCoreModule } from '../skills/skills.module';
@@ -32,6 +33,7 @@ import { ResumeSkillExtractionService } from './resume-skill-extraction.service'
   providers: [
     ResumeParsingService,
     ResumeDocumentProcessor,
+    ResumeSkillVerifier,
     ResumeSkillExtractionService,
     ResumeParsingSourceRepository,
     ResumeParseRunsRepository,

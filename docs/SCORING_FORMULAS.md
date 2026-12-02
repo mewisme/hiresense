@@ -169,7 +169,7 @@ Sources: `apps/api/src/modules/resume-parsing/utils/resume-experience-summary.ut
 
 ## 3. Resume Parsing & Profile Derived Values (Backend TS)
 
-Implemented in `apps/api/src/modules/resume-parsing/extraction/` (active pipeline `resume-parser-v4.2`, schema `profile-1`). LLMs quote verbatim text only (the CV label `suggestedName` is the single non-quote metadata field and never feeds scoring); all normalized values are computed deterministically by code.
+Implemented in `apps/api/src/modules/resume-parsing/extraction/` (active pipeline `resume-parser-v4.3`, schema `profile-1`). LLMs quote verbatim text only (the CV label `suggestedName` is the single non-quote metadata field and never feeds scoring); all normalized values are computed deterministically by code.
 
 ### 3.1 Date Parsing (`resume-date.ts:185,240,266`)
 

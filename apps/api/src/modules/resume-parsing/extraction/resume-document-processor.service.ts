@@ -55,6 +55,11 @@ import {
   WARNING_LLM_NOT_READY,
   type IntelligenceBuild,
 } from './resume-grounding';
+import {
+  ResumeSkillVerifier,
+  WARNING_SKILL_CLAIM_DROPPED,
+  WARNING_SKILL_VERIFICATION_UNAVAILABLE,
+} from './resume-skill-verifier.service';
 import { buildProfile } from './resume-profile-builder';
 import { LayoutQuoteIndex } from './source-text.util';
 import { RESUME_MAX_FILE_SIZE_BYTES } from '../../resumes/utils/resume-file.util';
@@ -225,6 +230,7 @@ export class ResumeDocumentProcessor {
   constructor(
     configService: ConfigService,
     private readonly inference: AiInferenceService,
+    private readonly skillVerifier: ResumeSkillVerifier,
   ) {
     this.llm = configService.getOrThrow<AiLlmConfig>('ai.llm');
   }
@@ -338,6 +344,26 @@ export class ResumeDocumentProcessor {
       warnings.push(WARNING_LLM_NOT_READY);
     }
     build ??= buildResponseFromRuleBased(rule, warnings, source);
+    const verification = await this.skillVerifier.verify(
+      build.response.skills,
+      request.skills,
+      text,
+      metadata,
+    );
+    if (verification.dropped > 0 || verification.unavailable)
+      build = {
+        ...build,
+        response: {
+          ...build.response,
+          skills: verification.skills,
+          warnings: [
+            ...build.response.warnings,
+            verification.unavailable
+              ? WARNING_SKILL_VERIFICATION_UNAVAILABLE
+              : WARNING_SKILL_CLAIM_DROPPED,
+          ],
+        },
+      };
 
     // Profile section passes only exist for the local-prompt/rule path.
     const sectionsAllowed =

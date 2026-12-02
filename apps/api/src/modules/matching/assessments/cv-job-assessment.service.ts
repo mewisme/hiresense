@@ -213,7 +213,12 @@ export class CvJobAssessmentService {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (run.status === 'SUCCEEDED') return this.readValidated(run);
       if (run.status === 'FAILED') {
-        if (!isTransientCvJobAssessmentCode(run.errorCode))
+        // Operator-fixable provider failures (bad key, disabled backend) must
+        // not poison the pair forever: a corrected configuration re-runs it.
+        if (
+          !isTransientCvJobAssessmentCode(run.errorCode) &&
+          !NON_RETRYABLE_AI_CODES.includes(run.errorCode ?? '')
+        )
           throw new AiClientError(
             run.errorCode ?? GENERIC_FAILURE_CODE,
             SAFE_MESSAGE,

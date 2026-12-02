@@ -128,7 +128,9 @@ export function buildScopedEnvironment(scope, inherited = process.env, local = {
     if (value === undefined) continue;
     if (
       scope === 'ops' &&
-      /^(BACKEND_EMAIL_|BACKEND_PUSH_|BACKEND_AI_(LLM_|OCR_|EMBEDDING_)?API_KEY$)/.test(name)
+      /^(BACKEND_EMAIL_|BACKEND_PUSH_|BACKEND_SYSTEMONE_|BACKEND_AI_(LLM_|OCR_|EMBEDDING_)?API_KEY$)/.test(
+        name,
+      )
     )
       continue;
     if (

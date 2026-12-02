@@ -57,6 +57,21 @@ export interface AiEmbeddingConfig {
   normalize: boolean;
 }
 
+/** TypeSafe System One (Jev) verifier: decisions over source text, never text generation. */
+export interface AiSystemOneConfig {
+  enabled: boolean;
+  baseUrl: string | undefined;
+  key: string | undefined;
+  /** Versioned model id (e.g. jev-1.14.0); part of the recommendation assessment identity. */
+  model: string | undefined;
+  timeoutMs: number;
+  concurrency: number;
+  /** Downgrade a requirement judgment when Jev answers NOT_EVIDENCED at this confidence or above. */
+  requirementUnsupportedConfidence: number;
+  /** Drop a resume skill when P(excerpt claims the skill) is below this value. */
+  skillRejectProbability: number;
+}
+
 const EFFORTS: AiReasoningEffort[] = [
   'auto',
   'none',
@@ -441,6 +456,41 @@ export const aiConfig = () => {
     );
   }
 
+  const systemOne: AiSystemOneConfig = {
+    enabled: bool(env, 'BACKEND_SYSTEMONE_ENABLED', false),
+    baseUrl: validatedUrl(
+      'BACKEND_SYSTEMONE_API_BASE_URL',
+      text(env, 'BACKEND_SYSTEMONE_API_BASE_URL'),
+    ),
+    key: text(env, 'BACKEND_SYSTEMONE_API_KEY'),
+    model: text(env, 'BACKEND_SYSTEMONE_API_MODEL'),
+    timeoutMs:
+      num(env, 'BACKEND_SYSTEMONE_API_TIMEOUT_SECONDS', 30, 1, 300) * 1000,
+    concurrency: num(env, 'BACKEND_SYSTEMONE_API_CONCURRENCY', 8, 1, 64, true),
+    requirementUnsupportedConfidence: num(
+      env,
+      'BACKEND_SYSTEMONE_REQUIREMENT_UNSUPPORTED_CONFIDENCE',
+      0.8,
+      0.5,
+      1,
+    ),
+    skillRejectProbability: num(
+      env,
+      'BACKEND_SYSTEMONE_SKILL_REJECT_PROBABILITY',
+      0.15,
+      0,
+      0.5,
+    ),
+  };
+  if (
+    systemOne.enabled &&
+    (!systemOne.baseUrl || !systemOne.key || !systemOne.model)
+  ) {
+    throw new Error(
+      'SYSTEMONE_CONFIG_INVALID: BACKEND_SYSTEMONE_API_BASE_URL, BACKEND_SYSTEMONE_API_KEY and BACKEND_SYSTEMONE_API_MODEL are required when BACKEND_SYSTEMONE_ENABLED=true',
+    );
+  }
+
   return {
     ai: {
       baseUrl: env.BACKEND_AI_BASE_URL ?? 'http://localhost:8000',
@@ -469,6 +519,7 @@ export const aiConfig = () => {
       llm,
       ocr,
       embedding,
+      systemOne,
     },
   };
 };

@@ -1,6 +1,6 @@
 import { AiClientError } from './ai-client.error';
 
-export type RemoteLabel = 'LLM' | 'OCR' | 'EMBEDDING';
+export type RemoteLabel = 'LLM' | 'OCR' | 'EMBEDDING' | 'SYSTEMONE';
 
 /** Counted JSON response limit for remote providers and local tool JSON. */
 export const MAX_REMOTE_JSON_BYTES = 8 * 1024 * 1024;

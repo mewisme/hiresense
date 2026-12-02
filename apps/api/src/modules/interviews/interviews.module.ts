@@ -12,8 +12,16 @@ import { RecruiterInterviewCalendarController } from './recruiter-interview-cale
 import { RecruiterInterviewsController } from './recruiter-interviews.controller';
 import { RecruiterApplicationActivityController } from './recruiter-application-activity.controller';
 
+/** Persistence only, so the worker can read interviews without HTTP, auth or controllers. */
+@Module({
+  providers: [InterviewsRepository],
+  exports: [InterviewsRepository],
+})
+export class InterviewsCoreModule {}
+
 @Module({
   imports: [
+    InterviewsCoreModule,
     AuthModule,
     CompanyAccessModule,
     NotificationsCoreModule,
@@ -27,7 +35,7 @@ import { RecruiterApplicationActivityController } from './recruiter-application-
     RecruiterApplicationActivityController,
     CandidateApplicationActivityController,
   ],
-  providers: [InterviewsService, InterviewsRepository],
-  exports: [InterviewsRepository],
+  providers: [InterviewsService],
+  exports: [InterviewsCoreModule],
 })
 export class InterviewsModule {}
