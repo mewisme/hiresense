@@ -189,6 +189,7 @@ export function CandidateInterviewPanel({
       setLoading(true);
       setError(null);
     }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetch on mount/dependency change; state is set when the request starts
     fetchInterviews(controller.signal)
       .then(() => {
         loadedForRef.current = applicationId;
@@ -246,7 +247,7 @@ export function CandidateInterviewPanel({
       </CardHeader>
       <CardContent>
         {loading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
             <Spinner /> {t('loadingInterviews')}
           </div>
         ) : error ? (
@@ -410,7 +411,7 @@ export function RecruiterInterviewPanel({
           </Alert>
         ) : null}
         {loading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
             <Spinner /> {t('loadingInterviews')}
           </div>
         ) : interviews.length === 0 ? (

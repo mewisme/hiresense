@@ -5,7 +5,7 @@ for (const variant of [
   { locale: 'en', width: 1440, height: 900, title: 'Email verified', signIn: 'Sign in' },
   { locale: 'vi', width: 390, height: 844, title: null, signIn: null },
 ] as const) {
-  test(`${variant.locale} ${variant.width}px pending login returns to sign-in when verified elsewhere`, async ({
+  test(`${variant.locale} ${variant.width}px pending registration returns to sign-in when verified elsewhere`, async ({
     page,
     context,
   }, testInfo) => {
@@ -16,20 +16,19 @@ for (const variant of [
     let sessionRequests = 0;
     await page.route('**/api/**', async (route) => {
       const { pathname } = new URL(route.request().url());
-      if (pathname === '/api/auth/login')
+      if (pathname === '/api/auth/register')
         return json(
           route,
           {
-            statusCode: 401,
-            error: 'Unauthorized',
-            message: 'Verify your email before signing in',
-            code: 'EMAIL_NOT_VERIFIED',
+            email: 'pending@example.com',
+            verificationRequired: true,
+            emailSent: true,
             verificationWatch: {
               capability: 'c'.repeat(43),
               expiresAt: new Date(Date.now() + 900_000).toISOString(),
             },
           },
-          401,
+          201,
         );
       if (pathname === '/api/auth/me') {
         sessionRequests++;
@@ -40,9 +39,8 @@ for (const variant of [
       return json(route, { message: 'Unconfigured isolated fixture endpoint' }, 404);
     });
     const rt = await installRealtime(page, { verification: true });
-    await page.goto('/login');
+    await page.goto('/login?mode=register');
     await page.locator('input[type="email"]').fill('pending@example.com');
-    await page.locator('input[type="password"]').first().fill('Password123!');
     await page.locator('form button[type="submit"]').click();
     await expect.poll(() => rt.connections()).toBe(1);
     expect(rt.subscribedTopics()).toEqual([]);

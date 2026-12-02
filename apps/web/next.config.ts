@@ -60,6 +60,14 @@ function resolveRealtimeOrigin(): string | undefined {
 }
 
 const realtimeOrigin = resolveRealtimeOrigin();
+const isProduction = process.env.NODE_ENV === 'production';
+// Next dev (React refresh, callstack tracing) needs eval; production must not.
+const scriptSrc = isProduction
+  ? "script-src 'self' 'unsafe-inline'"
+  : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
+const localApiOrigins = isProduction
+  ? ''
+  : ' http://localhost:4000 http://127.0.0.1:4000 http://localhost:8000 http://127.0.0.1:8000';
 
 const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR ?? '.next',
@@ -74,7 +82,9 @@ const nextConfig: NextConfig = {
     return {
       beforeFiles: [
         {
-          source: '/api/:path*',
+          // `/api/metrics` is an internal scrape path; never forward it from the
+          // public web origin (the API's bearer guard stays the real boundary).
+          source: '/api/:path((?!metrics(?:/|$)).*)?',
           destination: `${upstream}/api/:path*`,
         },
       ],
@@ -104,11 +114,11 @@ const nextConfig: NextConfig = {
             key: 'Content-Security-Policy',
             value: [
               "default-src 'self'",
-              "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+              scriptSrc,
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data: blob: https:",
               "font-src 'self' data:",
-              `connect-src 'self' blob: https: http://localhost:4000 http://127.0.0.1:4000 http://localhost:8000 http://127.0.0.1:8000${realtimeOrigin ? ` ${realtimeOrigin}` : ''}`,
+              `connect-src 'self' blob: https:${localApiOrigins}${realtimeOrigin ? ` ${realtimeOrigin}` : ''}`,
               "frame-src 'self' blob: https:",
               "worker-src 'self' blob: https:",
               "object-src 'none'",

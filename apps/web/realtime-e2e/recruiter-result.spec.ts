@@ -96,11 +96,14 @@ async function installRestFixture(page: Page): Promise<RunState> {
     const { pathname } = new URL(route.request().url());
     if (pathname === '/api/auth/me')
       return json(route, {
-        id: 'Recruiter001',
-        email: 'recruiter@realtime.invalid',
-        roles: ['RECRUITER'],
-        workspaces: ['candidate', 'recruiter'],
-        avatarUrl: null,
+        user: {
+          id: 'Recruiter001',
+          email: 'recruiter@realtime.invalid',
+          roles: ['RECRUITER'],
+          workspaces: ['candidate', 'recruiter'],
+          avatarUrl: null,
+        },
+        sessionId: 'Session00001',
       });
     if (pathname === '/api/companies/me')
       return json(route, [

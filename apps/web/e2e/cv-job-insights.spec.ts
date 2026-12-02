@@ -24,7 +24,10 @@ async function seedSession(page: Page, roles: string[], workspaces: string[]) {
   failClosed(page);
   await page.route('**/api/auth/me', (route) =>
     route.fulfill({
-      json: { id: 'user-qa', email: 'qa@example.com', avatarUrl: null, roles, workspaces },
+      json: {
+        user: { id: 'user-qa', email: 'qa@example.com', avatarUrl: null, roles, workspaces },
+        sessionId: 'Session00001',
+      },
     }),
   );
 }

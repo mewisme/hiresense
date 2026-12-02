@@ -83,11 +83,14 @@ async function installServer(page: Page): Promise<ServerState> {
       });
     if (pathname === '/api/auth/me')
       return json(route, {
-        id: 'user-qa',
-        email: 'candidate@example.com',
-        avatarUrl: null,
-        roles: ['CANDIDATE'],
-        workspaces: ['candidate'],
+        user: {
+          id: 'user-qa',
+          email: 'candidate@example.com',
+          avatarUrl: null,
+          roles: ['CANDIDATE'],
+          workspaces: ['candidate'],
+        },
+        sessionId: 'Session00001',
       });
     if (pathname === '/api/resumes' && method === 'GET')
       return json(route, state.resume ? [listItem(state)] : []);

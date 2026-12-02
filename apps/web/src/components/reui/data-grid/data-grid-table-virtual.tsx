@@ -478,7 +478,7 @@ function DataGridTableVirtualBody<TData extends object>({
     if (isLoading) {
       return (
         <DataGridTableVirtualStatusRow table={table}>
-          <div className="flex items-center justify-center gap-2">
+          <div role="status" className="flex items-center justify-center gap-2">
             <Spinner className="size-4 opacity-60" />
             {loadingMoreMessage}
           </div>
@@ -567,7 +567,7 @@ function DataGridTableVirtualBody<TData extends object>({
   if (showFetchingRow) {
     renderedRows.push(
       <DataGridTableVirtualStatusRow key="virtual-status-loading" table={table}>
-        <div className="flex items-center justify-center gap-2">
+        <div role="status" className="flex items-center justify-center gap-2">
           <Spinner className="size-4 opacity-60" />
           {loadingMoreMessage}
         </div>

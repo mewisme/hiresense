@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
@@ -33,13 +34,16 @@ import {
   FrameTitle,
 } from '@/components/reui/frame';
 import { PageEmptyState } from '@/components/page/page-empty-state';
-import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@hiresense/ui/components/chart';
-import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import { PageHeader } from '@/components/page/page-header';
 import type { RecruiterAnalyticsResponse } from '@/features/recruiter/types';
 import { useAppFormatters } from '@/i18n/use-app-formatters';
 import { useDomainLabels } from '@/i18n/use-domain-labels';
 import { apiRequest, fetchMe, getUserFacingError, hasWorkspaceAccess } from '@/lib/api-client';
+
+const MatchScoreBandsChart = dynamic(
+  () => import('./match-score-bands-chart').then((module) => module.MatchScoreBandsChart),
+  { ssr: false, loading: () => <Skeleton className="h-48 w-full" /> },
+);
 
 const WINDOWS = [7, 30, 90] as const;
 const SCORE_LABELS: Record<string, string> = {
@@ -358,27 +362,12 @@ export function RecruiterAnalyticsView({ companyId }: { companyId: string }) {
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-3">
-                <ChartContainer config={{ count: { label: 'Count', color: 'var(--chart-1)' } }}>
-                  <BarChart
-                    data={analytics.matchScores.bands.map((b) => ({
-                      label: SCORE_LABELS[b.code] ?? tDomain('unknown'),
-                      count: b.count,
-                    }))}
-                    layout="vertical"
-                  >
-                    <CartesianGrid horizontal={false} />
-                    <YAxis
-                      type="category"
-                      dataKey="label"
-                      tickLine={false}
-                      axisLine={false}
-                      width={64}
-                    />
-                    <XAxis type="number" allowDecimals={false} />
-                    <ChartTooltip content={<ChartTooltipContent />} />
-                    <Bar dataKey="count" fill="var(--chart-1)" radius={4} />
-                  </BarChart>
-                </ChartContainer>
+                <MatchScoreBandsChart
+                  data={analytics.matchScores.bands.map((b) => ({
+                    label: SCORE_LABELS[b.code] ?? tDomain('unknown'),
+                    count: b.count,
+                  }))}
+                />
                 <Button
                   nativeButton={false}
                   variant="outline"

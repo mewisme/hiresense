@@ -17,12 +17,13 @@ import { Textarea } from '@hiresense/ui/components/textarea';
 import { TableFilters } from '@/components/reui/table-filters';
 import { useTranslations } from 'next-intl';
 import { PageHeader } from '@/components/page/page-header';
+import { toast } from '@hiresense/ui/components/toast';
 import { StatusBadge } from '@/components/page/status-badge';
 import { AppDataGrid, type AppDataGridColumn } from '@/components/reui/app-data-grid';
 import { AdminEmpty } from '@/features/admin/admin-empty';
 import { AdminTableFrame } from '@/features/admin/admin-table-frame';
 import { RowActionsMenu } from '@/features/admin/row-actions-menu';
-import type { AdminPage, AdminUserItem } from '@/features/admin/types';
+import type { AdminPage, AdminUserItem, AdminUserStatusResult } from '@/features/admin/types';
 import { useAppFormatters } from '@/i18n/use-app-formatters';
 import { useDomainLabels } from '@/i18n/use-domain-labels';
 import { apiRequest, useAuthSession } from '@/lib/api-client';
@@ -213,7 +214,7 @@ function UserStatusAction({ item, onChanged }: { item: AdminUserItem; onChanged:
     setPending(true);
     setError(null);
     try {
-      await apiRequest(`/api/admin/users/${item.id}/status`, {
+      const result = await apiRequest<AdminUserStatusResult>(`/api/admin/users/${item.id}/status`, {
         method: 'PATCH',
         body: JSON.stringify({
           status: enabling ? 'ACTIVE' : 'DISABLED',
@@ -223,6 +224,18 @@ function UserStatusAction({ item, onChanged }: { item: AdminUserItem; onChanged:
       });
       setOpen(false);
       setReason('');
+      const companyIds = result.warnings
+        .filter((warning) => warning.code === 'COMPANY_WITHOUT_OWNER')
+        .flatMap((warning) => warning.companyIds);
+      if (companyIds.length > 0)
+        toast.add({
+          type: 'warning',
+          title: t('companyWithoutOwnerTitle'),
+          description: t('companyWithoutOwnerDescription', {
+            count: companyIds.length,
+            companies: companyIds.join(', '),
+          }),
+        });
       onChanged();
     } catch (submitError) {
       setError(

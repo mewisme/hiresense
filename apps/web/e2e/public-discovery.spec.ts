@@ -48,11 +48,14 @@ async function seedAuthSession(
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        id: 'user-qa',
-        email,
-        avatarUrl: null,
-        roles,
-        workspaces,
+        user: {
+          id: 'user-qa',
+          email,
+          avatarUrl: null,
+          roles,
+          workspaces,
+        },
+        sessionId: 'Session00001',
       }),
     });
   });
@@ -153,7 +156,7 @@ test('public discovery works anonymously on desktop without Base UI warnings', a
   await page.getByRole('tab', { name: 'Create account' }).click();
   await expect(page).toHaveURL(/\/login\?returnTo=%2F&mode=register$/);
   await expect(page.getByLabel('Account type')).toHaveCount(0);
-  await expect(page.getByLabel('Confirm password')).toBeVisible();
+  await expect(page.getByLabel('Confirm password')).toHaveCount(0);
 
   await page.goto(`/jobs?locationId=${encodeURIComponent(fixture.location.id)}`);
   await expect(page.getByRole('heading', { name: 'Find your next opportunity' })).toBeVisible();
@@ -299,7 +302,7 @@ test('public registration creates a candidate account pending email verification
 }) => {
   const email = 'new-candidate@example.com';
   await page.route('**/api/auth/register', async (route) => {
-    expect(route.request().postDataJSON()).toEqual({ email, password: PASSWORD });
+    expect(route.request().postDataJSON()).toEqual({ email });
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({ email, verificationRequired: true, emailSent: true }),
@@ -308,8 +311,7 @@ test('public registration creates a candidate account pending email verification
 
   await page.goto('/login?returnTo=%2F&mode=register');
   await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
-  await page.getByLabel('Confirm password').fill(PASSWORD);
+  await expect(page.getByLabel('Password')).toHaveCount(0);
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
   await expect(page.getByText(`Verify ${email} before signing in.`)).toBeVisible();
@@ -320,6 +322,7 @@ test('public registration creates a candidate account pending email verification
     verificationRequests += 1;
     expect(route.request().postDataJSON()).toEqual({
       token: 'verification-token-value-long-enough',
+      password: PASSWORD,
     });
     await route.fulfill({
       contentType: 'application/json',
@@ -327,6 +330,11 @@ test('public registration creates a candidate account pending email verification
     });
   });
   await page.goto('/verify-email?token=verification-token-value-long-enough');
+  await expect(page.getByLabel('New password', { exact: true })).toBeVisible();
+  expect(verificationRequests).toBe(0);
+  await page.getByLabel('New password', { exact: true }).fill(PASSWORD);
+  await page.getByLabel('Confirm password', { exact: true }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Verify and set password' }).click();
   await expect(
     page.getByText('Your candidate account is active. You can sign in now.'),
   ).toBeVisible();
@@ -354,6 +362,7 @@ test('admin can approve a recruiter request with explicit confirmation', async (
         decision: 'APPROVED',
         confirmation: 'APPROVE',
         reason: 'Company details verified',
+        expectedRevision: 1,
       });
       approved = true;
       await route.fulfill({
@@ -378,6 +387,7 @@ test('admin can approve a recruiter request with explicit confirmation', async (
           : [
               {
                 id: 'request-qa',
+                revision: 1,
                 status: 'PENDING',
                 company,
                 requester: {
@@ -422,11 +432,14 @@ test('candidate sees recruiter rejection and refreshes role after later approval
     await route.fulfill({
       contentType: 'application/json',
       body: JSON.stringify({
-        id: 'user-qa',
-        email: CANDIDATE_EMAIL,
-        avatarUrl: null,
-        roles: approved ? ['CANDIDATE', 'RECRUITER'] : ['CANDIDATE'],
-        workspaces: approved ? ['candidate', 'recruiter'] : ['candidate'],
+        user: {
+          id: 'user-qa',
+          email: CANDIDATE_EMAIL,
+          avatarUrl: null,
+          roles: approved ? ['CANDIDATE', 'RECRUITER'] : ['CANDIDATE'],
+          workspaces: approved ? ['candidate', 'recruiter'] : ['candidate'],
+        },
+        sessionId: 'Session00001',
       }),
     });
   });
@@ -647,6 +660,7 @@ test('concurrent expired requests share one refresh and keep the session signed 
           roles: ['CANDIDATE'],
           workspaces: ['candidate'],
         },
+        sessionId: 'Session00001',
       }),
     });
   });

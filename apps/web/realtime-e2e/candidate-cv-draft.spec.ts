@@ -18,7 +18,8 @@ async function installRest(page: Page): Promise<State> {
   const state: State = { run: fixture.latest, profileReads: 0, headline: 'Full-stack developer' };
   await page.route('**/api/**', async (route: Route) => {
     const { pathname } = new URL(route.request().url());
-    if (pathname === '/api/auth/me') return json(route, fixture.me);
+    if (pathname === '/api/auth/me')
+      return json(route, { user: fixture.me, sessionId: 'Session00001' });
     if (pathname === '/api/candidates/me') return json(route, fixture.candidate);
     if (pathname === '/api/resumes') return json(route, fixture.resumes);
     if (pathname === latestPath) return json(route, state.run);

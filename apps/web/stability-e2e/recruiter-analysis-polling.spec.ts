@@ -95,11 +95,14 @@ async function installPrivateFixture(page: Page, onRun: (route: Route) => Promis
     const pathname = url.pathname;
     if (pathname === '/api/auth/me')
       return json(route, {
-        id: 'Recruiter001',
-        email: 'recruiter@stability.invalid',
-        roles: ['RECRUITER'],
-        workspaces: ['candidate', 'recruiter'],
-        avatarUrl: null,
+        user: {
+          id: 'Recruiter001',
+          email: 'recruiter@stability.invalid',
+          roles: ['RECRUITER'],
+          workspaces: ['candidate', 'recruiter'],
+          avatarUrl: null,
+        },
+        sessionId: 'Session00001',
       });
     if (pathname === '/api/companies/me')
       return json(route, [

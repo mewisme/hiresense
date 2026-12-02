@@ -381,7 +381,38 @@
     "verificationDescription": "Kích hoạt tài khoản HireSense của bạn.",
     "verifyingEmail": "Đang xác minh email",
     "emailVerified": "Email đã được xác minh",
-    "verificationFailed": "Xác minh thất bại"
+    "verificationFailed": "Xác minh thất bại",
+    "registerPasswordLater": "Bạn sẽ đặt mật khẩu sau khi xác minh email.",
+    "resendForExisting": "Email này đã đăng ký nhưng chưa xác minh? Gửi lại liên kết",
+    "newPassword": "Mật khẩu mới",
+    "verifySetPasswordHelp": "Đặt mật khẩu (12–128 ký tự) để hoàn tất xác minh và kích hoạt tài khoản.",
+    "verifyAndSetPassword": "Xác minh và đặt mật khẩu",
+    "forgotPassword": "Quên mật khẩu?",
+    "forgotPasswordTitle": "Quên mật khẩu",
+    "forgotPasswordDescription": "Nhập email tài khoản, chúng tôi sẽ gửi liên kết đặt lại mật khẩu.",
+    "sendResetLink": "Gửi liên kết đặt lại",
+    "unableSendResetLink": "Không thể gửi liên kết đặt lại.",
+    "resetLinkSentTitle": "Kiểm tra email của bạn",
+    "resetLinkSentDescription": "Nếu email này thuộc một tài khoản đang hoạt động, liên kết đặt lại mật khẩu sẽ được gửi trong ít phút.",
+    "resetPasswordTitle": "Đặt lại mật khẩu",
+    "resetPasswordDescription": "Chọn mật khẩu mới cho tài khoản của bạn.",
+    "resetPassword": "Đặt lại mật khẩu",
+    "resettingPassword": "Đang đặt lại...",
+    "unableResetPassword": "Không thể đặt lại mật khẩu.",
+    "resetLinkInvalidTitle": "Liên kết không hợp lệ",
+    "resetLinkInvalidDescription": "Liên kết đặt lại mật khẩu không hợp lệ, đã hết hạn hoặc đã được sử dụng.",
+    "resetTokenMissing": "Liên kết đặt lại mật khẩu thiếu mã xác thực.",
+    "requestNewResetLink": "Yêu cầu liên kết mới",
+    "passwordResetTitle": "Đã đặt lại mật khẩu",
+    "passwordResetDescription": "Mật khẩu của bạn đã được cập nhật. Hãy đăng nhập bằng mật khẩu mới.",
+    "changePasswordTitle": "Đổi mật khẩu",
+    "changePasswordDescription": "Các phiên đăng nhập khác sẽ bị đăng xuất sau khi bạn đổi mật khẩu.",
+    "currentPassword": "Mật khẩu hiện tại",
+    "changePassword": "Đổi mật khẩu",
+    "changingPassword": "Đang đổi mật khẩu...",
+    "unableChangePassword": "Không thể đổi mật khẩu.",
+    "passwordChangedTitle": "Đã đổi mật khẩu",
+    "passwordChangedDescription": "Mật khẩu đã được cập nhật và các phiên khác đã bị đăng xuất."
   },
   "metadata": {
     "root": {
@@ -524,6 +555,14 @@
       "verifyEmail": {
         "title": "Xác minh email",
         "description": "Kích hoạt tài khoản HireSense của bạn."
+      },
+      "forgotPassword": {
+        "title": "Quên mật khẩu",
+        "description": "Đặt lại mật khẩu HireSense của bạn."
+      },
+      "resetPassword": {
+        "title": "Đặt lại mật khẩu",
+        "description": "Chọn mật khẩu mới cho tài khoản HireSense."
       }
     }
   },
@@ -603,7 +642,9 @@
     "recommendationParseRequired": "Hãy phân tích thành công CV đã chọn trước khi yêu cầu gợi ý.",
     "recommendationSourceTextMissing": "Kết quả phân tích CV chưa có văn bản nguồn đọc được. Hãy phân tích lại PDF hoặc tải lên PDF có thể đọc.",
     "recommendationsOptedOut": "Gợi ý việc làm đã được tắt trong cài đặt. Hãy bật để tiếp tục.",
-    "recommendationsUnavailable": "Gợi ý tạm thời chưa khả dụng. Hãy thử lại hoặc tìm công việc trực tiếp."
+    "recommendationsUnavailable": "Gợi ý tạm thời chưa khả dụng. Hãy thử lại hoặc tìm công việc trực tiếp.",
+    "authSessionChanged": "Phiên đăng nhập đã thay đổi ở tab khác. Hãy tải lại trang rồi thử lại.",
+    "recruiterRequestChanged": "Yêu cầu này vừa được người gửi cập nhật. Hãy mở lại để xem nội dung mới."
   },
   "format": {
     "bytes": "{value, number} byte",
@@ -841,7 +882,8 @@
     "themeDark": "Tối",
     "themeSystem": "Theo hệ thống",
     "jobPreferences": "Gợi ý việc làm",
-    "jobPreferencesDescription": "Điều chỉnh cách trang Việc làm học từ hoạt động tìm kiếm của bạn."
+    "jobPreferencesDescription": "Điều chỉnh cách trang Việc làm học từ hoạt động tìm kiếm của bạn.",
+    "sectionSecurity": "Bảo mật"
   },
   "admin": {
     "openBusinessWorkspace": "Mở không gian công ty",
@@ -1191,7 +1233,9 @@
       "emptyTitle": "Không có sự cố nào",
       "emptyDescription": "Mọi tác vụ vận hành trong phạm vi đã chọn đều hoạt động ổn định.",
       "loadError": "Không tải được nhật ký vận hành"
-    }
+    },
+    "companyWithoutOwnerTitle": "Người dùng đã bị tắt",
+    "companyWithoutOwnerDescription": "{count} công ty đang hoạt động không còn chủ sở hữu hoạt động: {companies}."
   },
   "candidate": {
     "businessProfileRequiredTitle": "Cần có hồ sơ ứng viên",
@@ -2328,7 +2372,12 @@
       "RECRUITER_ACCESS_DECIDED": "Kết quả duyệt quyền nhà tuyển dụng",
       "COMPANY_OWNER_CHANGED": "Thay đổi quyền sở hữu công ty",
       "APPLICATION_REJECTED": "Hồ sơ ứng tuyển không được chọn"
-    }
+    },
+    "emailUnavailable": "Email thông báo hiện chưa khả dụng trên hệ thống này.",
+    "pushPreferences": "Nhận thông báo đẩy theo không gian làm việc",
+    "pushPreferenceLabel": "Thông báo đẩy cho {workspace}",
+    "pushStatusCheckFailed": "Chưa thể kiểm tra trạng thái thông báo đẩy của thiết bị này.",
+    "retryPushStatus": "Thử lại"
   },
   "resumeProfile": {
     "noticePartialExtraction": "Một số mục có thể chưa được trích xuất đầy đủ. Hãy xem CV gốc để đối chiếu.",

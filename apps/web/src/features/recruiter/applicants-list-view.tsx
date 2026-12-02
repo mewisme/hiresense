@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -27,13 +28,26 @@ import { Frame, FramePanel } from '@/components/reui/frame';
 import { TableFilters } from '@/components/reui/table-filters';
 import { PageHeader } from '@/components/page/page-header';
 import type { RecruiterApplicationsResponse, RecruiterRankingWarning } from '@hiresense/types';
-import { ApplicantsBoard } from '@/features/recruiter/applicants-board';
 import type { RecruitmentStageOption } from '@/features/recruiter/types';
 import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
 import { ResumeAnalysisControl } from '@/features/resume-profile/resume-analysis-control';
 import { useAppFormatters } from '@/i18n/use-app-formatters';
 import { useDomainLabels } from '@/i18n/use-domain-labels';
 import { apiRequest, fetchMe, getUserFacingError, hasWorkspaceAccess } from '@/lib/api-client';
+
+const ApplicantsBoard = dynamic(
+  () => import('@/features/recruiter/applicants-board').then((module) => module.ApplicantsBoard),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="grid gap-4 md:grid-cols-3">
+        <Skeleton className="h-64 w-full" />
+        <Skeleton className="h-64 w-full" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    ),
+  },
+);
 
 const BOARD_LIMIT = 50;
 
@@ -320,6 +334,7 @@ export function ApplicantsListView(props: {
   useEffect(() => {
     if (skipLoad) return;
     const controller = new AbortController();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetch on mount/dependency change; state is set when the request starts
     void fetchPage(controller.signal);
     return () => controller.abort();
   }, [fetchPage, skipLoad]);

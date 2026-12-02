@@ -51,6 +51,7 @@ export function AdminAiRunsView() {
 
   useEffect(() => {
     const controller = new AbortController();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetch on mount/dependency change; state is set when the request starts
     setLoading(true);
     setError(null);
     fetchRuns(controller.signal)

@@ -120,6 +120,13 @@ async function json<T>(request: APIRequestContext, path: string): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+async function identity(request: APIRequestContext) {
+  const body = await json<{ user: Identity; sessionId: string }>(request, '/api/auth/me');
+  expect(body.sessionId).toEqual(expect.any(String));
+  expect(body.sessionId).not.toBe('');
+  return body.user;
+}
+
 async function company(request: APIRequestContext, id: string) {
   return json<AdminCompanyDetail>(request, `/api/admin/companies/${id}`);
 }
@@ -213,7 +220,7 @@ test('C1: ADMIN-only switches all workspaces and preserves nested URL/history', 
   context,
 }) => {
   await signIn(page, fixture.users.admin, '/login?returnTo=https%3A%2F%2Fevil.example', '/admin');
-  expect(await json<Identity>(context.request, '/api/auth/me')).toEqual(
+  expect(await identity(context.request)).toEqual(
     expect.objectContaining({
       roles: ['ADMIN'],
       workspaces: ['candidate', 'recruiter', 'admin'],
@@ -344,7 +351,7 @@ test('C3: assigned role capabilities, deep returns and matching public menus', a
   context,
 }) => {
   await signIn(page, fixture.users.recruiter1);
-  expect(await json<Identity>(context.request, '/api/auth/me')).toEqual(
+  expect(await identity(context.request)).toEqual(
     expect.objectContaining({ roles: ['RECRUITER'], workspaces: ['candidate', 'recruiter'] }),
   );
   const switcher = page.getByRole('button', { name: 'Switch workspace', exact: true });
@@ -372,7 +379,7 @@ test('C3: assigned role capabilities, deep returns and matching public menus', a
     '/login?returnTo=%2Frecruiter%2Fcompanies',
     '/candidate',
   );
-  expect(await json<Identity>(context.request, '/api/auth/me')).toEqual(
+  expect(await identity(context.request)).toEqual(
     expect.objectContaining({ roles: ['CANDIDATE'], workspaces: ['candidate'] }),
   );
   await switcher.click();
@@ -648,7 +655,7 @@ test('C5–6: real assignment, paginated picker, KEEP then REMOVE preserve globa
     );
     expect((await r2.request.get(`/api/companies/${id}`)).status()).toBe(403);
     expect((await r1.request.get(`/api/companies/${id}`)).status()).toBe(200);
-    expect(await json<Identity>(r2.request, '/api/auth/me')).toEqual(
+    expect(await identity(r2.request)).toEqual(
       expect.objectContaining({ roles: ['RECRUITER'], workspaces: ['candidate', 'recruiter'] }),
     );
     expect(
@@ -865,7 +872,7 @@ test('C9: me outage and refresh 503 remain unavailable, then real retry recovers
   expect((await refreshed).status()).toBe(201);
   await expect(page.getByRole('button', { name: 'Switch workspace', exact: true })).toBeVisible();
   await expect(page).toHaveURL(`${origin}/admin/users`);
-  expect(await json<Identity>(context.request, '/api/auth/me')).toEqual(
+  expect(await identity(context.request)).toEqual(
     expect.objectContaining({
       id: fixture.users.admin.id,
       roles: ['ADMIN'],
@@ -901,7 +908,7 @@ test('C8: disabling only an auxiliary QA account revokes its next workspace vali
     );
     await expect(page.getByLabel('Email', { exact: true })).toBeVisible();
     expect((await page.context().request.get('/api/auth/me')).status()).toBe(401);
-    expect(await json<Identity>(admin.request, '/api/auth/me')).toEqual(
+    expect(await identity(admin.request)).toEqual(
       expect.objectContaining({ id: fixture.users.admin.id, roles: ['ADMIN'] }),
     );
   } finally {

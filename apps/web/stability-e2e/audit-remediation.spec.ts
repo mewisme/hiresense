@@ -22,6 +22,7 @@ const candidateUser = {
   roles: ['CANDIDATE'],
   workspaces: ['candidate'],
 };
+const candidateSessionId = 'Session00001';
 
 const catalogs: Record<Locale, unknown> = {
   en: JSON.parse(readFileSync(path.join(process.cwd(), 'src/i18n/messages/en.json'), 'utf8')),
@@ -102,7 +103,7 @@ async function installCandidateApi(
       counters.me++;
       if (meStatus.value !== 200)
         return json(route, { message: 'PRIVATE_BACKEND_DIAGNOSTIC' }, meStatus.value);
-      return json(route, candidateUser);
+      return json(route, { user: candidateUser, sessionId: candidateSessionId });
     }
     if (await handle(route, url)) return;
     return json(route, { message: 'Unconfigured isolated fixture endpoint' }, 404);
@@ -302,6 +303,11 @@ for (const variant of variants) {
         meCalls: number;
         meUnavailable: boolean;
         hold: Gate | null;
+        sessionId: string;
+        user: typeof candidateUser;
+        readAllAttempts: Array<string | null>;
+        readAllOk: number;
+        beforeWrite: (() => void) | null;
       }
 
       function createAuthModel(initialRefresh: string): AuthModel {
@@ -316,6 +322,11 @@ for (const variant of variants) {
           meCalls: 0,
           meUnavailable: false,
           hold: null,
+          sessionId: candidateSessionId,
+          user: candidateUser,
+          readAllAttempts: [],
+          readAllOk: 0,
+          beforeWrite: null,
         };
       }
 
@@ -333,7 +344,7 @@ for (const variant of variants) {
             if (model.meUnavailable && model.conflicts > 0)
               return json(route, { message: 'PRIVATE_BACKEND_DIAGNOSTIC' }, 503);
             return authorized
-              ? json(route, candidateUser)
+              ? json(route, { user: model.user, sessionId: model.sessionId })
               : json(route, { message: 'Unauthorized' }, 401);
           }
           if (url.pathname === '/api/auth/refresh' && route.request().method() === 'POST') {
@@ -350,7 +361,7 @@ for (const variant of variants) {
                 { name: 'hs_access', value: `access-${next}`, url: baseURL, httpOnly: true },
                 { name: 'hs_refresh', value: `refresh-${next}`, url: baseURL, httpOnly: true },
               ]);
-              return json(route, { user: candidateUser });
+              return json(route, { user: model.user, sessionId: model.sessionId });
             }
             if (refresh !== undefined && model.used.has(refresh)) {
               model.conflicts++;
@@ -361,6 +372,30 @@ for (const variant of variants) {
               );
             }
             return json(route, { message: 'Unauthorized' }, 401);
+          }
+          if (url.pathname === '/api/notifications/read-all') {
+            const expected = route.request().headers()['x-hiresense-expected-session'];
+            model.readAllAttempts.push(expected ?? null);
+            if (model.beforeWrite) {
+              const change = model.beforeWrite;
+              model.beforeWrite = null;
+              change();
+              return json(route, { message: 'Unauthorized' }, 401);
+            }
+            if (!authorized) return json(route, { message: 'Unauthorized' }, 401);
+            if (expected !== undefined && expected !== model.sessionId)
+              return json(
+                route,
+                {
+                  statusCode: 409,
+                  error: 'Conflict',
+                  code: 'AUTH_SESSION_CHANGED',
+                  message: 'The signed-in session changed. Reload and try again.',
+                },
+                409,
+              );
+            model.readAllOk++;
+            return json(route, {});
           }
           if (url.pathname === '/api/notifications') {
             if (!authorized) return json(route, { message: 'Unauthorized' }, 401);
@@ -492,6 +527,300 @@ for (const variant of variants) {
         await expect(page).not.toHaveURL(/\/login/);
         await expect(page.locator('body')).not.toContainText('PRIVATE_BACKEND_DIAGNOSTIC');
         expect(model.conflicts).toBe(1);
+      });
+
+      test('a write whose access token expired is replayed once after a same-session rotation and carries the expected session', async ({
+        context,
+        baseURL,
+        page,
+      }) => {
+        const model = createAuthModel('refresh-1');
+        await installAuthModel(context, baseURL!, model);
+        await seedCookies(context, baseURL!, 'refresh-1');
+        await page.goto('/candidate/notifications');
+        const markAll = page
+          .getByRole('button', { name: m('notifications.markAllRead'), exact: true })
+          .first();
+        await expect(markAll).toBeVisible();
+        const refreshesBefore = model.refreshCalls;
+        // The access cookie expires while this write is in flight.
+        model.beforeWrite = () => model.validAccess.clear();
+        await markAll.click();
+        await expect.poll(() => model.readAllOk).toBe(1);
+        expect(model.readAllAttempts).toEqual([candidateSessionId, candidateSessionId]);
+        expect(model.refreshCalls).toBe(refreshesBefore + 1);
+      });
+
+      test('a write is never replayed under a different account after the refresh', async ({
+        context,
+        baseURL,
+        page,
+      }) => {
+        const model = createAuthModel('refresh-1');
+        await installAuthModel(context, baseURL!, model);
+        await seedCookies(context, baseURL!, 'refresh-1');
+        await page.goto('/candidate/notifications');
+        const markAll = page
+          .getByRole('button', { name: m('notifications.markAllRead'), exact: true })
+          .first();
+        await expect(markAll).toBeVisible();
+        const refreshesBefore = model.refreshCalls;
+        // Between the click and the server answer another tab signs in as someone else: the
+        // cookies rotate to the other account, so this write sees an expired token.
+        model.beforeWrite = () => {
+          model.validAccess.clear();
+          model.sessionId = 'Session00002';
+          model.user = { ...candidateUser, id: 'Candidate002', email: 'other@stability.invalid' };
+        };
+        await markAll.click();
+        await expect.poll(() => model.refreshCalls).toBe(refreshesBefore + 1);
+        await page.waitForTimeout(500);
+        expect(model.readAllAttempts).toEqual([candidateSessionId]);
+        expect(model.readAllOk).toBe(0);
+      });
+
+      test('a session switched by another tab is rejected by the API check and the tab re-reads its identity', async ({
+        context,
+        baseURL,
+        page,
+      }) => {
+        const model = createAuthModel('refresh-1');
+        await installAuthModel(context, baseURL!, model);
+        await seedCookies(context, baseURL!, 'refresh-1');
+        await page.goto('/candidate/notifications');
+        const markAll = page
+          .getByRole('button', { name: m('notifications.markAllRead'), exact: true })
+          .first();
+        await expect(markAll).toBeVisible();
+        const meBefore = model.meCalls;
+        // The shared cookie already belongs to a different session than this tab last saw.
+        model.sessionId = 'Session00002';
+        await markAll.click();
+        await expect(
+          page.getByRole('alert').filter({ hasText: m('errors.authSessionChanged') }),
+        ).toBeVisible();
+        expect(model.readAllOk).toBe(0);
+        await expect.poll(() => model.meCalls).toBeGreaterThan(meBefore);
+      });
+    });
+
+    // ------------------------------------------------------------------ verify email and register
+    test.describe('verify email', () => {
+      const token = 'verification-token-value-long-enough-0123456789';
+
+      test('the verify link never posts on load; the password form submits once and does not sign in', async ({
+        page,
+        context,
+      }, testInfo) => {
+        const posts: unknown[] = [];
+        let meCalls = 0;
+        await context.route('**/api/**', async (route) => {
+          const url = new URL(route.request().url());
+          if (url.pathname === '/api/auth/verify-email' && route.request().method() === 'POST') {
+            posts.push(route.request().postDataJSON());
+            return json(route, { verified: true });
+          }
+          if (url.pathname === '/api/auth/me') {
+            meCalls++;
+            return json(route, { message: 'Unauthorized' }, 401);
+          }
+          return json(route, { message: 'Unconfigured isolated fixture endpoint' }, 404);
+        });
+        await page.goto(`/verify-email?token=${token}`);
+        await expect(
+          page.getByRole('heading', { name: m('auth.verificationTitle') }),
+        ).toBeVisible();
+        await page.waitForLoadState('networkidle');
+        expect(posts).toEqual([]);
+
+        const password = page.getByLabel(m('auth.newPassword'), { exact: true });
+        const confirm = page.getByLabel(m('auth.confirmPassword'), { exact: true });
+        await expect(password).toHaveAttribute('autocomplete', 'new-password');
+        await expect(confirm).toHaveAttribute('autocomplete', 'new-password');
+        const submit = page.getByRole('button', {
+          name: m('auth.verifyAndSetPassword'),
+          exact: true,
+        });
+
+        await password.fill('correct horse battery');
+        await confirm.fill('different horse battery');
+        await submit.click();
+        await expect(page.getByText(m('auth.passwordsDoNotMatch'), { exact: true })).toBeVisible();
+        expect(posts).toEqual([]);
+
+        await confirm.fill('correct horse battery');
+        await submit.click();
+        await expect(
+          page.getByText(m('auth.emailVerified'), { exact: true }).first(),
+        ).toBeVisible();
+        expect(posts).toEqual([{ token, password: 'correct horse battery' }]);
+        expect(meCalls).toBe(0);
+        await expect(page.locator('a[href="/login"]')).toBeVisible();
+        await page.screenshot({
+          path: testInfo.outputPath(`verify-email-done-${locale}.png`),
+          fullPage: true,
+        });
+      });
+
+      test('register asks for the email only and offers resend for an already registered address', async ({
+        page,
+        context,
+      }, testInfo) => {
+        const email = 'new@stability.invalid';
+        const registerBodies: unknown[] = [];
+        const resendBodies: unknown[] = [];
+        await context.route('**/api/**', async (route) => {
+          const url = new URL(route.request().url());
+          if (url.pathname === '/api/auth/register') {
+            registerBodies.push(route.request().postDataJSON());
+            return json(
+              route,
+              { statusCode: 409, error: 'Conflict', message: 'Email is already registered' },
+              409,
+            );
+          }
+          if (url.pathname === '/api/auth/resend-verification') {
+            resendBodies.push(route.request().postDataJSON());
+            return json(route, { sent: true });
+          }
+          return json(route, { message: 'Unconfigured isolated fixture endpoint' }, 404);
+        });
+        await page.goto('/login?mode=register');
+        await expect(page.getByLabel(m('auth.email'), { exact: true })).toBeVisible();
+        await expect(page.getByLabel(m('auth.password'))).toHaveCount(0);
+        await expect(page.getByLabel(m('auth.confirmPassword'))).toHaveCount(0);
+        await page.getByLabel(m('auth.email'), { exact: true }).fill(email);
+        await page.getByRole('button', { name: m('auth.createAccount'), exact: true }).click();
+        await expect(
+          page.getByRole('alert').filter({ hasText: m('errors.emailRegistered') }),
+        ).toBeVisible();
+        expect(registerBodies).toEqual([{ email }]);
+        await page.screenshot({
+          path: testInfo.outputPath(`register-conflict-${locale}.png`),
+          fullPage: true,
+        });
+        await page.getByRole('button', { name: m('auth.resendForExisting'), exact: true }).click();
+        await expect(page.getByRole('heading', { name: m('auth.checkEmail') })).toBeVisible();
+        expect(resendBodies).toEqual([{ email }]);
+      });
+    });
+
+    // ------------------------------------------------------------------ recruiter request revision
+    test.describe('recruiter requests', () => {
+      test('audit: recruiter request revision binds the decision to the reviewed content', async ({
+        page,
+        context,
+      }, testInfo) => {
+        const adminUser = {
+          id: 'Admin0000001',
+          email: 'admin@stability.invalid',
+          avatarUrl: null,
+          roles: ['ADMIN', 'CANDIDATE'],
+          workspaces: ['candidate', 'recruiter', 'admin'],
+        };
+        const state = { revision: 1, name: 'Acme Hiring', approved: false };
+        const patches: Array<Record<string, unknown>> = [];
+        const item = () => ({
+          id: 'Request00001',
+          status: 'PENDING',
+          revision: state.revision,
+          company: {
+            name: state.name,
+            description: 'Verified company profile.',
+            websiteUrl: 'https://example.com',
+            headquartersAddress: 'Hanoi',
+            companySizeMin: 10,
+            companySizeMax: 50,
+            industries: ['Software'],
+          },
+          requester: {
+            id: candidateUser.id,
+            email: candidateUser.email,
+            status: 'ACTIVE',
+            emailVerifiedAt: timestamp,
+          },
+          approvedCompany: null,
+          reviewedBy: null,
+          reviewedAt: null,
+          decisionReason: null,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        });
+        await context.route('**/api/**', async (route) => {
+          const url = new URL(route.request().url());
+          const method = route.request().method();
+          if (url.pathname === '/api/auth/me')
+            return json(route, { user: adminUser, sessionId: candidateSessionId });
+          if (url.pathname === '/api/admin/recruiter-requests' && method === 'GET') {
+            const items = state.approved ? [] : [item()];
+            return json(route, {
+              items,
+              pagination: { page: 1, limit: 25, total: items.length, totalPages: items.length },
+            });
+          }
+          if (url.pathname === '/api/admin/recruiter-requests/Request00001' && method === 'PATCH') {
+            const body = route.request().postDataJSON() as Record<string, unknown>;
+            patches.push(body);
+            if (body.expectedRevision !== state.revision)
+              return json(
+                route,
+                {
+                  statusCode: 409,
+                  error: 'Conflict',
+                  code: 'RECRUITER_REQUEST_CHANGED',
+                  message:
+                    'Recruiter request changed since it was opened. Reload and review it again.',
+                },
+                409,
+              );
+            state.approved = true;
+            return json(route, {
+              id: 'Request00001',
+              status: 'APPROVED',
+              reviewedAt: timestamp,
+              reason: body.reason,
+              company: { id: 'Company00001', name: state.name, slug: 'acme-hiring' },
+            });
+          }
+          return json(route, { message: 'Unconfigured isolated fixture endpoint' }, 404);
+        });
+
+        const approve = m('admin.approve');
+        const openApprove = async () => {
+          await page.getByRole('button', { name: m('admin.rowActions'), exact: true }).click();
+          await page.getByRole('menuitem', { name: approve, exact: true }).click();
+          await page
+            .getByLabel(m('admin.requestDecisionReasonLabel', { label: approve }))
+            .fill('Company details verified');
+        };
+
+        await page.goto('/admin/recruiter-requests');
+        await expect(page.getByText('Acme Hiring', { exact: true })).toBeVisible();
+        await openApprove();
+        // The requester edits the pending request while the dialog is open.
+        state.revision = 2;
+        state.name = 'Acme Hiring Renamed';
+        await page.getByRole('button', { name: m('admin.confirmApprove') }).click();
+
+        await expect(
+          page.getByRole('alert').filter({ hasText: m('errors.recruiterRequestChanged') }),
+        ).toBeVisible();
+        expect(patches).toHaveLength(1);
+        expect(patches[0]?.expectedRevision).toBe(1);
+        await expect(page.getByRole('alertdialog')).toHaveCount(0);
+        // The list reloads with the new content; nothing is retried automatically.
+        await expect(page.getByText('Acme Hiring Renamed', { exact: true })).toBeVisible();
+        expect(patches).toHaveLength(1);
+        await page.screenshot({
+          path: testInfo.outputPath(`recruiter-request-changed-${locale}.png`),
+          fullPage: true,
+        });
+
+        await openApprove();
+        await page.getByRole('button', { name: m('admin.confirmApprove') }).click();
+        await expect(page.getByText(m('admin.noRequestsFound'), { exact: true })).toBeVisible();
+        expect(patches).toHaveLength(2);
+        expect(patches[1]?.expectedRevision).toBe(2);
       });
     });
 
@@ -880,7 +1209,17 @@ for (const variant of variants) {
             );
           if (url.pathname === '/api/notifications/preferences')
             return (
-              await json(route, { globals: { candidate: { emailEnabled: true } }, scoped: [] }),
+              await json(route, {
+                locale: 'vi',
+                globals: {
+                  candidate: { pushEnabled: true, emailEnabled: true, operationsEnabled: false },
+                },
+                overrides: [],
+                channels: {
+                  push: { enabled: true, reason: null },
+                  email: { enabled: true, reason: null },
+                },
+              }),
               true
             );
           if (url.pathname === '/api/notifications/push-config')
@@ -894,7 +1233,7 @@ for (const variant of variants) {
             return (await json(route, notificationsResponse([])), true);
           return false;
         });
-        await page.goto('/candidate/settings');
+        await page.goto('/candidate/settings?section=notifications');
         await expect(page.getByText(m('notifications.pushTitle'), { exact: true })).toBeVisible();
         await expect(
           page.getByText(m('notifications.pushDescription'), { exact: true }),
@@ -922,6 +1261,109 @@ for (const variant of variants) {
         await expect(pushToggle).toHaveAttribute('aria-pressed', 'false');
         await page.screenshot({
           path: testInfo.outputPath(`notification-settings-${locale}.png`),
+          fullPage: true,
+        });
+      });
+
+      test('a failed push status check keeps preferences visible; email follows capability and push preference is per workspace', async ({
+        page,
+        context,
+      }, testInfo) => {
+        await page.addInitScript(() => {
+          Reflect.set(window, '__pushFail', true);
+          const registration = {
+            active: { postMessage: () => undefined },
+            pushManager: {
+              getSubscription: async () => {
+                if (Reflect.get(window, '__pushFail')) throw new Error('PRIVATE_PUSH_DIAGNOSTIC');
+                return null;
+              },
+            },
+          };
+          Object.defineProperty(navigator, 'serviceWorker', {
+            configurable: true,
+            value: {
+              getRegistration: async () => registration,
+              register: async () => registration,
+              ready: Promise.resolve(registration),
+            },
+          });
+          if (!('PushManager' in window))
+            Reflect.set(window, 'PushManager', function PushManager() {});
+          Object.defineProperty(window, 'Notification', {
+            configurable: true,
+            value: Object.assign(function Notification() {}, {
+              permission: 'default',
+              requestPermission: async () => 'granted',
+            }),
+          });
+        });
+        const preferenceBodies: unknown[] = [];
+        const prefs = (pushEnabled: boolean) => ({
+          locale: 'vi',
+          globals: {
+            candidate: { pushEnabled, emailEnabled: true, operationsEnabled: false },
+          },
+          overrides: [],
+          channels: {
+            push: { enabled: true, reason: null },
+            email: { enabled: false, reason: 'EMAIL_NOT_CONFIGURED' },
+          },
+        });
+        await installCandidateApi(context, async (route, url) => {
+          if (url.pathname === '/api/account/me')
+            return (
+              await json(route, {
+                id: candidateUser.id,
+                email: candidateUser.email,
+                emailVerified: true,
+                roles: ['CANDIDATE'],
+                workspaces: ['candidate'],
+                recruiterRequest: null,
+              }),
+              true
+            );
+          if (url.pathname === '/api/notifications/preferences') {
+            if (route.request().method() === 'PUT') {
+              const body = route.request().postDataJSON();
+              preferenceBodies.push(body);
+              return (await json(route, prefs(body.pushEnabled)), true);
+            }
+            return (await json(route, prefs(true)), true);
+          }
+          if (url.pathname === '/api/notifications')
+            return (await json(route, notificationsResponse([])), true);
+          return false;
+        });
+        await page.goto('/candidate/settings?section=notifications');
+        await expect(page.getByText(m('notifications.pushStatusCheckFailed'))).toBeVisible();
+        await expect(page.locator('body')).not.toContainText('PRIVATE_PUSH_DIAGNOSTIC');
+        const emailToggle = page.getByRole('button', {
+          name: m('notifications.emailToggleLabel', { workspace: m('appShell.candidate') }),
+          exact: true,
+        });
+        await expect(emailToggle).toBeVisible();
+        await expect(emailToggle).toBeDisabled();
+        await expect(emailToggle).toHaveAttribute('aria-pressed', 'false');
+        await expect(page.getByText(m('notifications.emailUnavailable'))).toBeVisible();
+
+        await page.evaluate(() => Reflect.set(window, '__pushFail', false));
+        await page.getByRole('button', { name: m('notifications.retryPushStatus') }).click();
+        await expect(page.getByText(m('notifications.pushStatusCheckFailed'))).toHaveCount(0);
+        await expect(
+          page.getByRole('button', { name: m('notifications.enablePush'), exact: true }),
+        ).toBeVisible();
+
+        const pushPreference = page.getByRole('button', {
+          name: m('notifications.pushPreferenceLabel', { workspace: m('appShell.candidate') }),
+          exact: true,
+        });
+        await expect(pushPreference).toHaveAttribute('aria-pressed', 'true');
+        await pushPreference.click();
+        await expect(pushPreference).toHaveAttribute('aria-pressed', 'false');
+        expect(preferenceBodies).toEqual([{ workspace: 'candidate', pushEnabled: false }]);
+        await page.screenshot({
+          path: testInfo.outputPath(`notification-settings-capability-${locale}.png`),
           fullPage: true,
         });
       });
@@ -956,6 +1398,12 @@ for (const variant of variants) {
       ).toBeVisible();
       expect(logoutCalls).toBe(1);
       await expect(page.locator('body')).not.toContainText('PRIVATE_BACKEND_DIAGNOSTIC');
+    });
+
+    test('audit: metrics path is not forwarded by the web origin', async ({ request }) => {
+      const response = await request.get('/api/metrics', { maxRedirects: 0 });
+      expect(response.status()).toBe(404);
+      expect(await response.text()).not.toContain('# HELP');
     });
   });
 }

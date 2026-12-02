@@ -208,6 +208,10 @@ export function translateApiError(
 ): string {
   const { status, code, messages } = error;
   if (code === 'AUTH_REFRESH_CONFLICT') return translateError(errorKey('sessionChangedRetry'));
+  if (code === 'AUTH_SESSION_CHANGED') return translateError(errorKey('authSessionChanged'));
+  if (code === 'RECRUITER_REQUEST_CHANGED') {
+    return translateError(errorKey('recruiterRequestChanged'));
+  }
   const recommendationSuffix = code ? RECOMMENDATION_ERROR_CODES[code] : undefined;
   if (recommendationSuffix) return translateError(errorKey(recommendationSuffix));
   if (status >= 500 || code === 'QUEUE_UNAVAILABLE') {

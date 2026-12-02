@@ -40,11 +40,14 @@ async function seedSession(
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        id: 'user-qa',
-        email,
-        avatarUrl: null,
-        roles,
-        workspaces,
+        user: {
+          id: 'user-qa',
+          email,
+          avatarUrl: null,
+          roles,
+          workspaces,
+        },
+        sessionId: 'Session00001',
       }),
     });
   });
@@ -226,11 +229,14 @@ test.describe('Audience Boundary & Safe Presentation', () => {
       route.fulfill({
         contentType: 'application/json',
         body: JSON.stringify({
-          id: 'u1',
-          email: 'candidate@example.com',
-          avatarUrl: null,
-          roles: ['CANDIDATE'],
-          workspaces: ['candidate'],
+          user: {
+            id: 'u1',
+            email: 'candidate@example.com',
+            avatarUrl: null,
+            roles: ['CANDIDATE'],
+            workspaces: ['candidate'],
+          },
+          sessionId: 'Session00001',
         }),
       }),
     );
@@ -400,11 +406,14 @@ test.describe('Audience Boundary & Safe Presentation', () => {
       route.fulfill({
         contentType: 'application/json',
         body: JSON.stringify({
-          id: 'u1',
-          email: 'recruiter@example.com',
-          avatarUrl: null,
-          roles: ['RECRUITER'],
-          workspaces: ['candidate', 'recruiter'],
+          user: {
+            id: 'u1',
+            email: 'recruiter@example.com',
+            avatarUrl: null,
+            roles: ['RECRUITER'],
+            workspaces: ['candidate', 'recruiter'],
+          },
+          sessionId: 'Session00001',
         }),
       }),
     );
@@ -504,11 +513,14 @@ test.describe('Audience Boundary & Safe Presentation', () => {
       route.fulfill({
         contentType: 'application/json',
         body: JSON.stringify({
-          id: 'u1',
-          email: 'candidate@example.com',
-          avatarUrl: null,
-          roles: ['CANDIDATE'],
-          workspaces: ['candidate'],
+          user: {
+            id: 'u1',
+            email: 'candidate@example.com',
+            avatarUrl: null,
+            roles: ['CANDIDATE'],
+            workspaces: ['candidate'],
+          },
+          sessionId: 'Session00001',
         }),
       }),
     );
@@ -563,11 +575,14 @@ test.describe('Audience Boundary & Safe Presentation', () => {
       route.fulfill({
         contentType: 'application/json',
         body: JSON.stringify({
-          id: 'u1',
-          email: 'admin@example.com',
-          avatarUrl: null,
-          roles: ['ADMIN', 'CANDIDATE'],
-          workspaces: ['candidate', 'recruiter', 'admin'],
+          user: {
+            id: 'u1',
+            email: 'admin@example.com',
+            avatarUrl: null,
+            roles: ['ADMIN', 'CANDIDATE'],
+            workspaces: ['candidate', 'recruiter', 'admin'],
+          },
+          sessionId: 'Session00001',
         }),
       }),
     );

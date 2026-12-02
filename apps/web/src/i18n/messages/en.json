@@ -381,7 +381,38 @@
     "verificationDescription": "Activate your HireSense account.",
     "verifyingEmail": "Verifying email",
     "emailVerified": "Email verified",
-    "verificationFailed": "Verification failed"
+    "verificationFailed": "Verification failed",
+    "registerPasswordLater": "You will choose your password after verifying your email.",
+    "resendForExisting": "Registered this email but never verified it? Resend the link",
+    "newPassword": "New password",
+    "verifySetPasswordHelp": "Choose a password (12–128 characters) to finish verification and activate your account.",
+    "verifyAndSetPassword": "Verify and set password",
+    "forgotPassword": "Forgot password?",
+    "forgotPasswordTitle": "Forgot password",
+    "forgotPasswordDescription": "Enter your account email and we will send you a link to reset your password.",
+    "sendResetLink": "Send reset link",
+    "unableSendResetLink": "Unable to send the reset link.",
+    "resetLinkSentTitle": "Check your email",
+    "resetLinkSentDescription": "If this email belongs to an active account, a password reset link will arrive in a few minutes.",
+    "resetPasswordTitle": "Reset password",
+    "resetPasswordDescription": "Choose a new password for your account.",
+    "resetPassword": "Reset password",
+    "resettingPassword": "Resetting...",
+    "unableResetPassword": "Unable to reset the password.",
+    "resetLinkInvalidTitle": "Invalid link",
+    "resetLinkInvalidDescription": "This password reset link is invalid, expired or already used.",
+    "resetTokenMissing": "This password reset link is missing its token.",
+    "requestNewResetLink": "Request a new link",
+    "passwordResetTitle": "Password reset",
+    "passwordResetDescription": "Your password has been updated. Sign in with your new password.",
+    "changePasswordTitle": "Change password",
+    "changePasswordDescription": "Your other sessions will be signed out after you change your password.",
+    "currentPassword": "Current password",
+    "changePassword": "Change password",
+    "changingPassword": "Changing password...",
+    "unableChangePassword": "Unable to change the password.",
+    "passwordChangedTitle": "Password changed",
+    "passwordChangedDescription": "Your password was updated and your other sessions were signed out."
   },
   "metadata": {
     "root": {
@@ -524,6 +555,14 @@
       "verifyEmail": {
         "title": "Email verification",
         "description": "Activate your HireSense account."
+      },
+      "forgotPassword": {
+        "title": "Forgot password",
+        "description": "Reset your HireSense password."
+      },
+      "resetPassword": {
+        "title": "Reset password",
+        "description": "Choose a new HireSense password."
       }
     }
   },
@@ -603,7 +642,9 @@
     "recommendationParseRequired": "Analyze the selected CV successfully before requesting recommendations.",
     "recommendationSourceTextMissing": "The CV analysis has no readable source text. Analyze the PDF again or upload a readable PDF.",
     "recommendationsOptedOut": "Job recommendations are disabled in your settings. Enable them to continue.",
-    "recommendationsUnavailable": "Recommendations are temporarily unavailable. Try again or search jobs directly."
+    "recommendationsUnavailable": "Recommendations are temporarily unavailable. Try again or search jobs directly.",
+    "authSessionChanged": "Your signed-in session changed in another tab. Reload the page and try again.",
+    "recruiterRequestChanged": "The requester updated this request. Reopen it to review the latest content."
   },
   "format": {
     "bytes": "{value, number} bytes",
@@ -841,7 +882,8 @@
     "themeDark": "Dark",
     "themeSystem": "System",
     "jobPreferences": "Job suggestions",
-    "jobPreferencesDescription": "Control how the Jobs page learns from your search activity."
+    "jobPreferencesDescription": "Control how the Jobs page learns from your search activity.",
+    "sectionSecurity": "Security"
   },
   "admin": {
     "openBusinessWorkspace": "Open company workspace",
@@ -1191,7 +1233,9 @@
       "emptyTitle": "No incidents",
       "emptyDescription": "All operations in the selected scope are running smoothly.",
       "loadError": "Unable to load the operations log"
-    }
+    },
+    "companyWithoutOwnerTitle": "User disabled",
+    "companyWithoutOwnerDescription": "{count, plural, one {# active company has} other {# active companies have}} no active owner left: {companies}."
   },
   "candidate": {
     "businessProfileRequiredTitle": "Candidate profile required",
@@ -2328,7 +2372,12 @@
       "RECRUITER_ACCESS_DECIDED": "Recruiter access decision",
       "COMPANY_OWNER_CHANGED": "Company ownership updated",
       "APPLICATION_REJECTED": "Application not selected"
-    }
+    },
+    "emailUnavailable": "Email notifications are not available on this system right now.",
+    "pushPreferences": "Push alerts by workspace",
+    "pushPreferenceLabel": "Push alerts for {workspace}",
+    "pushStatusCheckFailed": "Could not check the push status of this device.",
+    "retryPushStatus": "Retry"
   },
   "resumeProfile": {
     "noticePartialExtraction": "Some sections may not have been extracted completely. Check the original CV to confirm.",

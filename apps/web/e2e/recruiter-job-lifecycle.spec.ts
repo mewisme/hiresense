@@ -12,11 +12,14 @@ async function seedRecruiterSession(page: Page) {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        id: 'recruiter-qa',
-        email: 'recruiter@example.com',
-        avatarUrl: null,
-        roles: ['RECRUITER'],
-        workspaces: ['candidate', 'recruiter'],
+        user: {
+          id: 'recruiter-qa',
+          email: 'recruiter@example.com',
+          avatarUrl: null,
+          roles: ['RECRUITER'],
+          workspaces: ['candidate', 'recruiter'],
+        },
+        sessionId: 'Session00001',
       }),
     });
   });

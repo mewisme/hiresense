@@ -13,6 +13,7 @@ import {
   Moon,
   Palette,
   PanelTop,
+  ShieldCheck,
   Sun,
   SunMoon,
   UnfoldHorizontal,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@hiresense/ui/components/alert';
 import { Badge } from '@/components/reui/badge';
+import { ChangePasswordForm } from '@/features/auth/change-password-form';
 import { Button } from '@hiresense/ui/components/button';
 import { StatusBadge } from '@/components/page/status-badge';
 import { useContentLayout } from '@/components/content-layout-provider';
@@ -75,6 +77,7 @@ interface AccountSettings {
 
 const SETTINGS_SECTIONS = [
   'account',
+  'security',
   'appearance',
   'language',
   'layout',
@@ -202,6 +205,7 @@ export function SettingsView() {
 
   const sections = [
     { id: 'account' as const, label: t('sectionAccount'), icon: UserRound },
+    { id: 'security' as const, label: t('sectionSecurity'), icon: ShieldCheck },
     { id: 'appearance' as const, label: t('appearance'), icon: Palette },
     { id: 'language' as const, label: t('language'), icon: Globe },
     { id: 'layout' as const, label: t('contentLayout'), icon: PanelTop },
@@ -346,6 +350,7 @@ export function SettingsView() {
             </Card>
           </>
         ) : null}
+        {section === 'security' ? <ChangePasswordForm /> : null}
         {section === 'appearance' ? (
           <Card>
             <CardHeader>

@@ -20,6 +20,20 @@ export interface AdminOverview {
   };
 }
 
+export interface AdminUserStatusWarning {
+  code: 'COMPANY_WITHOUT_OWNER';
+  companyIds: string[];
+}
+
+export interface AdminUserStatusResult {
+  id: string;
+  email: string;
+  status: string;
+  roles: string[];
+  sessionsRevoked: number;
+  warnings: AdminUserStatusWarning[];
+}
+
 export interface AdminUserItem {
   id: string;
   email: string;
@@ -34,6 +48,7 @@ export interface AdminUserItem {
 export interface AdminRecruiterRequestItem {
   id: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  revision: number;
   company: {
     name: string;
     description: string;

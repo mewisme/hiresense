@@ -47,10 +47,11 @@ export function NotificationSettings({ workspaces }: { workspaces: NotificationW
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pushStatus, setPushStatus] = useState<
-    'checking' | 'unsupported' | 'denied' | 'bound' | 'unbound'
+    'checking' | 'unsupported' | 'denied' | 'bound' | 'unbound' | 'error'
   >('checking');
   const [bindingPush, setBindingPush] = useState(false);
   const [savingField, setSavingField] = useState<string | null>(null);
+  const [pushCheckNonce, setPushCheckNonce] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -61,32 +62,7 @@ export function NotificationSettings({ workspaces }: { workspaces: NotificationW
         const prefs = await apiRequest<NotificationPreferencesResponse>(
           '/api/notifications/preferences',
         );
-        if (cancelled) return;
-        setPreferences(prefs);
-
-        if (!isPushSupported()) {
-          setPushStatus('unsupported');
-          return;
-        }
-
-        const perm = getPushPermission();
-        if (perm === 'denied') {
-          setPushStatus('denied');
-          return;
-        }
-
-        const existingNative = await getExistingSubscription();
-        if (!existingNative) {
-          setPushStatus('unbound');
-          return;
-        }
-
-        const endpointHash = await hashEndpoint(existingNative.endpoint);
-        const check = await apiRequest<{ subscription: { id: string; active: boolean } | null }>(
-          `/api/notifications/push-subscriptions/current?endpointHash=${endpointHash}`,
-        );
-        if (cancelled) return;
-        setPushStatus(check.subscription?.active ? 'bound' : 'unbound');
+        if (!cancelled) setPreferences(prefs);
       } catch (loadError) {
         if (!cancelled) setError(getUserFacingError(loadError, t('settingsLoadFailed')));
       } finally {
@@ -98,6 +74,40 @@ export function NotificationSettings({ workspaces }: { workspaces: NotificationW
       cancelled = true;
     };
   }, []);
+
+  // The browser subscription is device state; a failure here must not hide the preferences.
+  useEffect(() => {
+    let cancelled = false;
+    async function check() {
+      setPushStatus('checking');
+      try {
+        if (!isPushSupported()) {
+          if (!cancelled) setPushStatus('unsupported');
+          return;
+        }
+        if (getPushPermission() === 'denied') {
+          if (!cancelled) setPushStatus('denied');
+          return;
+        }
+        const existingNative = await getExistingSubscription();
+        if (!existingNative) {
+          if (!cancelled) setPushStatus('unbound');
+          return;
+        }
+        const endpointHash = await hashEndpoint(existingNative.endpoint);
+        const current = await apiRequest<{
+          subscription: { id: string; active: boolean } | null;
+        }>(`/api/notifications/push-subscriptions/current?endpointHash=${endpointHash}`);
+        if (!cancelled) setPushStatus(current.subscription?.active ? 'bound' : 'unbound');
+      } catch {
+        if (!cancelled) setPushStatus('error');
+      }
+    }
+    void check();
+    return () => {
+      cancelled = true;
+    };
+  }, [pushCheckNonce]);
 
   async function handleTogglePush() {
     setBindingPush(true);
@@ -211,6 +221,27 @@ export function NotificationSettings({ workspaces }: { workspaces: NotificationW
     }
   }
 
+  async function handleTogglePushPreference(
+    workspace: NotificationWorkspace,
+    currentValue: boolean,
+  ) {
+    setSavingField(`push_${workspace}`);
+    try {
+      const updated = await apiRequest<NotificationPreferencesResponse>(
+        '/api/notifications/preferences',
+        {
+          method: 'PUT',
+          body: JSON.stringify({ workspace, pushEnabled: !currentValue }),
+        },
+      );
+      setPreferences(updated);
+    } catch (saveError) {
+      toast.add({ type: 'error', title: getUserFacingError(saveError, t('pushUpdateFailed')) });
+    } finally {
+      setSavingField(null);
+    }
+  }
+
   if (loading) return <Skeleton className="h-64" />;
   if (error) {
     return (
@@ -221,6 +252,8 @@ export function NotificationSettings({ workspaces }: { workspaces: NotificationW
   }
 
   const isAdmin = workspaces.includes('admin');
+  const pushConfigEnabled = preferences?.channels?.push.enabled ?? false;
+  const emailConfigEnabled = preferences?.channels?.email.enabled ?? false;
 
   return (
     <Card id="notifications" className="scroll-mt-6">
@@ -249,9 +282,18 @@ export function NotificationSettings({ workspaces }: { workspaces: NotificationW
                   ? t('pushDenied')
                   : t('pushDescription')}
             </ItemDescription>
+            {pushStatus === 'error' ? (
+              <p role="alert" className="text-sm text-destructive">
+                {t('pushStatusCheckFailed')}
+              </p>
+            ) : null}
           </ItemContent>
           <ItemActions>
-            {pushStatus === 'unsupported' || pushStatus === 'denied' ? (
+            {pushStatus === 'error' ? (
+              <Button size="sm" variant="outline" onClick={() => setPushCheckNonce((n) => n + 1)}>
+                {t('retryPushStatus')}
+              </Button>
+            ) : pushStatus === 'unsupported' || pushStatus === 'denied' ? (
               <Button size="sm" variant="outline" disabled>
                 {t('disablePush')}
               </Button>
@@ -259,7 +301,7 @@ export function NotificationSettings({ workspaces }: { workspaces: NotificationW
               <Button
                 size="sm"
                 variant={pushStatus === 'bound' ? 'outline' : 'default'}
-                disabled={bindingPush}
+                disabled={bindingPush || pushStatus === 'checking'}
                 aria-pressed={pushStatus === 'bound'}
                 onClick={handleTogglePush}
               >
@@ -271,11 +313,52 @@ export function NotificationSettings({ workspaces }: { workspaces: NotificationW
         </Item>
 
         <div className="flex flex-col gap-3">
-          <h4 className="text-sm font-medium">{t('importantEmails')}</h4>
+          <h4 className="text-sm font-medium">{t('pushPreferences')}</h4>
           <ItemGroup className="gap-2">
             {workspaces.map((ws) => {
-              const globalPref = preferences?.globals[ws];
-              const enabled = globalPref?.emailEnabled ?? true;
+              const enabled = preferences?.globals[ws]?.pushEnabled ?? true;
+              const saving = savingField === `push_${ws}`;
+              const effective = pushConfigEnabled && pushStatus === 'bound' && enabled;
+              return (
+                <Item key={ws} variant="outline">
+                  <ItemContent>
+                    <ItemTitle className="capitalize">
+                      {tApp(ws)}
+                      {effective ? (
+                        <Badge variant="success-light">
+                          <Check /> {t('pushActive')}
+                        </Badge>
+                      ) : null}
+                    </ItemTitle>
+                  </ItemContent>
+                  <ItemActions>
+                    <Button
+                      size="sm"
+                      variant={enabled ? 'outline' : 'secondary'}
+                      disabled={saving}
+                      aria-pressed={enabled}
+                      aria-label={t('pushPreferenceLabel', { workspace: tApp(ws) })}
+                      onClick={() => handleTogglePushPreference(ws, enabled)}
+                    >
+                      {saving ? <Spinner /> : null}
+                      {enabled ? t('toggleOn') : t('toggleOff')}
+                    </Button>
+                  </ItemActions>
+                </Item>
+              );
+            })}
+          </ItemGroup>
+        </div>
+
+        <div className="flex flex-col gap-3">
+          <h4 className="text-sm font-medium">{t('importantEmails')}</h4>
+          {!emailConfigEnabled ? (
+            <p className="text-sm text-muted-foreground">{t('emailUnavailable')}</p>
+          ) : null}
+          <ItemGroup className="gap-2">
+            {workspaces.map((ws) => {
+              const preference = preferences?.globals[ws]?.emailEnabled ?? true;
+              const enabled = emailConfigEnabled && preference;
               const saving = savingField === `email_${ws}`;
               return (
                 <Item key={ws} variant="outline">
@@ -291,10 +374,10 @@ export function NotificationSettings({ workspaces }: { workspaces: NotificationW
                     <Button
                       size="sm"
                       variant={enabled ? 'outline' : 'secondary'}
-                      disabled={saving}
+                      disabled={saving || !emailConfigEnabled}
                       aria-pressed={enabled}
                       aria-label={t('emailToggleLabel', { workspace: tApp(ws) })}
-                      onClick={() => handleToggleEmail(ws, enabled)}
+                      onClick={() => handleToggleEmail(ws, preference)}
                     >
                       {saving ? <Spinner /> : null}
                       {enabled ? t('toggleOn') : t('toggleOff')}

@@ -141,11 +141,14 @@ async function signIn(page: Page, id = 'User0000001') {
   await page.route('**/api/auth/me', (route) =>
     route.fulfill({
       json: {
-        id,
-        email: 'candidate@qa.example',
-        avatarUrl: null,
-        roles: ['CANDIDATE'],
-        workspaces: ['candidate'],
+        user: {
+          id,
+          email: 'candidate@qa.example',
+          avatarUrl: null,
+          roles: ['CANDIDATE'],
+          workspaces: ['candidate'],
+        },
+        sessionId: 'Session00001',
       },
     }),
   );

@@ -15,6 +15,7 @@ export interface AuthUser {
 
 export interface AuthSession {
   user: AuthUser;
+  sessionId: string;
 }
 
 export interface RegistrationResponse {
@@ -28,7 +29,6 @@ interface ApiErrorBody {
   code?: unknown;
   message?: unknown;
   error?: unknown;
-  verificationWatch?: unknown;
 }
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? '').replace(/\/$/, '');
@@ -59,7 +59,6 @@ export class ApiError extends Error {
     message: string,
     public readonly code: string | undefined,
     public readonly messages: readonly string[],
-    public readonly verificationWatch: VerificationWatch | undefined = undefined,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -76,8 +75,14 @@ export function getUserFacingError(error: unknown, fallback: string): string {
   return fallback;
 }
 
-function toAuthSession(user: AuthUser): AuthSession {
-  return { user };
+// Login, refresh and /me answer { user, sessionId }; the session id is a public identifier used
+// only to bind this tab's writes to the session it observed, never a credential.
+async function readSessionBody(response: Response): Promise<AuthSession> {
+  const body = (await response.json()) as { user?: AuthUser; sessionId?: unknown };
+  if (!body.user || typeof body.sessionId !== 'string') {
+    throw new ApiError(502, translateError('errors.requestFailed'), undefined, []);
+  }
+  return { user: body.user, sessionId: body.sessionId };
 }
 
 function setCachedSession(session: AuthSession | null): void {
@@ -125,7 +130,7 @@ export function saveAuthSession(session: AuthSession): void {
 export function updateAuthUser(user: Partial<AuthUser>): void {
   const session = getAuthSession();
   if (!session) return;
-  setCachedSession(toAuthSession({ ...session.user, ...user }));
+  setCachedSession({ ...session, user: { ...session.user, ...user } });
 }
 
 export function clearAuthSession(): void {
@@ -165,9 +170,8 @@ export async function fetchMe(options: { force?: boolean } = {}): Promise<AuthSe
         return null;
       }
       if (!response.ok) throw await parseError(response);
-      const user = (await response.json()) as AuthUser;
+      const session = await readSessionBody(response);
       if (authGeneration !== currentGen) return getAuthSession();
-      const session = toAuthSession(user);
       setCachedSession(session);
       return session;
     } catch (error) {
@@ -207,26 +211,15 @@ async function parseError(response: Response): Promise<ApiError> {
           ? body.error
           : translateError('errors.requestFailed');
   const code = typeof body.code === 'string' ? body.code : undefined;
-  return new ApiError(
-    response.status,
-    message,
-    code,
-    messages,
-    code === 'EMAIL_NOT_VERIFIED' ? parseVerificationWatch(body.verificationWatch) : undefined,
-  );
-}
-
-function parseVerificationWatch(value: unknown): VerificationWatch | undefined {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const { capability, expiresAt } = value as Record<string, unknown>;
-  if (typeof capability !== 'string' || typeof expiresAt !== 'string') return undefined;
-  return { capability, expiresAt };
+  return new ApiError(response.status, message, code, messages);
 }
 
 const REFRESH_LOCK_NAME = 'hiresense-refresh';
 const REFRESH_CONFLICT_CODE = 'AUTH_REFRESH_CONFLICT';
+const SESSION_CHANGED_CODE = 'AUTH_SESSION_CHANGED';
+const EXPECTED_SESSION_HEADER = 'X-HireSense-Expected-Session';
 
-type MeProbe = { kind: 'ok'; user: AuthUser } | { kind: 'unauthorized' };
+type MeProbe = { kind: 'ok'; session: AuthSession } | { kind: 'unauthorized' };
 
 // Raw credentialed identity probe. It deliberately bypasses authenticatedFetch/fetchMe so a
 // recovery check can never recurse into the refresh owner. Non-401 failures throw (unavailable).
@@ -237,12 +230,11 @@ async function probeMe(): Promise<MeProbe> {
   });
   if (response.status === 401) return { kind: 'unauthorized' };
   if (!response.ok) throw await parseError(response);
-  return { kind: 'ok', user: (await response.json()) as AuthUser };
+  return { kind: 'ok', session: await readSessionBody(response) };
 }
 
-function adoptProbedUser(user: AuthUser, generation: number): AuthSession | null {
+function adoptProbedUser(session: AuthSession, generation: number): AuthSession | null {
   if (authGeneration !== generation) return getAuthSession();
-  const session = toAuthSession(user);
   setCachedSession(session);
   return session;
 }
@@ -257,7 +249,7 @@ async function postRefresh(generation: number): Promise<AuthSession | null> {
     // Genuine refresh rejection: clear local auth only when the identity probe agrees.
     const probe = await probeMe();
     if (authGeneration !== generation) return getAuthSession();
-    if (probe.kind === 'ok') return adoptProbedUser(probe.user, generation);
+    if (probe.kind === 'ok') return adoptProbedUser(probe.session, generation);
     clearAuthSession();
     return null;
   }
@@ -268,14 +260,13 @@ async function postRefresh(generation: number): Promise<AuthSession | null> {
     // Another tab/request won the rotation. Its cookies may already be present.
     const probe = await probeMe();
     if (authGeneration !== generation) return getAuthSession();
-    if (probe.kind === 'ok') return adoptProbedUser(probe.user, generation);
+    if (probe.kind === 'ok') return adoptProbedUser(probe.session, generation);
     throw conflict;
   }
   if (!response.ok) throw await parseError(response);
-  const body = (await response.json()) as { user?: AuthUser };
+  const session = await readSessionBody(response);
   if (authGeneration !== generation) return getAuthSession();
-  if (!body.user) throw new ApiError(502, translateError('errors.requestFailed'), undefined, []);
-  return adoptProbedUser(body.user, generation);
+  return adoptProbedUser(session, generation);
 }
 
 async function refreshInsideLock(generation: number): Promise<AuthSession | null> {
@@ -283,7 +274,7 @@ async function refreshInsideLock(generation: number): Promise<AuthSession | null
   try {
     const probe = await probeMe();
     if (authGeneration !== generation) return getAuthSession();
-    if (probe.kind === 'ok') return adoptProbedUser(probe.user, generation);
+    if (probe.kind === 'ok') return adoptProbedUser(probe.session, generation);
   } catch {
     // An unavailable probe is not evidence of a usable session; fall through to the refresh.
   }
@@ -326,8 +317,7 @@ export async function login(email: string, password: string): Promise<AuthSessio
     body: JSON.stringify({ email, password }),
   });
   if (!response.ok) throw await parseError(response);
-  const body = (await response.json()) as { user: AuthUser };
-  const session = toAuthSession(body.user);
+  const session = await readSessionBody(response);
   if (authGeneration === currentGen) {
     setCachedSession(session);
   }
@@ -348,18 +338,18 @@ export async function getDevAccounts(): Promise<DevAccount[]> {
   return response.json() as Promise<DevAccount[]>;
 }
 
-export async function register(email: string, password: string): Promise<RegistrationResponse> {
+export async function register(email: string): Promise<RegistrationResponse> {
   const response = await fetch(`${API_BASE_URL}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email }),
   });
   if (!response.ok) throw await parseError(response);
   return response.json() as Promise<RegistrationResponse>;
 }
 
-export function verifyEmail(token: string): Promise<void> {
+export function verifyEmail(token: string, password: string): Promise<void> {
   const existing = emailVerificationRequests.get(token);
   if (existing) return existing;
   const request = (async () => {
@@ -367,7 +357,7 @@ export function verifyEmail(token: string): Promise<void> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ token }),
+      body: JSON.stringify({ token, password }),
     });
     if (!response.ok) throw await parseError(response);
   })().finally(() => {
@@ -387,6 +377,30 @@ export async function resendEmailVerification(email: string): Promise<void> {
   if (!response.ok) throw await parseError(response);
 }
 
+const MUTATING_METHODS: Record<string, true> = { POST: true, PATCH: true, PUT: true, DELETE: true };
+
+interface SessionSnapshot {
+  sessionId: string;
+  userId: string;
+  generation: number;
+}
+
+function snapshotSession(): SessionSnapshot | null {
+  const session = cachedAuthSession;
+  if (!session?.sessionId) return null;
+  return { sessionId: session.sessionId, userId: session.user.id, generation: authGeneration };
+}
+
+function snapshotIsCurrent(snapshot: SessionSnapshot): boolean {
+  const session = cachedAuthSession;
+  return (
+    session !== null &&
+    session.sessionId === snapshot.sessionId &&
+    session.user.id === snapshot.userId &&
+    authGeneration === snapshot.generation
+  );
+}
+
 async function authenticatedFetch(
   path: string,
   init: RequestInit = {},
@@ -396,6 +410,11 @@ async function authenticatedFetch(
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
+  // A mutation is bound to the session this tab believed it was acting under; the API rejects it
+  // if another tab has since switched the shared cookie to a different session.
+  const mutating = (init.method ?? 'GET').toUpperCase() in MUTATING_METHODS;
+  const snapshot = mutating ? snapshotSession() : null;
+  if (snapshot) headers.set(EXPECTED_SESSION_HEADER, snapshot.sessionId);
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
@@ -405,7 +424,20 @@ async function authenticatedFetch(
   });
   if (response.status === 401 && retry) {
     const next = await refreshSession();
-    if (next) return authenticatedFetch(path, init, false);
+    if (next) {
+      // Replaying a write is only safe when the identity is provably the one that issued it.
+      if (mutating && (!snapshot || !snapshotIsCurrent(snapshot))) return response;
+      return authenticatedFetch(path, init, false);
+    }
+  }
+  if (snapshot && response.status === 409) {
+    const body = (await response
+      .clone()
+      .json()
+      .catch(() => null)) as ApiErrorBody | null;
+    if (body?.code === SESSION_CHANGED_CODE) {
+      void fetchMe({ force: true }).catch(() => undefined);
+    }
   }
   return response;
 }
@@ -447,4 +479,25 @@ export async function apiBlob(path: string, init: RequestInit = {}): Promise<Blo
 
 export function hasWorkspaceAccess(session: AuthSession | null, workspace: AppWorkspace): boolean {
   return session?.user.workspaces?.includes(workspace) ?? false;
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  await publicApiRequest<unknown>('/api/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function resetPassword(token: string, password: string): Promise<void> {
+  await publicApiRequest<unknown>('/api/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({ token, password }),
+  });
+}
+
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await apiRequest<unknown>('/api/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
 }

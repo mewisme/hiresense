@@ -108,6 +108,7 @@ export function ApplicationActivityTimeline({
     const controller = new AbortController();
     // Only the first load of an endpoint shows the loading state; token bumps reload silently.
     if (loadedEndpointRef.current !== endpoint) setLoading(true);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetch on mount/dependency change; state is set when the request starts
     fetchActivity(controller.signal)
       .then(() => {
         loadedEndpointRef.current = endpoint;
@@ -135,7 +136,7 @@ export function ApplicationActivityTimeline({
   });
 
   const body = loading ? (
-    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+    <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
       <Spinner /> {t('loadingActivity')}
     </div>
   ) : error ? (

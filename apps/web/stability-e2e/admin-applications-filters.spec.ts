@@ -29,11 +29,14 @@ for (const variant of [
       if (url.pathname === '/api/auth/me') {
         await route.fulfill({
           json: {
-            id: 'Admin0000001',
-            email: 'admin@stability.invalid',
-            roles: ['ADMIN'],
-            workspaces: ['candidate', 'recruiter', 'admin'],
-            avatarUrl: null,
+            user: {
+              id: 'Admin0000001',
+              email: 'admin@stability.invalid',
+              roles: ['ADMIN'],
+              workspaces: ['candidate', 'recruiter', 'admin'],
+              avatarUrl: null,
+            },
+            sessionId: 'Session00001',
           },
         });
         return;

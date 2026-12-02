@@ -13,6 +13,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@hiresense/ui/components/alert-dialog';
+import { Alert, AlertDescription } from '@hiresense/ui/components/alert';
 import { Badge } from '@/components/reui/badge';
 import { Textarea } from '@hiresense/ui/components/textarea';
 import { TableFilters } from '@/components/reui/table-filters';
@@ -26,7 +27,7 @@ import { RowActionsMenu } from '@/features/admin/row-actions-menu';
 import type { AdminPage, AdminRecruiterRequestItem } from '@/features/admin/types';
 import { useAppFormatters } from '@/i18n/use-app-formatters';
 import { useDomainLabels } from '@/i18n/use-domain-labels';
-import { apiRequest } from '@/lib/api-client';
+import { ApiError, apiRequest, getUserFacingError } from '@/lib/api-client';
 import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
 
 const STATUSES = ['PENDING', 'APPROVED', 'REJECTED'] as const;
@@ -45,6 +46,7 @@ export function AdminRecruiterRequestsView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [staleNotice, setStaleNotice] = useState<string | null>(null);
   const fetchRequests = useCallback(
     async (signal: AbortSignal) => {
       const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
@@ -63,6 +65,7 @@ export function AdminRecruiterRequestsView() {
 
   useEffect(() => {
     const controller = new AbortController();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetch on mount/dependency change; state is set when the request starts
     setLoading(true);
     setError(null);
     fetchRequests(controller.signal)
@@ -177,6 +180,7 @@ export function AdminRecruiterRequestsView() {
           <RequestActions
             item={row.original}
             onChanged={() => setRefreshKey((value) => value + 1)}
+            onStale={setStaleNotice}
           />
         ) : (
           <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
@@ -194,6 +198,11 @@ export function AdminRecruiterRequestsView() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t('requestsTitle')} description={t('requestsDescription')} />
+      {staleNotice ? (
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>{staleNotice}</AlertDescription>
+        </Alert>
+      ) : null}
       <AdminTableFrame
         toolbar={
           <TableFilters
@@ -258,39 +267,54 @@ export function AdminRecruiterRequestsView() {
 function RequestActions({
   item,
   onChanged,
+  onStale,
 }: {
   item: AdminRecruiterRequestItem;
   onChanged: () => void;
+  onStale: (message: string) => void;
 }) {
   const t = useTranslations('admin');
-  const [openDecision, setOpenDecision] = useState<'APPROVED' | 'REJECTED' | null>(null);
+  // The dialog reviews the row as it was when it was opened; a later list refresh must not
+  // change which revision the decision is bound to.
+  const [opened, setOpened] = useState<{
+    decision: 'APPROVED' | 'REJECTED';
+    item: AdminRecruiterRequestItem;
+  } | null>(null);
   return (
     <>
       <RowActionsMenu
         actions={[
-          { key: 'approve', label: t('approve'), onSelect: () => setOpenDecision('APPROVED') },
+          {
+            key: 'approve',
+            label: t('approve'),
+            onSelect: () => {
+              onStale('');
+              setOpened({ decision: 'APPROVED', item });
+            },
+          },
           {
             key: 'reject',
             label: t('reject'),
             destructive: true,
-            onSelect: () => setOpenDecision('REJECTED'),
+            onSelect: () => {
+              onStale('');
+              setOpened({ decision: 'REJECTED', item });
+            },
           },
         ]}
       />
-      <DecisionDialog
-        item={item}
-        decision="REJECTED"
-        open={openDecision === 'REJECTED'}
-        onOpenChange={(next) => setOpenDecision(next ? 'REJECTED' : null)}
-        onChanged={onChanged}
-      />
-      <DecisionDialog
-        item={item}
-        decision="APPROVED"
-        open={openDecision === 'APPROVED'}
-        onOpenChange={(next) => setOpenDecision(next ? 'APPROVED' : null)}
-        onChanged={onChanged}
-      />
+      {opened ? (
+        <DecisionDialog
+          item={opened.item}
+          decision={opened.decision}
+          open
+          onOpenChange={(next) => {
+            if (!next) setOpened(null);
+          }}
+          onChanged={onChanged}
+          onStale={onStale}
+        />
+      ) : null}
     </>
   );
 }
@@ -301,12 +325,14 @@ function DecisionDialog({
   open,
   onOpenChange,
   onChanged,
+  onStale,
 }: {
   item: AdminRecruiterRequestItem;
   decision: 'APPROVED' | 'REJECTED';
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChanged: () => void;
+  onStale: (message: string) => void;
 }) {
   const t = useTranslations('admin');
   const [reason, setReason] = useState('');
@@ -327,12 +353,21 @@ function DecisionDialog({
           decision,
           confirmation: approving ? 'APPROVE' : 'REJECT',
           reason: trimmedReason,
+          expectedRevision: item.revision,
         }),
       });
       onOpenChange(false);
       setReason('');
       onChanged();
     } catch (submitError) {
+      if (submitError instanceof ApiError && submitError.code === 'RECRUITER_REQUEST_CHANGED') {
+        // Never retry with the newer revision: the admin has to read the new content first.
+        onStale(getUserFacingError(submitError, t('approveRequestError')));
+        onOpenChange(false);
+        setReason('');
+        onChanged();
+        return;
+      }
       setError(
         submitError instanceof Error
           ? submitError.message

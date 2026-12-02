@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { VerificationWatch } from '@hiresense/types';
@@ -55,7 +56,7 @@ export function LoginForm() {
   const [mode, setMode] = useState<AuthMode>(() => getDefaultMode(searchParams.get('mode')));
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const [registerConflict, setRegisterConflict] = useState(false);
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   const [registrationEmailSent, setRegistrationEmailSent] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -65,6 +66,7 @@ export function LoginForm() {
   const [devAccounts, setDevAccounts] = useState<DevAccount[]>([]);
   const [verificationWatch, setVerificationWatch] = useState<VerificationWatch | null>(null);
   const [verifiedNotice, setVerifiedNotice] = useState(false);
+  const resetNotice = searchParams.get('reset') === 'success';
 
   useEffect(() => {
     getDevAccounts().then(setDevAccounts);
@@ -83,6 +85,7 @@ export function LoginForm() {
     setPendingEmail(null);
     setVerificationWatch(null);
     setVerifiedNotice(false);
+    setRegisterConflict(false);
     const params = new URLSearchParams(searchParams.toString());
     if (next === 'register') params.set('mode', 'register');
     else params.delete('mode');
@@ -92,16 +95,13 @@ export function LoginForm() {
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (mode === 'register' && password !== confirmPassword) {
-      setError(t('passwordsDoNotMatch'));
-      return;
-    }
     setSubmitting(true);
     setVerifiedNotice(false);
     setError(null);
     try {
       if (mode === 'register') {
-        const result = await register(email, password);
+        setRegisterConflict(false);
+        const result = await register(email);
         setVerificationWatch(result.verificationWatch ?? null);
         setPendingEmail(result.email);
         setRegistrationEmailSent(result.emailSent);
@@ -109,20 +109,31 @@ export function LoginForm() {
       }
       redirectAfterAuth(await login(email, password));
     } catch (authError) {
-      if (
-        mode === 'login' &&
-        authError instanceof ApiError &&
-        authError.code === 'EMAIL_NOT_VERIFIED'
-      ) {
-        setVerificationWatch(authError.verificationWatch ?? null);
-        setPendingEmail(email.trim());
-        setRegistrationEmailSent(true);
-        setResent(false);
-        return;
+      if (mode === 'register' && authError instanceof ApiError && authError.status === 409) {
+        setRegisterConflict(true);
       }
       setError(getUserFacingError(authError, t('unableContinue')));
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function resendForExisting() {
+    const target = email.trim();
+    if (!target) return;
+    setResending(true);
+    setError(null);
+    try {
+      await resendEmailVerification(target);
+      setRegisterConflict(false);
+      setVerificationWatch(null);
+      setPendingEmail(target);
+      setRegistrationEmailSent(true);
+      setResent(true);
+    } catch (sendError) {
+      setError(getUserFacingError(sendError, t('unableResendVerification')));
+    } finally {
+      setResending(false);
     }
   }
 
@@ -149,7 +160,6 @@ export function LoginForm() {
     onVerified: () => {
       changeMode('login');
       setPassword('');
-      setConfirmPassword('');
       setVerifiedNotice(true);
     },
   });
@@ -268,31 +278,32 @@ export function LoginForm() {
                     onChange={(event) => setEmail(event.target.value)}
                   />
                 </Field>
-                <Field>
-                  <FieldLabel htmlFor="password">{t('password')}</FieldLabel>
-                  <Input
-                    id="password"
-                    type="password"
-                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                    minLength={mode === 'register' ? 12 : undefined}
-                    required
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                  />
-                </Field>
-                {mode === 'register' ? (
+                {mode === 'login' ? (
                   <Field>
-                    <FieldLabel htmlFor="confirm-password">{t('confirmPassword')}</FieldLabel>
+                    <FieldLabel htmlFor="password">{t('password')}</FieldLabel>
                     <Input
-                      id="confirm-password"
+                      id="password"
                       type="password"
-                      autoComplete="new-password"
-                      minLength={12}
+                      autoComplete="current-password"
                       required
-                      value={confirmPassword}
-                      onChange={(event) => setConfirmPassword(event.target.value)}
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
                     />
+                    <Link
+                      href="/forgot-password"
+                      className="self-end text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                    >
+                      {t('forgotPassword')}
+                    </Link>
                   </Field>
+                ) : (
+                  <p className="text-sm text-muted-foreground">{t('registerPasswordLater')}</p>
+                )}
+                {mode === 'login' && resetNotice ? (
+                  <Alert>
+                    <AlertTitle>{t('passwordResetTitle')}</AlertTitle>
+                    <AlertDescription>{t('passwordResetDescription')}</AlertDescription>
+                  </Alert>
                 ) : null}
                 {mode === 'login' && verifiedNotice ? (
                   <Alert>
@@ -307,6 +318,24 @@ export function LoginForm() {
                     </AlertTitle>
                     <AlertDescription>{error}</AlertDescription>
                   </Alert>
+                ) : null}
+                {mode === 'register' && registerConflict ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-auto min-h-8 w-full whitespace-normal py-2 text-center"
+                    onClick={resendForExisting}
+                    disabled={resending}
+                  >
+                    {resending ? (
+                      <>
+                        <Spinner />
+                        {t('sending')}
+                      </>
+                    ) : (
+                      t('resendForExisting')
+                    )}
+                  </Button>
                 ) : null}
                 <Field>
                   <Button type="submit" disabled={!mounted || submitting} className="w-full">
