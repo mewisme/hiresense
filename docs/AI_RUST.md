@@ -44,6 +44,16 @@ downloaded, never a whole repository.
 `/Zc:preprocessor` flag CUDA 13 needs, so `cargo` works from a plain shell. CUDA builds need the CUDA toolkit
 (`nvcc`); there is no Python, `uv` or PyTorch anywhere.
 
+## Docker
+
+`apps/ai-rust/Dockerfile` builds a CPU image (digest-pinned bases, PDFium pinned by tag and SHA-256, Tesseract `vie`/`eng`, non-root user):
+
+```sh
+docker build -f apps/ai-rust/Dockerfile -t hiresense-ai-rust .
+```
+
+The container reads `AI_*` variables (it listens on `0.0.0.0:8000`; models cache in `/models/huggingface`, mount a volume there). Compose does not use it yet: `compose.yaml` still builds `apps/ai`. There is no CUDA image.
+
 ## Design
 
 - **HTTP**: axum on tokio. Admission runs before any body is parsed: bearer check (constant time), declared and

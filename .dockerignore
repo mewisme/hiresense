@@ -17,3 +17,5 @@ tools/seed
 **/.env
 **/.env.*
 test-results
+apps/ai-rust/target
+apps/ai-rust/vendor
