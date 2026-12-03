@@ -1,3 +1,5 @@
+import { tuning } from './tuning';
+
 function parseBoolean(
   value: string | undefined,
   name: string,
@@ -205,7 +207,9 @@ export function resolveQueueConfig(env: NodeJS.ProcessEnv = process.env) {
       5_000,
       3_600_000,
     ),
-    workerConcurrency: Number(env.WORKER_QUEUE_CONCURRENCY ?? 2),
+    workerConcurrency: Number(
+      env.WORKER_QUEUE_CONCURRENCY ?? tuning.workerQueueConcurrency,
+    ),
     reconcileIntervalMs: Number(
       env.WORKER_QUEUE_RECONCILE_INTERVAL_MS ?? 30000,
     ),

@@ -1,3 +1,5 @@
+import { tuning } from './tuning';
+
 export interface ParsedDatabaseUrl {
   host?: string;
   port?: number;
@@ -70,7 +72,9 @@ export function createDatabaseConfig(
     worker: 'WORKER_DATABASE_POOL_MAX',
     ops: 'OPS_DATABASE_POOL_MAX',
   }[scope];
-  const maxConnections = Number(environment[poolKey] ?? 4);
+  const maxConnections = Number(
+    environment[poolKey] ?? tuning.databasePoolMax[scope],
+  );
   if (!Number.isSafeInteger(maxConnections) || maxConnections < 1) {
     throw new Error(`${poolKey} must be a positive integer`);
   }

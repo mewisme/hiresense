@@ -1,3 +1,5 @@
+import { tuning } from './tuning';
+
 export type AiRemoteProtocol = 'openai-compatible' | 'anthropic';
 export type AiBackendProvider = 'auto' | 'local' | AiRemoteProtocol;
 export type AiReasoningEffort =
@@ -317,7 +319,14 @@ export const aiConfig = () => {
         'max',
       ),
       budgetRatio: num(env, 'BACKEND_AI_LLM_API_BUDGET_RATIO', 0.5, 0.1, 1),
-      concurrency: num(env, 'BACKEND_AI_LLM_API_CONCURRENCY', 8, 1, 32, true),
+      concurrency: num(
+        env,
+        'BACKEND_AI_LLM_API_CONCURRENCY',
+        tuning.remoteLlmConcurrency,
+        1,
+        32,
+        true,
+      ),
       temperature: num(env, 'BACKEND_AI_LLM_API_TEMPERATURE', 0.1, 0, 2),
     },
     profileMaxNewTokens: num(
@@ -501,7 +510,7 @@ export const aiConfig = () => {
       staleRunAfterMs: num(
         env,
         'BACKEND_AI_STALE_RUN_AFTER_MS',
-        300000,
+        tuning.staleRunAfterMs,
         MIN_STALE_RUN_AFTER_MS,
         86_400_000,
         true,

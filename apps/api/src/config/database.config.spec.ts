@@ -162,7 +162,7 @@ describe('database config', () => {
       expect(
         createDatabaseConfig('worker', { API_DATABASE_POOL_MAX: '9' }).database
           .maxConnections,
-      ).toBe(4);
+      ).toBe(10);
       expect(
         createDatabaseConfig('ops', { WORKER_DATABASE_POOL_MAX: '9' }).database
           .maxConnections,

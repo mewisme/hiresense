@@ -46,7 +46,7 @@ describe('aiConfig', () => {
   it('bounds the stale-run window and the recommendation corpus size', () => {
     setEnv({});
     expect(aiConfig().ai).toMatchObject({
-      staleRunAfterMs: 300_000,
+      staleRunAfterMs: 420_000,
       recommendationCorpusMaxJobs: 2000,
     });
     setEnv({
