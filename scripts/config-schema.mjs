@@ -1,8 +1,8 @@
 /**
  * Shape of config.yml, the only configuration file. Every leaf is the environment variable it
  * feeds; keys are camelCase and groups are free-form. Adding a variable means adding exactly one
- * leaf here and the matching key to config.example.yml (a test
- * compares the tree with it).
+ * leaf here. config.example.yml lists only required or dev-specific keys and Compose passes every
+ * variable of a service through its env file, so neither needs a line for it.
  */
 export const configSchema = {
   compose: { profiles: 'COMPOSE_PROFILES' },
@@ -284,7 +284,6 @@ export const configSchema = {
       restoreDatabase: 'OPS_RESTORE_DATABASE',
       composeConfigFile: 'OPS_COMPOSE_CONFIG_FILE',
       composeProject: 'OPS_COMPOSE_PROJECT',
-      composeGpu: 'OPS_COMPOSE_GPU',
     },
     seed: { allowDemo: 'OPS_SEED_ALLOW_DEMO' },
   },
