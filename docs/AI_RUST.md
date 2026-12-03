@@ -46,7 +46,7 @@ downloaded, never a whole repository.
 
 ## Docker and Compose
 
-`apps/ai-rust/Dockerfile` has two targets with digest-pinned bases, PDFium pinned by tag and SHA-256, Tesseract `vie`/`eng` and a non-root user: `runner-cpu` (default) and `runner-cuda` (`nvidia/cuda` CUDA 13.0 runtime). `compose.yaml` builds the `ai` service from `runner-cpu` (image `hiresense-ai-rust:local`); `compose.gpu.yaml` switches it to `runner-cuda` (`hiresense-ai-rust:cuda-local`, `gpus: all`). The Python service is no longer built by Compose; `apps/ai` remains for host development (`pnpm dev:ai`).
+`apps/ai-rust/Dockerfile` has two targets with digest-pinned bases, PDFium pinned by tag and SHA-256, Tesseract `vie`/`eng` and a non-root user: `runner-cpu` (default) and `runner-cuda` (`nvidia/cuda` CUDA 13.0 runtime). `compose.example.yml` builds the `ai` service from `runner-cuda` (image `hiresense-ai-rust:cuda-local`, `gpus: all`); for a CPU-only host set the target to `runner-cpu`, the image to `hiresense-ai-rust:local` and remove `gpus` in your `compose.yml`. The Python service is no longer built by Compose; `apps/ai` remains for host development (`pnpm dev:ai`).
 
 ```sh
 docker build -f apps/ai-rust/Dockerfile -t hiresense-ai-rust .

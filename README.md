@@ -47,7 +47,7 @@ All project documentation is centralized under [`docs/`](./docs/README.md):
 - [Authorization](./docs/AUTHORIZATION.md) — RBAC hierarchy, company membership matrix, workspace and ownership rules
 - [Security & Privacy](./docs/SECURITY_AND_PRIVACY.md) — cookies/CSRF, upload checks, PII projection, redaction, image pins, security CI
 - [Frontend & UI](./docs/FRONTEND.md) — Next.js routes, `WorkspaceGate`, i18n, UI/ReUI, filters, score UX, PWA/Push
-- [Operations](./docs/OPERATIONS.md) — Docker Compose (`prod`, `gpu`, `external-data`, `observability`), host prod, backup/restore, triage
+- [Operations](./docs/OPERATIONS.md) — Docker Compose (`compose.example.yml`: `dev`, `prod`, `web`, `observability`), host prod, backup/restore, triage
 - [Testing & QA](./docs/TESTING.md) — Jest unit/E2E, AI `unittest`, Web Playwright suites, and CI workflows
 
 ## License

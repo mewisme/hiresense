@@ -56,7 +56,7 @@ All sensitive `ADMIN` mutations require explicit confirmation + reason (3–500 
   - `strictDepBuilds: true` with explicit `allowBuilds` allowlist (`@swc/core`, `@prisma/engines`, `argon2`, `esbuild`, `prisma`, `unrs-resolver`).
   - Active audit exception: `GHSA-ggr8-5vv4-36mx` (`deepmerge-ts` transitive under Prisma 7).
   - Security overrides pin patched transitive versions (`multer@2.5.0`, `mysql2@3.24.4`, `fast-uri@3.1.7`, `zod@4.6.6`, `js-yaml`, `sharp`, `undici`, etc.).
-- **Container Base Image Pinning**: `apps/{api,web,ai}/Dockerfile` and `compose.yaml` (`postgres`, `valkey`) pin external images by `@sha256` digest (`compose.observability.yaml` pins `prom/prometheus` and `grafana/grafana` the same way and requires `GF_SECURITY_ADMIN_PASSWORD`) (Node 24 Bookworm Slim, Python 3.14 Slim, uv 0.12.7, pgvector PG 18 Trixie, Valkey 9.1.2 Alpine), validated by `pnpm ops:validate:image-pins`.
+- **Container Base Image Pinning**: `apps/{api,web,ai}/Dockerfile` and `compose.example.yml` (`postgres`, `valkey`, `cliproxy`, `prometheus`, `grafana`) pin external images by `@sha256` digest (the `grafana` container refuses to start without `GF_SECURITY_ADMIN_PASSWORD`) (Node 24 Bookworm Slim, Python 3.14 Slim, uv 0.12.7, pgvector PG 18 Trixie, Valkey 9.1.2 Alpine), validated by `pnpm ops:validate:image-pins`.
   - _Note_: Optional observability images are not part of the Trivy scan matrix.
 - **CI Security Workflow (`.github/workflows/security.yml`)**: Runs on PR, push to `main`, weekly Monday schedule, and `workflow_dispatch` with `permissions: contents: read` and SHA-pinned Actions:
   1. `dependency-audit`: `ops:validate:image-pins`, `ops:validate:compose`, `security:audit:node`, `security:audit:ai`.

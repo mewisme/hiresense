@@ -15,7 +15,7 @@ Root scripts run through `scripts/run-scoped-env.mjs <scope>`, which loads confi
 1. Copy `config.example.yml` to `config.yml` (for a deployment apply the `# prod:` values noted beside each key) (gitignored; use `--config <path>` to point the launcher at another file). Keys are camelCase groups; the comments name the environment variable each key feeds.
 2. Populate distinct strong secrets (≥32 UTF-8 bytes) for `api.auth.jwt.accessSecret` and `api.auth.jwt.refreshSecret` (and `serviceAuth.apiKey`; the AI service fails closed without it unless `serviceAuth.allowUnauthenticated: true` is set for local development).
 3. Resolution order per variable: **`config.yml` > inherited `process.env`**. A missing file is fine for CI and containers, whose Compose `environment` already carries the values. A key set to `null` (or missing) leaves the variable unset; `''` sets it empty.
-4. `scripts/config-schema.mjs` defines the exact camelCase YAML schema mapped to every environment variable. `pnpm test:env` checks that both templates only use schema keys and that `config.example.yml` covers the schema. Unknown YAML keys fail fast.
+4. `scripts/config-schema.mjs` defines the exact camelCase YAML schema mapped to every environment variable. `config.example.yml` lists only required and dev-specific keys (omitted keys use the service defaults), and `pnpm test:env` checks that it only uses schema keys. Unknown YAML keys fail fast. Compose comes from `compose.yml`, your gitignored copy of `compose.example.yml` (`cp compose.example.yml compose.yml`).
 
 ### Scopes
 
