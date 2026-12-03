@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { configToEnvironment } from './config-schema.mjs';
@@ -172,4 +172,47 @@ export function loadScopedEnvironment(
       ? {}
       : configToEnvironment(parseYaml(configText, { schema: 'core' }) ?? {});
   return buildScopedEnvironment(scope, inherited, local);
+}
+
+// Compose services read one env file each (compose.example.yml `env_file`), so a new setting needs
+// no line in the Compose file. Each file holds only what that service may read.
+const serviceEnvironments = {
+  api: { prefixes: ['API_', 'BACKEND_'], names: ['AI_SERVICE_API_KEY'] },
+  worker: { prefixes: ['WORKER_', 'BACKEND_'], names: ['AI_SERVICE_API_KEY'] },
+  ai: { prefixes: ['AI_'], names: [] },
+};
+
+export const serviceEnvironmentDirectoryVariable = 'HIRESENSE_SERVICE_ENV_DIR';
+
+/** Split the compose-scope environment into the per-service variable sets. */
+export function buildServiceEnvironments(composeEnvironment) {
+  return Object.fromEntries(
+    Object.entries(serviceEnvironments).map(([service, { prefixes, names }]) => [
+      service,
+      Object.fromEntries(
+        Object.entries(composeEnvironment).filter(
+          ([name]) => names.includes(name) || prefixes.some((prefix) => name.startsWith(prefix)),
+        ),
+      ),
+    ]),
+  );
+}
+
+// Double quotes keep every value literal for Compose: no interpolation, comment or newline surprises.
+const quoteEnvValue = (value) =>
+  `"${value
+    .replaceAll('\\', '\\\\')
+    .replaceAll('"', '\\"')
+    .replaceAll('$', '\\$')
+    .replaceAll('\n', '\\n')
+    .replaceAll('\r', '\\r')}"`;
+
+/** Write `<service>.env` files (owner-only) into `directory`. */
+export function writeServiceEnvFiles(directory, composeEnvironment) {
+  for (const [service, variables] of Object.entries(buildServiceEnvironments(composeEnvironment))) {
+    const lines = Object.entries(variables).map(
+      ([name, value]) => `${name}=${quoteEnvValue(value)}`,
+    );
+    writeFileSync(join(directory, `${service}.env`), `${lines.join('\n')}\n`, { mode: 0o600 });
+  }
 }

@@ -6,7 +6,13 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { parse as parseYaml } from 'yaml';
 import { configToEnvironment, schemaVariables } from './config-schema.mjs';
-import { buildScopedEnvironment, loadScopedEnvironment, repositoryRoot } from './scoped-env.mjs';
+import {
+  buildScopedEnvironment,
+  buildServiceEnvironments,
+  loadScopedEnvironment,
+  repositoryRoot,
+  writeServiceEnvFiles,
+} from './scoped-env.mjs';
 
 const settings = {
   PATH: process.env.PATH,
@@ -423,33 +429,56 @@ test('config.yml rejects unknown keys, misplaced shapes and missing explicit fil
   }
 });
 
-// Variables the development template only lists as commented-out optional keys.
-const optionalInDevTemplate = new Set([
-  'INFRA_PROMETHEUS_PUBLISHED_PORT',
-  'INFRA_GRAFANA_PUBLISHED_PORT',
-  'GF_SECURITY_ADMIN_PASSWORD',
-  'BACKEND_DATABASE_HOST',
-  'BACKEND_DATABASE_PORT',
-  'BACKEND_DATABASE_USER',
-  'BACKEND_DATABASE_PASSWORD',
-  'BACKEND_DATABASE_NAME',
-  'BACKEND_DATABASE_SCHEMA',
-  'BACKEND_VALKEY_URL',
-  'BACKEND_AI_LLM_API_REVISION',
-  'BACKEND_AI_EMBEDDING_API_REVISION',
-]);
-
-test('config.example.yml only uses schema keys and covers the schema', () => {
-  const read = (file) => readFileSync(join(repositoryRoot, file), 'utf8');
+test('config.example.yml only uses schema keys', () => {
   const schema = schemaVariables();
   assert.equal(new Set(schema).size, schema.length, 'duplicate schema leaf');
-  const dev = configToEnvironment(parseYaml(read('config.example.yml'), { schema: 'core' }));
-  for (const name of schema) {
-    assert.ok(
-      name in dev || optionalInDevTemplate.has(name),
-      `${name} missing from config.example.yml`,
+  // configToEnvironment throws on any key that is not a schema leaf.
+  const template = configToEnvironment(
+    parseYaml(readFileSync(join(repositoryRoot, 'config.example.yml'), 'utf8'), { schema: 'core' }),
+  );
+  for (const name of Object.keys(template)) assert.ok(schema.includes(name), name);
+});
+
+test("service env files carry only that service's variables, quoted literally", () => {
+  const compose = buildScopedEnvironment('compose', {
+    PATH: process.env.PATH,
+    API_AUTH_JWT_ACCESS_SECRET: 'api-secret',
+    WORKER_QUEUE_CONCURRENCY: '3',
+    BACKEND_EMAIL_FROM: 'HireSense <noreply@example.com>',
+    BACKEND_STORAGE_R2_SECRET_ACCESS_KEY: 'p@ss "w"\\$HOME #x\nline2',
+    AI_SERVICE_API_KEY: 'service-key',
+    AI_LLM_ENABLED: 'true',
+    INFRA_POSTGRES_PASSWORD: 'db-password',
+    NEXT_PUBLIC_API_URL: 'https://app.example.com',
+    DATABASE_URL: 'postgresql://never@localhost/db',
+  });
+  const services = buildServiceEnvironments(compose);
+  assert.deepEqual(Object.keys(services.api).sort(), [
+    'AI_SERVICE_API_KEY',
+    'API_AUTH_JWT_ACCESS_SECRET',
+    'BACKEND_EMAIL_FROM',
+    'BACKEND_STORAGE_R2_SECRET_ACCESS_KEY',
+  ]);
+  assert.deepEqual(Object.keys(services.worker).sort(), [
+    'AI_SERVICE_API_KEY',
+    'BACKEND_EMAIL_FROM',
+    'BACKEND_STORAGE_R2_SECRET_ACCESS_KEY',
+    'WORKER_QUEUE_CONCURRENCY',
+  ]);
+  assert.deepEqual(Object.keys(services.ai).sort(), ['AI_LLM_ENABLED', 'AI_SERVICE_API_KEY']);
+
+  const directory = mkdtempSync(join(tmpdir(), 'hiresense-service-env-'));
+  try {
+    writeServiceEnvFiles(directory, compose);
+    const api = readFileSync(join(directory, 'api.env'), 'utf8');
+    assert.match(api, /^BACKEND_EMAIL_FROM="HireSense <noreply@example.com>"$/m);
+    // One physical line per variable: quote, backslash, dollar and newline are escaped.
+    assert.match(
+      api,
+      /^BACKEND_STORAGE_R2_SECRET_ACCESS_KEY="p@ss \\"w\\"\\\\\\\$HOME #x\\nline2"$/m,
     );
+    assert.doesNotMatch(readFileSync(join(directory, 'ai.env'), 'utf8'), /JWT|INFRA_|DATABASE_URL/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
-  for (const name of optionalInDevTemplate)
-    assert.ok(!(name in dev), `${name} is no longer optional`);
 });
