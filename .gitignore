@@ -23,6 +23,7 @@ Thumbs.db
 # pre-commit
 .pre-commit-cache/
 .local/
+/.datn/
 .cache/
 .playwright/
 test-results/
