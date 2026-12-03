@@ -32,6 +32,8 @@ apps/api/src/generated/
 config.yml
 config.*.yml
 !config.example.yml
+# Local copy of the tracked compose.example.yml
+compose.yml
 .react-email
 
 # Local real-data experiments and generated seed datasets

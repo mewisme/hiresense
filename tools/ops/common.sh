@@ -35,11 +35,11 @@ require_sha256_tool() {
     || fail "sha256sum or shasum is required; refusing to run without a checksum tool"
 }
 
-# Local mode always uses one explicit Compose selection: the config.yml that was used to deploy,
-# an optional project name and the optional GPU overlay. Nothing is taken from an ambient
+# Local mode always uses one explicit Compose selection: the config.yml that was used to deploy
+# and an optional project name, against the repository's compose.yml. Nothing is taken from an ambient
 # environment file: every Compose call runs through the scoped launcher, which feeds the
 # Compose interpolation variables from that config.yml.
-#   OPS_COMPOSE_CONFIG_FILE (required)  OPS_COMPOSE_PROJECT (optional)  OPS_COMPOSE_GPU=true|false
+#   OPS_COMPOSE_CONFIG_FILE (required)  OPS_COMPOSE_PROJECT (optional)
 COMPOSE_ARGS=()
 COMPOSE_CONFIG_ABS=""
 select_compose() {
@@ -51,12 +51,7 @@ select_compose() {
   if [[ -n "${OPS_COMPOSE_PROJECT:-}" ]]; then
     COMPOSE_ARGS+=(-p "$OPS_COMPOSE_PROJECT")
   fi
-  COMPOSE_ARGS+=(--project-directory "$REPO_ROOT" --profile prod -f "$REPO_ROOT/compose.yaml")
-  case "${OPS_COMPOSE_GPU:-false}" in
-    true) COMPOSE_ARGS+=(-f "$REPO_ROOT/compose.gpu.yaml") ;;
-    false | "") ;;
-    *) fail "invalid OPS_COMPOSE_GPU value '$OPS_COMPOSE_GPU' (expected 'true' or 'false')" 2 ;;
-  esac
+  COMPOSE_ARGS+=(--project-directory "$REPO_ROOT" --profile prod -f "$REPO_ROOT/compose.yml")
 }
 
 compose() {

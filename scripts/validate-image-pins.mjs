@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { renderCompose } from './render-compose.mjs';
 
 const DIGEST_PATTERN = /@sha256:[a-f0-9]{64}$/;
 const dockerfiles = [
@@ -11,11 +11,16 @@ const dockerfiles = [
 
 for (const file of dockerfiles) validateDockerfile(file);
 
-const compose = JSON.parse(
-  execFileSync('docker', ['compose', '--profile', 'prod', 'config', '--format', 'json'], {
-    encoding: 'utf8',
-  }),
-);
+// Placeholders suffice to render images; real values (CI sets some) win.
+const environment = {
+  ...process.env,
+  BACKEND_EMAIL_FROM: process.env.BACKEND_EMAIL_FROM || 'HireSense <noreply@hiresense.example>',
+  BACKEND_EMAIL_WEB_PUBLIC_URL:
+    process.env.BACKEND_EMAIL_WEB_PUBLIC_URL || 'https://hiresense.example',
+  GF_SECURITY_ADMIN_PASSWORD: process.env.GF_SECURITY_ADMIN_PASSWORD || 'validation-only',
+  AI_SERVICE_API_KEY: process.env.AI_SERVICE_API_KEY || 'validation-only',
+};
+const compose = renderCompose(['prod'], environment);
 
 for (const serviceName of ['postgres', 'valkey']) {
   const image = compose.services?.[serviceName]?.image;
@@ -24,34 +29,7 @@ for (const serviceName of ['postgres', 'valkey']) {
   }
 }
 
-// The observability overlay needs its own required inputs; placeholders suffice to render images.
-const observability = JSON.parse(
-  execFileSync(
-    'docker',
-    [
-      'compose',
-      '-f',
-      'compose.yaml',
-      '-f',
-      'compose.observability.yaml',
-      '--profile',
-      'prod',
-      '--profile',
-      'observability',
-      'config',
-      '--format',
-      'json',
-    ],
-    {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        GF_SECURITY_ADMIN_PASSWORD: process.env.GF_SECURITY_ADMIN_PASSWORD || 'validation-only',
-        AI_SERVICE_API_KEY: process.env.AI_SERVICE_API_KEY || 'validation-only',
-      },
-    },
-  ),
-);
+const observability = renderCompose(['prod', 'observability'], environment);
 for (const serviceName of ['prometheus', 'grafana']) {
   const image = observability.services?.[serviceName]?.image;
   if (typeof image !== 'string' || !DIGEST_PATTERN.test(image)) {

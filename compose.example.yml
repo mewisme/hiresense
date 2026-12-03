@@ -1,0 +1,335 @@
+name: hiresense
+
+# Template for compose.yml (gitignored, your local copy): `cp compose.example.yml compose.yml`.
+# Compose cannot read config.yml itself, so always run it through the launcher. The launcher
+# interpolates ${VAR} from config.yml and writes one env file per service (api, worker, ai) into a
+# temporary directory (HIRESENSE_SERVICE_ENV_DIR) holding every config.yml variable that service
+# may read, so a new setting never needs a line here. Defaults live in the services' own code.
+#   node scripts/run-scoped-env.mjs compose [--config <file>] -- docker compose <args>
+# The pnpm scripts already do this.
+#
+# Profiles
+#   dev           postgres + valkey + cliproxy (run web/api/worker/ai on the host for hot reload)
+#   prod          dev + ai (CUDA by default) + migrate + api + worker
+#   web           the web app (add to prod)
+#   observability prometheus + grafana (add to prod; needs infra.grafana.adminPassword)
+# CPU-only AI host: set ai.build.target to runner-cpu, image to hiresense-ai-rust:local and delete `gpus`.
+# External PostgreSQL/Valkey: delete those services and their depends_on entries, then set
+# backend.database.* / backend.valkey.* (or database.url) in config.yml.
+#
+# Dev:  pnpm compose:dev        Prod: pnpm compose:prod
+
+# The password is its own variable (never interpolated into a URI); the backend encodes it once.
+x-database-environment: &database-environment
+  BACKEND_DATABASE_HOST: postgres
+  BACKEND_DATABASE_PORT: 5432
+  BACKEND_DATABASE_USER: ${INFRA_POSTGRES_USER:-postgres}
+  BACKEND_DATABASE_PASSWORD: ${INFRA_POSTGRES_PASSWORD:-}
+  BACKEND_DATABASE_NAME: ${INFRA_POSTGRES_DB:-hiresense}
+  BACKEND_DATABASE_SCHEMA: public
+
+# Settings pinned to the container network or required in production; everything else comes from
+# the service env file.
+x-backend-environment: &backend-environment
+  <<: *database-environment
+  NODE_ENV: production
+  BACKEND_AI_BASE_URL: http://ai:8000
+  BACKEND_VALKEY_HOST: valkey
+  BACKEND_VALKEY_PORT: 6379
+  BACKEND_AI_LLM_API_TEMPERATURE: ${BACKEND_AI_LLM_API_TEMPERATURE:-0.0}
+  BACKEND_EMAIL_WEB_PUBLIC_URL: ${BACKEND_EMAIL_WEB_PUBLIC_URL:?backend.email.webPublicUrl is required}
+  BACKEND_EMAIL_FROM: ${BACKEND_EMAIL_FROM:?backend.email.from is required}
+
+services:
+  postgres:
+    profiles: [dev, prod]
+    image: pgvector/pgvector:pg18-trixie@sha256:78bf48b801e792f99e3ac62b5036fd3876e9be48afda16c1e331af1c75ceb2ff
+    container_name: hiresense-postgres
+    environment:
+      POSTGRES_DB: ${INFRA_POSTGRES_DB:-hiresense}
+      POSTGRES_USER: ${INFRA_POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${INFRA_POSTGRES_PASSWORD:-}
+    ports:
+      - '127.0.0.1:${INFRA_POSTGRES_PUBLISHED_PORT:-5432}:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test:
+        ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER:-postgres}" -d "$${POSTGRES_DB:-hiresense}"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  valkey:
+    profiles: [dev, prod]
+    image: valkey/valkey:9.1.2-alpine@sha256:a0dbf4c1d5708782907c10e2c72deff317518518b5288a58416981d9db95d30b
+    container_name: hiresense-valkey
+    command:
+      [
+        'valkey-server',
+        '--appendonly',
+        'yes',
+        '--appendfsync',
+        'everysec',
+        '--maxmemory-policy',
+        'noeviction',
+      ]
+    ports:
+      - '127.0.0.1:${INFRA_VALKEY_PUBLISHED_PORT:-6379}:6379'
+    volumes:
+      - valkey_data:/data
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # OpenAI-compatible gateway over Codex OAuth (CLIProxyAPI), reachable by api/worker as
+  # http://cliproxy:8317/v1. Codex login uses the device-code flow (`pnpm cliproxy:login`).
+  cliproxy:
+    profiles: [dev, prod]
+    image: eceasy/cli-proxy-api:v8.1.12@sha256:10faff67f15cc75e31e1720254789dc165ab4b933b51de5cfd43d1212ae14a83
+    container_name: hiresense-cliproxy
+    environment:
+      CLIPROXY_API_KEY: ${INFRA_CLIPROXY_API_KEY:-}
+    entrypoint: ['/bin/bash', '-c']
+    command:
+      - |
+        set -eu
+        case "$${CLIPROXY_API_KEY:-}" in
+          ''|*[!A-Za-z0-9_-]*) echo 'INFRA_CLIPROXY_API_KEY must be set and use only A-Z a-z 0-9 _ -' >&2; exit 1 ;;
+        esac
+        sed "s|__CLIPROXY_API_KEY__|$$CLIPROXY_API_KEY|" /templates/config.template.yaml > /CLIProxyAPI/config.yaml
+        exec /CLIProxyAPI/CLIProxyAPI --config /CLIProxyAPI/config.yaml
+    ports:
+      - '127.0.0.1:${INFRA_CLIPROXY_PUBLISHED_PORT:-8317}:8317'
+    volumes:
+      - ./deploy/cliproxyapi/config.template.yaml:/templates/config.template.yaml:ro
+      - cliproxy_auth:/root/.cli-proxy-api
+    healthcheck:
+      test: ['CMD', 'bash', '-c', 'exec 3<>/dev/tcp/127.0.0.1/8317']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  ai:
+    profiles: [prod]
+    build:
+      context: .
+      dockerfile: apps/ai-rust/Dockerfile
+      target: runner-cuda
+      args:
+        CUDA_COMPUTE_CAP: ${INFRA_AI_CUDA_COMPUTE_CAP:-80}
+    image: hiresense-ai-rust:cuda-local
+    gpus: all
+    env_file:
+      - ${HIRESENSE_SERVICE_ENV_DIR:?run Compose through scripts/run-scoped-env.mjs compose}/ai.env
+    environment:
+      NODE_ENV: production
+      API_DISABLE_DEV_ENDPOINTS: ${API_DISABLE_DEV_ENDPOINTS:-true}
+      AI_ALLOW_UNAUTHENTICATED: ${AI_ALLOW_UNAUTHENTICATED:-false}
+      # Container layout, never taken from the host-oriented values in config.yml.
+      AI_HOST: 0.0.0.0
+      AI_PORT: 8000
+      AI_MODEL_CACHE_DIR: /models/huggingface
+      AI_EMBEDDING_MODEL_CACHE_DIR: /models/huggingface
+      AI_PDFIUM_LIBRARY_PATH: /opt/pdfium/lib
+      HF_HOME: /models/huggingface
+      # Production defaults that differ from the dev-oriented ones in the service itself.
+      AI_EMBEDDING_ENABLED: ${AI_EMBEDDING_ENABLED:-true}
+      AI_EMBEDDING_EAGER_LOAD: ${AI_EMBEDDING_EAGER_LOAD:-true}
+      AI_EMBEDDING_DTYPE: ${AI_EMBEDDING_DTYPE:-float16}
+      AI_EMBEDDING_REVISION: ${AI_EMBEDDING_REVISION:-e1f456861c4ba62db1cf7fc31093d04e66b5040f}
+      AI_LLM_REVISION: ${AI_LLM_REVISION:-main}
+      AI_EMBEDDING_TRUST_REMOTE_CODE: ${AI_EMBEDDING_TRUST_REMOTE_CODE:-false}
+      AI_LLM_EAGER_LOAD: ${AI_LLM_EAGER_LOAD:-true}
+      AI_LLM_DEFAULT_MAX_NEW_TOKENS: ${AI_LLM_DEFAULT_MAX_NEW_TOKENS:-2048}
+      AI_LLM_DEFAULT_TEMPERATURE: ${AI_LLM_DEFAULT_TEMPERATURE:-0.0}
+      AI_LLM_DEFAULT_TIMEOUT_SECONDS: ${AI_LLM_DEFAULT_TIMEOUT_SECONDS:-60}
+      AI_OCR_EAGER_LOAD: ${AI_OCR_EAGER_LOAD:-true}
+      AI_OCR_TIMEOUT_SECONDS: ${AI_OCR_TIMEOUT_SECONDS:-60}
+    volumes:
+      - ai_model_cache:/models
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'curl -fsS -H "Authorization: Bearer $$AI_SERVICE_API_KEY" "http://127.0.0.1:8000/ready?capabilities=pdf" >/dev/null',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: ${INFRA_AI_HEALTH_START_PERIOD:-5m}
+    restart: unless-stopped
+
+  migrate:
+    profiles: [prod]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: migration
+    image: hiresense-api-migrate:local
+    environment:
+      <<: *database-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
+  api:
+    profiles: [prod]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: hiresense-api:local
+    env_file:
+      - ${HIRESENSE_SERVICE_ENV_DIR:?run Compose through scripts/run-scoped-env.mjs compose}/api.env
+    environment:
+      <<: *backend-environment
+      API_PORT: 4000
+      API_DISABLE_DEV_ENDPOINTS: ${API_DISABLE_DEV_ENDPOINTS:-true}
+    ports:
+      - '127.0.0.1:${INFRA_API_PUBLISHED_PORT:-4000}:4000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ai:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4000/api/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  worker:
+    profiles: [prod]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: hiresense-api:local
+    command: ['node', 'dist/worker.js']
+    env_file:
+      - ${HIRESENSE_SERVICE_ENV_DIR:?run Compose through scripts/run-scoped-env.mjs compose}/worker.env
+    environment:
+      <<: *backend-environment
+      WORKER_PORT: 4100
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ai:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4100/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  web:
+    profiles: [web]
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        WEB_API_INTERNAL_URL: ${WEB_API_INTERNAL_URL:-http://api:4000}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+        NEXT_PUBLIC_REALTIME_URL: ${NEXT_PUBLIC_REALTIME_URL:-}
+    image: hiresense-web:local
+    environment:
+      NODE_ENV: production
+      WEB_PORT: 3000
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+      WEB_API_INTERNAL_URL: http://api:4000
+    ports:
+      - '${INFRA_WEB_PUBLISHED_PORT:-3000}:3000'
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v2.54.1@sha256:f6639335d34a77d9d9db382b92eeb7fc00934be8eae81dbc03b31cfe90411a94
+    container_name: hiresense-prometheus
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    secrets:
+      - ai_service_api_key
+    ports:
+      - '127.0.0.1:${INFRA_PROMETHEUS_PUBLISHED_PORT:-9090}:9090'
+    restart: unless-stopped
+
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:11.2.0@sha256:408afb9726de5122b00a2576763a8a57a3c86d5b0eff5305bc994ceb3eb96c3f
+    container_name: hiresense-grafana
+    # Never fall back to Grafana's built-in admin/admin.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        [ -n "$$GF_SECURITY_ADMIN_PASSWORD" ] || { echo 'infra.grafana.adminPassword is required' >&2; exit 1; }
+        exec /run.sh
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-}
+    volumes:
+      - ./deploy/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./deploy/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./deploy/grafana/hiresense-dashboard.json:/var/lib/grafana/dashboards/hiresense-dashboard.json:ro
+    ports:
+      - '127.0.0.1:${INFRA_GRAFANA_PUBLISHED_PORT:-3001}:3000'
+    restart: unless-stopped
+
+secrets:
+  ai_service_api_key:
+    environment: AI_SERVICE_API_KEY
+
+volumes:
+  postgres_data:
+  valkey_data:
+  cliproxy_auth:
+  ai_model_cache:

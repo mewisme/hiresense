@@ -151,8 +151,6 @@ test('local mode requires the explicit Compose env file and Docker', { skip }, (
     );
     assert.equal(absent.status, 1);
     assert.match(absent.stderr, /does not exist/);
-    const badGpu = backup(sandbox, localEnv(sandbox, { OPS_COMPOSE_GPU: 'yes' }));
-    assert.equal(badGpu.status, 2);
     assert.equal(sandbox.calls(), '');
   });
   withSandbox({ withFakes: ['pg_dump'] }, (sandbox) => {
@@ -165,13 +163,10 @@ test('local mode requires the explicit Compose env file and Docker', { skip }, (
 
 test('local success dumps through the selected Compose postgres only', { skip }, () =>
   withSandbox({ withFakes: FAKES }, (sandbox) => {
-    const result = backup(
-      sandbox,
-      localEnv(sandbox, { OPS_COMPOSE_PROJECT: 'hs-prod', OPS_COMPOSE_GPU: 'true' }),
-    );
+    const result = backup(sandbox, localEnv(sandbox, { OPS_COMPOSE_PROJECT: 'hs-prod' }));
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Backup completed successfully/);
-    const selection = `compose -p hs-prod --project-directory ${repoNative} --profile prod -f ${repoNative}/compose\\.yaml -f ${repoNative}/compose\\.gpu\\.yaml`;
+    const selection = `compose -p hs-prod --project-directory ${repoNative} --profile prod -f ${repoNative}/compose\\.yml`;
     const calls = sandbox.calls();
     assert.match(
       calls,
@@ -194,12 +189,12 @@ test('local success dumps through the selected Compose postgres only', { skip },
   }),
 );
 
-test('local mode without GPU or project uses only the base file', { skip }, () =>
+test('local mode without a project name passes no -p', { skip }, () =>
   withSandbox({ withFakes: FAKES }, (sandbox) => {
     const result = backup(sandbox, localEnv(sandbox, { PGUSER: 'u', PGDATABASE: 'd' }));
     assert.equal(result.status, 0, result.stderr);
     const calls = sandbox.calls();
-    assert.doesNotMatch(calls, /compose\.gpu\.yaml| -p /);
+    assert.doesNotMatch(calls, / -p /);
     assert.doesNotMatch(calls, /printenv/);
     assert.match(calls, /exec -T postgres pg_dump -U u -d d -Fc/);
   }),

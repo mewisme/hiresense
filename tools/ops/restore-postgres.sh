@@ -15,8 +15,7 @@
 #
 # OPS_BACKUP_SOURCE (same contract as backup-postgres.sh):
 #   local    (default) the Compose postgres and migrate services selected by
-#            OPS_COMPOSE_CONFIG_FILE (required), optional OPS_COMPOSE_PROJECT and
-#            OPS_COMPOSE_GPU=true.
+#            OPS_COMPOSE_CONFIG_FILE (required), optional OPS_COMPOSE_PROJECT.
 #   external host psql/pg_restore/createdb clients against explicit
 #            PGHOST/PGPORT/PGUSER/PGDATABASE (PGPASSWORD/PGSSLMODE/PGSSLROOTCERT/
 #            PGSSLCERT/PGSSLKEY are honoured, also for the migration). Never falls back to Docker.

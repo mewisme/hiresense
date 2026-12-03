@@ -1,5 +1,5 @@
 # CLIProxyAPI (https://github.com/router-for-me/CLIProxyAPI) config template.
-# compose.yaml renders this file into /CLIProxyAPI/config.yaml at container start, replacing
+# compose.yml (from compose.example.yml) renders this file into /CLIProxyAPI/config.yaml at container start, replacing
 # __CLIPROXY_API_KEY__ with INFRA_CLIPROXY_API_KEY. Codex OAuth tokens live in the
 # `cliproxy_auth` volume (log in with `pnpm cliproxy:login`), never in this file.
 config-version: 8

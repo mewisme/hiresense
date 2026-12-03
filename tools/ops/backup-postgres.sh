@@ -7,7 +7,7 @@
 # OPS_BACKUP_DIR   required, absolute, must resolve to a directory outside this checkout.
 # OPS_BACKUP_SOURCE
 #   local    (default) the Compose postgres service selected by OPS_COMPOSE_CONFIG_FILE
-#            (required), optional OPS_COMPOSE_PROJECT and OPS_COMPOSE_GPU=true.
+#            (required), optional OPS_COMPOSE_PROJECT.
 #   external host pg_dump against explicit PGHOST/PGPORT/PGUSER/PGDATABASE; never falls
 #            back to Docker.
 #

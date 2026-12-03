@@ -296,13 +296,10 @@ test(
 
 test('local success uses the explicit Compose selection and the new database', { skip }, () =>
   withSandbox({ withFakes: FAKES }, (sandbox) => {
-    const result = restore(
-      sandbox,
-      localEnv(sandbox, { OPS_COMPOSE_PROJECT: 'hs-prod', OPS_COMPOSE_GPU: 'true' }),
-    );
+    const result = restore(sandbox, localEnv(sandbox, { OPS_COMPOSE_PROJECT: 'hs-prod' }));
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Restore completed successfully/);
-    const selection = `compose -p hs-prod --project-directory ${repoNative} --profile prod -f ${repoNative}/compose\\.yaml -f ${repoNative}/compose\\.gpu\\.yaml`;
+    const selection = `compose -p hs-prod --project-directory ${repoNative} --profile prod -f ${repoNative}/compose\\.yml`;
     const calls = sandbox.calls();
     assertNeverDrops(calls);
     assert.match(
@@ -346,6 +343,5 @@ test('local mode never touches the source database name', { skip }, () =>
     const calls = sandbox.calls();
     assert.doesNotMatch(calls, /-d prod_db/);
     assert.doesNotMatch(calls, /printenv/);
-    assert.doesNotMatch(calls, /compose\.gpu\.yaml/);
   }),
 );
