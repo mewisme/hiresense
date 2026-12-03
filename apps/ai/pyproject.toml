@@ -55,4 +55,4 @@ explicit = true
 
 [dependency-groups]
 # Test tooling only: builds the synthetic PDF fixtures. The service itself uses PyMuPDF.
-dev = ["pypdf>=6.14.2,<7"]
+dev = ["pypdf>=6.21.4,<7"]
