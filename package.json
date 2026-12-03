@@ -22,6 +22,7 @@
     "start:ai-rust": "node scripts/run-scoped-env.mjs ai --production -- pnpm --filter @hiresense/ai-rust rust:start",
     "dev": "concurrently -k -n web,api,worker,ai \"pnpm dev:web\" \"pnpm dev:api\" \"pnpm dev:worker\" \"pnpm dev:ai\"",
     "dev:all": "pnpm compose:dev && pnpm dev",
+    "cliproxy:login": "docker exec -it hiresense-cliproxy /CLIProxyAPI/CLIProxyAPI --config /CLIProxyAPI/config.yaml --codex-device-login",
     "dev:web": "node scripts/run-scoped-env.mjs web -- pnpm --filter @hiresense/web dev",
     "dev:api": "node scripts/run-scoped-env.mjs api -- pnpm --filter @hiresense/api dev",
     "dev:worker": "node scripts/run-scoped-env.mjs worker -- pnpm --filter @hiresense/api dev:worker",

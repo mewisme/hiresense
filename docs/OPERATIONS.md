@@ -4,7 +4,7 @@ Covers Docker Compose deployments, host production processes, observability, not
 
 ## 1. Docker Compose Deployment
 
-Copy `config.production.example.yml` to a deployment-only `config.yml` outside Git (restricted permissions, e.g. `/etc/hiresense/config.yml`). The launcher turns it into the variables Compose interpolates (`scripts/run-scoped-env.mjs compose --config <file> -- docker compose ...`; `pnpm compose:prod` does the same with the repository `config.yml`). There is no `.env` and no `--env-file`. Runtime secrets are never passed as image build arguments. Set `infra.cliproxy.apiKey` (and `backend.ai.api.key` to the same value) when using the bundled CLIProxyAPI gateway; see `docs/AI_SYSTEM.md` §7.
+Copy `config.example.yml` to a deployment-only `config.yml` outside Git (restricted permissions, e.g. `/etc/hiresense/config.yml`). The launcher turns it into the variables Compose interpolates (`scripts/run-scoped-env.mjs compose --config <file> -- docker compose ...`; `pnpm compose:prod` does the same with the repository `config.yml`). There is no `.env` and no `--env-file`. Runtime secrets are never passed as image build arguments. Set `infra.cliproxy.apiKey` (and `backend.ai.api.key` to the same value) when using the bundled CLIProxyAPI gateway; see `docs/AI_SYSTEM.md` §7.
 
 ```bash
 # CPU deployment (postgres, valkey, ai, migrate, api, worker)

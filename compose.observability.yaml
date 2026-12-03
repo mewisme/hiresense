@@ -1,7 +1,7 @@
 # Optional Prometheus + Grafana. Kept out of compose.yaml so that the Grafana admin password
 # (required below) is only demanded when observability is actually deployed:
-#   docker compose --env-file .env.production -f compose.yaml -f compose.observability.yaml \
-#     --profile prod --profile observability up -d --build
+#   node scripts/run-scoped-env.mjs compose --config config.yml -- docker compose \
+#     -f compose.yaml -f compose.observability.yaml --profile prod --profile observability up -d --build
 services:
   prometheus:
     profiles: [observability]

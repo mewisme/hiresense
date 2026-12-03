@@ -15,7 +15,7 @@
 #
 # OPS_BACKUP_SOURCE (same contract as backup-postgres.sh):
 #   local    (default) the Compose postgres and migrate services selected by
-#            OPS_COMPOSE_ENV_FILE (required), optional OPS_COMPOSE_PROJECT and
+#            OPS_COMPOSE_CONFIG_FILE (required), optional OPS_COMPOSE_PROJECT and
 #            OPS_COMPOSE_GPU=true.
 #   external host psql/pg_restore/createdb clients against explicit
 #            PGHOST/PGPORT/PGUSER/PGDATABASE (PGPASSWORD/PGSSLMODE/PGSSLROOTCERT/
@@ -92,6 +92,7 @@ if [[ "$OPS_BACKUP_SOURCE" == "external" ]]; then
   done
 else
   require_command docker "Local mode restores through the Compose postgres and migrate services."
+  require_command node "Local mode runs Compose through scripts/run-scoped-env.mjs."
   select_compose
 fi
 require_sha256_tool

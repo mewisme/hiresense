@@ -1,17 +1,24 @@
-# HireSense development configuration (config.yml), the only configuration file.
-# Copy to config.yml (gitignored); never commit real secrets. Keys are camelCase groups that
-# scripts/config-schema.mjs maps to the environment variables named in the comments below.
-# null (or a missing key) leaves a variable unset; '' sets it empty.
+# HireSense configuration template (development defaults; production deviations are marked inline).
+# Copy to config.yml (gitignored, the only configuration file; never commit real secrets). For a deployment keep
+# the file outside Git with restricted permissions and start with
+#   node scripts/run-scoped-env.mjs compose --config /etc/hiresense/config.yml -- docker compose --profile prod up -d --build
+# (or pnpm compose:prod with that file as config.yml). Keys are camelCase groups that scripts/config-schema.mjs maps to
+# the environment variables named in the comments below. null (or a missing key) leaves a variable unset; '' sets it empty.
 # The launcher (scripts/run-scoped-env.mjs) hands each process only the variables of its scope.
+# Values are development defaults. A trailing "# prod: X" gives the value a production deployment
+# must use instead; "<required>" means a real secret or hostname must be supplied. Production-only keys:
+#   backend.database.user: hiresense
+#   backend.database.password: <required>
+#   backend.database.name: hiresense
 
 compose:
   # --- INFRA — Compose provisioning and published host ports ---
   profiles: dev
 infra:
   postgres:
-    db: hiresense_dev
-    user: postgres
-    password: postgres
+    db: hiresense_dev # prod: hiresense
+    user: postgres # prod: hiresense
+    password: postgres # prod: <required>
     publishedPort: 5432
   valkey:
     publishedPort: 6379
@@ -41,17 +48,17 @@ database:
   url: postgresql://postgres:postgres@localhost:5432/hiresense_dev?schema=public
 serviceAuth:
   apiKey: ''
-  allowUnauthenticated: true
+  allowUnauthenticated: true # prod: false
 api:
   # --- API — HTTP runtime, authentication, email and rate limits ---
   port: 4000
   # Demo-account API and AI docs exist only when NODE_ENV is development or test and this is not true.
   # Any other NODE_ENV (production, staging, unset) always disables them and sets Secure cookies.
   # WARNING: demo credentials include ADMIN; disable on public deployments.
-  disableDevEndpoints: false
+  disableDevEndpoints: false # prod: true
   # Per process: API + worker + offline evaluator must fit the server/session pool budget.
   databasePoolMax: 4
-  corsAllowedOrigins: http://localhost:3000,http://127.0.0.1:3000
+  corsAllowedOrigins: http://localhost:3000,http://127.0.0.1:3000 # prod: https://app.example.com
   trustProxyHops: 1
   emailVerificationTtlHours: 24
   rateLimit:
@@ -133,9 +140,9 @@ backend:
     maxSubscriptionsPerConnection: 64
   email:
     # --- BACKEND — Shared email and recruitment notifications ---
-    webPublicUrl: http://localhost:3000
+    webPublicUrl: http://localhost:3000 # prod: https://app.example.com
     resendApiKey: ''
-    from: HireSense <onboarding@resend.dev>
+    from: HireSense <onboarding@resend.dev> # prod: HireSense <noreply@example.com>
   notifications:
     # Enable in-app after migration; external channels require separate opt-in and configuration.
     enabled: false
@@ -147,7 +154,7 @@ backend:
     vapidSubject: ''
   storage:
     # --- BACKEND — Storage providers ---
-    provider: seed
+    provider: seed # prod: r2
     seedDir: ''
     r2:
       accountId: ''
@@ -197,7 +204,7 @@ backend:
       anthropicVersion: 2026-10-21
     llm:
       # Business enablement per capability (false when unset). Mirror the local AI_*_ENABLED flags below.
-      enabled: true
+      enabled: true # prod: false
       # Provider per capability: auto | local | openai-compatible | anthropic (embeddings: no anthropic).
       # auto = remote first when configured, local fallback only if *_LOCAL_FALLBACK=true.
       # local = Python service only. openai-compatible/anthropic = that endpoint only, no failover.
@@ -211,7 +218,7 @@ backend:
         timeoutSeconds: 120
       remote:
         # Sampling temperature sent on remote calls; local generation budgets live in AI_LLM_DEFAULT_* below.
-        temperature: 0.1
+        temperature: 0.1 # prod: 0.0
         # Optional pinned identity of the remote model; defaults to a hash of provider, model and endpoint.
         # revision: ''
         # --- BACKEND — AI LLM (remote model, budgets, local request limits) ---
@@ -228,7 +235,7 @@ backend:
         # Output cap sent as max_tokens on every remote call (min(request, cap)).
         maxTokens: 4096
     ocr:
-      enabled: true
+      enabled: true # prod: false
       provider: auto
       localFallback: true
       # Optional lightweight HTTP OCR service called directly by the backend (multipart PNG `file` -> {text}).
@@ -261,12 +268,12 @@ ai:
   # apps/ai-rust only: listen address, log level (DEBUG|INFO|WARNING|ERROR), the shared Hugging Face
   # cache (per-runtime cache dirs fall back to it; relative paths resolve from apps/ai-rust) and the
   # PDFium shared library (a file or its directory; `pnpm --filter @hiresense/ai-rust pdfium` downloads it).
-  host: 127.0.0.1
+  host: 127.0.0.1 # prod: 0.0.0.0
   port: 8000
   logLevel: INFO
-  modelCacheDir: ../ai/.cache/huggingface
+  modelCacheDir: ../ai/.cache/huggingface # prod: /models/huggingface
   pdfium:
-    libraryPath: vendor/pdfium/bin
+    libraryPath: vendor/pdfium/bin # prod: /opt/pdfium/lib
   embedding:
     # Only local model/device/cache/pixel settings; remote providers are configured in BACKEND_AI_* above.
     # Embedding runtime. Disabled in the base production stack until semantic features need embeddings.
@@ -282,11 +289,11 @@ ai:
     maxLength: 8192
     outputDimension: 1024
     normalize: true
-    trustRemoteCode: true
-    allowRestrictedLicense: true
+    trustRemoteCode: true # prod: false
+    allowRestrictedLicense: true # prod: false
   llm:
     # LLM runtime (generic local text generation). Disable eager load/warmup when the LLM is remote-only.
-    enabled: true
+    enabled: true # prod: false
     eagerLoad: true
     warmup: true
     model: Qwen/Qwen2.5-1.5B-Instruct
@@ -298,28 +305,28 @@ ai:
     maxOutputTokens: 8192
     maxRequestTimeoutSeconds: 300
     # Local generation defaults the backend discovers via GET /v2/limits (clamped to the ceilings above).
-    defaultMaxNewTokens: 1536
-    defaultTemperature: 0.1
-    defaultTimeoutSeconds: '25.0'
+    defaultMaxNewTokens: 1536 # prod: 2048
+    defaultTemperature: 0.1 # prod: 0.0
+    defaultTimeoutSeconds: '25.0' # prod: 60
   ocr:
     # OCR runtime (local vision VLM, then Tesseract; no HTTP/remote path inside the AI service).
-    enabled: true
+    enabled: true # prod: false
     eagerLoad: true
     mode: auto
     visionModel: Qwen/Qwen2-VL-2B-Instruct
     visionDevice: cuda
     visionDtype: auto
-    timeoutSeconds: '35.0'
+    timeoutSeconds: '35.0' # prod: 60
     maxImagePixels: 25000000
     maxDocumentPixels: 100000000
 web:
   # --- WEB — Server configuration and browser-public values ---
   port: 3000
-  apiInternalUrl: http://127.0.0.1:4000
+  apiInternalUrl: http://127.0.0.1:4000 # prod: http://api:4000
   # Empty keeps browser requests on the current origin through the web /api proxy.
   publicApiUrl: ''
   # Browser-visible absolute ws(s) URL to the API socket (path /api/realtime/ws). Empty = polling only.
-  publicRealtimeUrl: ws://localhost:4000/api/realtime/ws
+  publicRealtimeUrl: ws://localhost:4000/api/realtime/ws # prod: <required>
 ops:
   # --- OPS — Operational tools ---
   databasePoolMax: 4

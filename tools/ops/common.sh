@@ -35,21 +35,23 @@ require_sha256_tool() {
     || fail "sha256sum or shasum is required; refusing to run without a checksum tool"
 }
 
-# Local mode always uses one explicit Compose selection: the env file that was used to deploy,
-# an optional project name and the optional GPU overlay. Nothing is taken from an ambient .env.
-#   OPS_COMPOSE_ENV_FILE (required)  OPS_COMPOSE_PROJECT (optional)  OPS_COMPOSE_GPU=true|false
+# Local mode always uses one explicit Compose selection: the config.yml that was used to deploy,
+# an optional project name and the optional GPU overlay. Nothing is taken from an ambient
+# environment file: every Compose call runs through the scoped launcher, which feeds the
+# Compose interpolation variables from that config.yml.
+#   OPS_COMPOSE_CONFIG_FILE (required)  OPS_COMPOSE_PROJECT (optional)  OPS_COMPOSE_GPU=true|false
 COMPOSE_ARGS=()
+COMPOSE_CONFIG_ABS=""
 select_compose() {
-  [[ -n "${OPS_COMPOSE_ENV_FILE:-}" ]] \
-    || fail "OPS_COMPOSE_ENV_FILE is required in local mode (the env file used to deploy the stack)"
-  [[ -f "$OPS_COMPOSE_ENV_FILE" ]] || fail "OPS_COMPOSE_ENV_FILE '$OPS_COMPOSE_ENV_FILE' does not exist"
-  local env_file
-  env_file="$(cd "$(dirname "$OPS_COMPOSE_ENV_FILE")" && pwd -P)/$(basename "$OPS_COMPOSE_ENV_FILE")"
+  [[ -n "${OPS_COMPOSE_CONFIG_FILE:-}" ]] \
+    || fail "OPS_COMPOSE_CONFIG_FILE is required in local mode (the config.yml used to deploy the stack)"
+  [[ -f "$OPS_COMPOSE_CONFIG_FILE" ]] || fail "OPS_COMPOSE_CONFIG_FILE '$OPS_COMPOSE_CONFIG_FILE' does not exist"
+  COMPOSE_CONFIG_ABS="$(cd "$(dirname "$OPS_COMPOSE_CONFIG_FILE")" && pwd -P)/$(basename "$OPS_COMPOSE_CONFIG_FILE")"
   COMPOSE_ARGS=(compose)
   if [[ -n "${OPS_COMPOSE_PROJECT:-}" ]]; then
     COMPOSE_ARGS+=(-p "$OPS_COMPOSE_PROJECT")
   fi
-  COMPOSE_ARGS+=(--project-directory "$REPO_ROOT" --env-file "$env_file" --profile prod -f "$REPO_ROOT/compose.yaml")
+  COMPOSE_ARGS+=(--project-directory "$REPO_ROOT" --profile prod -f "$REPO_ROOT/compose.yaml")
   case "${OPS_COMPOSE_GPU:-false}" in
     true) COMPOSE_ARGS+=(-f "$REPO_ROOT/compose.gpu.yaml") ;;
     false | "") ;;
@@ -58,7 +60,7 @@ select_compose() {
 }
 
 compose() {
-  docker "${COMPOSE_ARGS[@]}" "$@"
+  node "$REPO_ROOT/scripts/run-scoped-env.mjs" compose --config "$COMPOSE_CONFIG_ABS" -- docker "${COMPOSE_ARGS[@]}" "$@"
 }
 
 validate_source() {

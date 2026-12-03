@@ -1,15 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 
-// An explicit empty env file replaces the project's ambient `.env`, so the rendered model only
-// reflects compose.yaml defaults plus the environment passed in (CI has no `.env`).
-const sandboxDirectory = mkdtempSync(join(tmpdir(), 'compose-validate-'));
-const emptyEnvFile = join(sandboxDirectory, 'empty.env');
-writeFileSync(emptyEnvFile, '');
-process.on('exit', () => rmSync(sandboxDirectory, { recursive: true, force: true }));
-
+// Compose gets every value from the process environment only (the project has no .env), so the
+// rendered model reflects compose.yaml defaults plus the environment passed in.
 // Deployment inputs whose compose defaults are asserted below must not leak in from the caller.
 const baseEnvironment = { ...process.env };
 for (const key of [
@@ -28,26 +21,13 @@ function renderCompose(files = [], profiles = ['prod'], env = baseEnvironment) {
   const fileArgs = files.flatMap((file) => ['-f', file]);
   const profileArgs = profiles.flatMap((p) => ['--profile', p]);
   return JSON.parse(
-    execFileSync(
-      'docker',
-      [
-        'compose',
-        '--env-file',
-        emptyEnvFile,
-        ...fileArgs,
-        ...profileArgs,
-        'config',
-        '--format',
-        'json',
-      ],
-      {
-        cwd: process.cwd(),
-        encoding: 'utf8',
-        env,
-        // Expected-failure renders (required variables) must not spray Compose errors on stderr.
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    ),
+    execFileSync('docker', ['compose', ...fileArgs, ...profileArgs, 'config', '--format', 'json'], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      env,
+      // Expected-failure renders (required variables) must not spray Compose errors on stderr.
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }),
   );
 }
 
@@ -65,7 +45,7 @@ if (/BACKEND_EMAIL_WEB_PUBLIC_URL:\s*\$\{BACKEND_EMAIL_WEB_PUBLIC_URL:-[^}]+\}/.
   throw new Error('Production Compose must not provide default BACKEND_EMAIL_WEB_PUBLIC_URL');
 
 // Rendered prod config must carry an explicit POSTGRES_PASSWORD (compose.yaml
-// intentionally has no default; dev uses INFRA_POSTGRES_PASSWORD=postgres from .env).
+// intentionally has no default; dev sets infra.postgres.password in config.yml).
 const postgresPassword = config.services?.postgres?.environment?.POSTGRES_PASSWORD ?? '';
 if (!postgresPassword)
   throw new Error('INFRA_POSTGRES_PASSWORD must be set for production Compose (no empty default)');

@@ -6,7 +6,7 @@
 #
 # OPS_BACKUP_DIR   required, absolute, must resolve to a directory outside this checkout.
 # OPS_BACKUP_SOURCE
-#   local    (default) the Compose postgres service selected by OPS_COMPOSE_ENV_FILE
+#   local    (default) the Compose postgres service selected by OPS_COMPOSE_CONFIG_FILE
 #            (required), optional OPS_COMPOSE_PROJECT and OPS_COMPOSE_GPU=true.
 #   external host pg_dump against explicit PGHOST/PGPORT/PGUSER/PGDATABASE; never falls
 #            back to Docker.
@@ -55,6 +55,7 @@ if [[ "$OPS_BACKUP_SOURCE" == "external" ]]; then
   require_command pg_dump "External mode uses the host pg_dump client and will not fall back to local Docker."
 else
   require_command docker "Local mode dumps through the Compose postgres service."
+  require_command node "Local mode runs Compose through scripts/run-scoped-env.mjs."
   select_compose
 fi
 

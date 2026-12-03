@@ -16,6 +16,8 @@ tools/seed
 .env.*
 **/.env
 **/.env.*
+config.yml
+config.*.yml
 test-results
 apps/ai-rust/target
 apps/ai-rust/vendor

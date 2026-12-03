@@ -45,13 +45,17 @@ export function shell(command) {
 export const posix = (path) => shell(`cd "${path.replaceAll('\\', '/')}" && pwd -P`);
 const bashPosix = shell('command -v bash');
 export const repoPosix = posix(repositoryRoot);
+// Compose runs behind the node launcher, so docker sees the native (drive-letter) form on Windows.
+export const repoNative = repositoryRoot.replaceAll('\\', '/').replace(/\/$/, '');
 
 export const scriptPath = (name) =>
   join(repositoryRoot, 'tools', 'ops', name).replaceAll('\\', '/');
 
-const BASE_TOOLS = ['dirname', 'basename', 'awk', 'tr', 'date', 'mkdir', 'mv', 'rm', 'cat'];
+const BASE_TOOLS = ['dirname', 'basename', 'awk', 'tr', 'date', 'mkdir', 'mv', 'rm', 'cat', 'node'];
 
 const FAKE_TEMPLATE = `#!${bashPosix}
+# The scoped launcher forwards only COMPOSE_* to docker, so run() mirrors every FAKE_* setting as COMPOSE_FAKE_*.
+for var in $(compgen -e COMPOSE_FAKE_); do export "\${var#COMPOSE_}=\${!var}"; done
 name="$(basename "$0")"
 printf '%s %s\\n' "$name" "$*" >> "$FAKE_LOG"
 if [[ -n "\${DATABASE_URL:-}" ]]; then printf 'ENV DATABASE_URL=%s\\n' "$DATABASE_URL" >> "$FAKE_LOG"; fi
@@ -112,15 +116,15 @@ export function createSandbox({ withFakes, withoutBase = [], withSha = true } = 
   writeFileSync(sidecar, `${sha256(dumpContent)}  hiresense-test.dump\n`);
   const log = join(root, 'calls.log').replaceAll('\\', '/');
   writeFileSync(log, '');
-  const composeEnv = join(root, 'compose.env').replaceAll('\\', '/');
-  writeFileSync(composeEnv, 'INFRA_POSTGRES_PASSWORD=unused\n');
+  const composeConfig = join(root, 'compose.yml').replaceAll('\\', '/');
+  writeFileSync(composeConfig, 'infra:\n  postgres:\n    password: unused\n');
   const backupDir = join(root, 'backups').replaceAll('\\', '/');
   return {
     root,
     dump,
     sidecar,
     log,
-    composeEnv,
+    composeConfig,
     backupDir,
     bin: posix(bin),
     calls: () => readFileSync(log, 'utf8'),
@@ -130,14 +134,19 @@ export function createSandbox({ withFakes, withoutBase = [], withSha = true } = 
 }
 
 export function run(script, sandbox, env = {}, args = []) {
+  const base = { FAKE_LOG: sandbox.log, FAKE_FAIL: '', ...env };
+  const mirrored = Object.fromEntries(
+    Object.entries(base)
+      .filter(([name]) => name.startsWith('FAKE_'))
+      .map(([name, value]) => [`COMPOSE_${name}`, value]),
+  );
   const result = spawnSync(bash, [scriptPath(script), ...args], {
     encoding: 'utf8',
     env: {
       PATH: sandbox.bin,
-      FAKE_LOG: sandbox.log,
-      FAKE_FAIL: '',
       ...(process.platform === 'win32' ? { SYSTEMROOT: process.env.SYSTEMROOT } : {}),
-      ...env,
+      ...base,
+      ...mirrored,
     },
   });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };

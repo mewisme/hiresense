@@ -6,16 +6,16 @@
 - **Docker** with Docker Compose (runs PostgreSQL 18 + pgvector and Valkey 9 locally).
 - **Python 3.14+** and **uv 0.12.7** (for `apps/ai`).
 
-## Configuration (`config.yml` and `.env`)
+## Configuration (`config.yml`)
 
-Root scripts run through `scripts/run-scoped-env.mjs <scope>`, which loads configuration from the repository root and injects only variables allowed for that process scope. NestJS (`ignoreEnvFile: true`), FastAPI, and Next.js do **not** read `.env` or `config.yml` directly.
+Root scripts run through `scripts/run-scoped-env.mjs <scope>`, which loads configuration from the repository root and injects only variables allowed for that process scope. `config.yml` is the **only** configuration file: the project has no `.env`, no `.env*.example` and no `--env-file` option, and the launcher never reads one. NestJS (`ignoreEnvFile: true`), FastAPI, and Next.js do not read `config.yml` directly; they only see the scoped variables the launcher injects (do not create `apps/web/.env*`: Next.js would auto-load it behind the launcher's back).
 
 ### Precedence & Files
 
-1. Copy `.env.example` to `.env` (or copy `config.example.yml` to `config.yml`).
-2. Populate distinct strong secrets (≥32 UTF-8 bytes) for `API_AUTH_JWT_ACCESS_SECRET` and `API_AUTH_JWT_REFRESH_SECRET` (and `AI_SERVICE_API_KEY`; the AI service fails closed without it unless `AI_ALLOW_UNAUTHENTICATED=true` is set for local development).
-3. Resolution order per variable: **`config.yml` > `.env` > inherited `process.env`**.
-4. `scripts/config-schema.mjs` defines the exact camelCase YAML schema mapped to every environment variable in `.env.example` and `.env.production.example` (verified by `pnpm test:env`). Unknown YAML keys fail fast.
+1. Copy `config.example.yml` to `config.yml` (for a deployment apply the `# prod:` values noted beside each key) (gitignored; use `--config <path>` to point the launcher at another file). Keys are camelCase groups; the comments name the environment variable each key feeds.
+2. Populate distinct strong secrets (≥32 UTF-8 bytes) for `api.auth.jwt.accessSecret` and `api.auth.jwt.refreshSecret` (and `serviceAuth.apiKey`; the AI service fails closed without it unless `serviceAuth.allowUnauthenticated: true` is set for local development).
+3. Resolution order per variable: **`config.yml` > inherited `process.env`**. A missing file is fine for CI and containers, whose Compose `environment` already carries the values. A key set to `null` (or missing) leaves the variable unset; `''` sets it empty.
+4. `scripts/config-schema.mjs` defines the exact camelCase YAML schema mapped to every environment variable. `pnpm test:env` checks that both templates only use schema keys and that `config.example.yml` covers the schema. Unknown YAML keys fail fast.
 
 ### Scopes
 
@@ -29,7 +29,7 @@ Root scripts run through `scripts/run-scoped-env.mjs <scope>`, which loads confi
 | `ops`      | `OPS_*`, `BACKEND_*`, `INFRA_POSTGRES_*`, `PG*`, `DOCKER_*`, `DATABASE_URL`, `AI_SERVICE_API_KEY`, `NODE_ENV` _(strips `BACKEND_EMAIL_*`, `BACKEND_PUSH_*`, `BACKEND_SYSTEMONE_*`, `BACKEND_AI_*_API_KEY`)_            |
 | `compose`  | `INFRA_*`, `API_*`, `WORKER_*`, `AI_*`, `WEB_*`, `BACKEND_*`, `NEXT_PUBLIC_*`, `COMPOSE_*`, `DOCKER_*`, `GF_*`, `DATABASE_URL`, `NODE_ENV`, `HF_HOME`, `HUGGINGFACE_HUB_CACHE`                                         |
 
-- Add new environment variables to a matching prefix and update `scripts/config-schema.mjs`, `.env.example`, `.env.production.example`, and `config.example.yml`.
+- Add new variables to a matching prefix and update `scripts/config-schema.mjs`, and `config.example.yml` (one schema leaf per variable).
 - Direct package commands (`pnpm --filter ...`) bypass `run-scoped-env.mjs` and require explicit process environment variables (e.g. `DATABASE_URL`).
 
 ## Local Setup & Commands
@@ -40,7 +40,8 @@ Run all commands from the repository root:
 # 1. Install JS/TS workspace dependencies
 pnpm install --frozen-lockfile
 
-# 2. Start local PostgreSQL + Valkey containers (127.0.0.1:5432, 127.0.0.1:6379)
+# 2. Start local PostgreSQL + Valkey + CLIProxyAPI containers (127.0.0.1:5432, :6379, :8317)
+#    (set INFRA_CLIPROXY_API_KEY first; then `pnpm cliproxy:login` once for Codex OAuth, see AI_SYSTEM.md §7)
 pnpm compose:dev
 
 # 3. Generate Prisma client and apply migrations
@@ -91,7 +92,7 @@ pnpm dev
 
 `apps/api/prisma.config.ts` delegates `pnpm prisma:seed` to `@hiresense/seed`, which runs `apps/api/prisma/seed.ts` plus market job import (from `data/seed/market/jobs.json` when present).
 
-Demo identities have a known password, so every path that creates them (`apps/api/prisma/seed.ts`, `apps/api/prisma/qa-admin.ts`, the market import in `tools/seed`) first calls `assertDemoSeedAllowed` (`apps/api/src/config/demo-seed-guard.ts`) and fails **before any database write** unless all hold: `NODE_ENV` is not `production`, the effective database URL (after `resolveDatabaseUrl`) has a loopback host (`localhost`, `127.0.0.0/8`, `::1`) and a database name starting with `hiresense_dev` or `hiresense_test`, and `OPS_SEED_ALLOW_DEMO=YES`. Failures name only host and database, never credentials; there is no production override. The `.env.example` development database is therefore `hiresense_dev`. Seeding creates missing accounts (active, `emailVerifiedAt` set) and reuses an existing one **only** when it is active, not deleted and already has the expected role; it never writes password, status or role of an existing account and stops the seed otherwise. The market import also never revives imported jobs that are `CLOSED`, `PAUSED`, `SUSPENDED`, `ARCHIVED` or deleted: a changed source hash writes no version or pin for them.
+Demo identities have a known password, so every path that creates them (`apps/api/prisma/seed.ts`, `apps/api/prisma/qa-admin.ts`, the market import in `tools/seed`) first calls `assertDemoSeedAllowed` (`apps/api/src/config/demo-seed-guard.ts`) and fails **before any database write** unless all hold: `NODE_ENV` is not `production`, the effective database URL (after `resolveDatabaseUrl`) has a loopback host (`localhost`, `127.0.0.0/8`, `::1`) and a database name starting with `hiresense_dev` or `hiresense_test`, and `OPS_SEED_ALLOW_DEMO=YES`. Failures name only host and database, never credentials; there is no production override. The `config.example.yml` development database is therefore `hiresense_dev`. Seeding creates missing accounts (active, `emailVerifiedAt` set) and reuses an existing one **only** when it is active, not deleted and already has the expected role; it never writes password, status or role of an existing account and stops the seed otherwise. The market import also never revives imported jobs that are `CLOSED`, `PAUSED`, `SUSPENDED`, `ARCHIVED` or deleted: a changed source hash writes no version or pin for them.
 
 `apps/api/prisma/seed.ts` is idempotent for local/dev databases (accounts as above):
 

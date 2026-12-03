@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseEnv } from 'node:util';
 import { parse as parseYaml } from 'yaml';
 import { configToEnvironment } from './config-schema.mjs';
 
@@ -102,6 +101,7 @@ const scopePrefixes = {
     'NEXT_PUBLIC_',
     'COMPOSE_',
     'DOCKER_',
+    'GF_',
   ],
 };
 
@@ -154,24 +154,22 @@ function readOptional(path, explicit) {
 }
 
 /**
- * A present root file is authoritative; file-free deployments use injected settings.
- * `.env` is the fallback and `config.yml` (camelCase, nested; see config-schema.mjs) overrides it
- * per variable.
+ * `config.yml` (camelCase, nested; see config-schema.mjs) is the only configuration file; no
+ * `.env` is ever read. It overrides inherited process settings per variable, so deployments
+ * without a file (CI, containers whose Compose `environment` already carries the values) keep
+ * working from injected settings alone.
  */
 export function loadScopedEnvironment(
   scope,
-  { inherited = process.env, envFile, configFile, root = repositoryRoot } = {},
+  { inherited = process.env, configFile, root = repositoryRoot } = {},
 ) {
-  const envText = readOptional(resolve(root, envFile ?? '.env'), envFile !== undefined);
   const configText = readOptional(
     resolve(root, configFile ?? 'config.yml'),
     configFile !== undefined,
   );
-  const local = {
-    ...(envText === undefined ? {} : parseEnv(envText)),
-    ...(configText === undefined
+  const local =
+    configText === undefined
       ? {}
-      : configToEnvironment(parseYaml(configText, { schema: 'core' }) ?? {})),
-  };
+      : configToEnvironment(parseYaml(configText, { schema: 'core' }) ?? {});
   return buildScopedEnvironment(scope, inherited, local);
 }

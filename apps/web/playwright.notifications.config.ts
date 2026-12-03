@@ -2,9 +2,9 @@ import { defineConfig } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const envFilePath = process.env.HIRESENSE_NOTIFICATIONS_QA_ENV_FILE;
-if (!envFilePath || !existsSync(envFilePath)) {
-  throw new Error('HIRESENSE_NOTIFICATIONS_QA_ENV_FILE must identify an existing QA env file');
+const configFilePath = process.env.HIRESENSE_NOTIFICATIONS_QA_CONFIG_FILE;
+if (!configFilePath || !existsSync(configFilePath)) {
+  throw new Error('HIRESENSE_NOTIFICATIONS_QA_CONFIG_FILE must identify an existing QA config.yml');
 }
 
 const webPort = process.env.NOTIFICATIONS_QA_WEB_PORT
@@ -13,7 +13,7 @@ const webPort = process.env.NOTIFICATIONS_QA_WEB_PORT
 const apiPort = process.env.NOTIFICATIONS_QA_API_PORT
   ? Number(process.env.NOTIFICATIONS_QA_API_PORT)
   : 4300;
-const resolvedEnvFile = resolve(envFilePath);
+const resolvedConfigFile = resolve(configFilePath);
 
 export default defineConfig({
   testDir: './e2e',
@@ -33,13 +33,13 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `node ../../scripts/run-scoped-env.mjs api --env-file "${resolvedEnvFile}" -- pnpm --filter @hiresense/api start:prod`,
+      command: `node ../../scripts/run-scoped-env.mjs api --config "${resolvedConfigFile}" -- pnpm --filter @hiresense/api start:prod`,
       url: `http://127.0.0.1:${apiPort}/api/health`,
       reuseExistingServer: false,
       timeout: 120_000,
     },
     {
-      command: `node ../../scripts/run-scoped-env.mjs web --env-file "${resolvedEnvFile}" -- pnpm --filter @hiresense/web start`,
+      command: `node ../../scripts/run-scoped-env.mjs web --config "${resolvedConfigFile}" -- pnpm --filter @hiresense/web start`,
       url: `http://localhost:${webPort}/login`,
       reuseExistingServer: false,
       timeout: 120_000,

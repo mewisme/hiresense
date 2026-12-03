@@ -5,6 +5,9 @@ services:
   valkey:
     ports:
       - '127.0.0.1:${INFRA_VALKEY_PUBLISHED_PORT:-6379}:6379'
+  cliproxy:
+    ports:
+      - '127.0.0.1:${INFRA_CLIPROXY_PUBLISHED_PORT:-8317}:8317'
   api:
     environment:
       BACKEND_EMAIL_FROM: ${BACKEND_EMAIL_FROM:-HireSense <onboarding@resend.dev>}

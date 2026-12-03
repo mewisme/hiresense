@@ -4,7 +4,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { parseEnv } from 'node:util';
 import { parse as parseYaml } from 'yaml';
 import { configToEnvironment, schemaVariables } from './config-schema.mjs';
 import { buildScopedEnvironment, loadScopedEnvironment, repositoryRoot } from './scoped-env.mjs';
@@ -217,14 +216,19 @@ test('local AI runtime settings reach the AI service but not API or worker', () 
   }
 });
 
-test('selected local values override inherited settings without expanding literal secrets', () => {
-  const root = mkdtempSync(join(tmpdir(), 'hiresense-env-'));
+test('config.yml values override inherited settings without expanding literal secrets', () => {
+  const root = mkdtempSync(join(tmpdir(), 'hiresense-config-'));
   try {
     writeFileSync(
-      join(root, '.env'),
+      join(root, 'config.yml'),
       [
-        'WEB_API_INTERNAL_URL=http://localhost:4400',
-        'API_AUTH_JWT_ACCESS_SECRET="literal$SECRET#value=kept"',
+        'web:',
+        '  apiInternalUrl: http://localhost:4400',
+        'api:',
+        '  auth:',
+        '    jwt:',
+        '      accessSecret: "literal$SECRET#value=kept"',
+        '',
       ].join('\n'),
     );
     assert.equal(
@@ -258,9 +262,29 @@ test('selected local values override inherited settings without expanding litera
         loadScopedEnvironment('web', {
           inherited: settings,
           root,
-          envFile: 'missing.env',
+          configFile: 'missing.yml',
         }),
       { code: 'ENOENT' },
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a root .env file is never read', () => {
+  const root = mkdtempSync(join(tmpdir(), 'hiresense-no-dotenv-'));
+  try {
+    writeFileSync(join(root, '.env'), 'WEB_API_INTERNAL_URL=http://ignored:1\nAPI_PORT=1\n');
+    writeFileSync(join(root, 'config.yml'), 'api:\n  databasePoolMax: 9\n');
+    const web = loadScopedEnvironment('web', { inherited: { PATH: 'p' }, root });
+    assert.equal(web.WEB_API_INTERNAL_URL, undefined);
+    const api = loadScopedEnvironment('api', { inherited: { PATH: 'p' }, root });
+    assert.equal(api.API_PORT, undefined);
+    assert.equal(api.API_DATABASE_POOL_MAX, '9');
+    assert.equal(
+      loadScopedEnvironment('api', { inherited: { PATH: 'p' }, root: join(root, 'absent') })
+        .API_DATABASE_POOL_MAX,
+      undefined,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -270,13 +294,18 @@ test('selected local values override inherited settings without expanding litera
 test('launcher filters inherited and file secrets in an actual child and preserves arguments', () => {
   const root = mkdtempSync(join(tmpdir(), 'hiresense-env-child-'));
   try {
-    const envFile = join(root, '.env');
-    writeFileSync(
-      envFile,
-      'WEB_API_INTERNAL_URL=http://localhost:4400\nBACKEND_EMAIL_RESEND_API_KEY=file-secret\n',
-    );
     const configFile = join(root, 'config.yml');
-    writeFileSync(configFile, '');
+    writeFileSync(
+      configFile,
+      [
+        'web:',
+        '  apiInternalUrl: http://localhost:4400',
+        'backend:',
+        '  email:',
+        '    resendApiKey: file-secret',
+        '',
+      ].join('\n'),
+    );
     const args = ['argument with spaces', 'a&b|c', 'quote"kept'];
     const code =
       'console.log(JSON.stringify({url:process.env.WEB_API_INTERNAL_URL,secret:process.env.BACKEND_EMAIL_RESEND_API_KEY,db:process.env.DATABASE_URL,args:process.argv.slice(1)}))';
@@ -285,8 +314,6 @@ test('launcher filters inherited and file secrets in an actual child and preserv
       [
         join(repositoryRoot, 'scripts/run-scoped-env.mjs'),
         'web',
-        '--env-file',
-        envFile,
         '--config',
         configFile,
         '--',
@@ -304,8 +331,6 @@ test('launcher filters inherited and file secrets in an actual child and preserv
       [
         join(repositoryRoot, 'scripts/run-scoped-env.mjs'),
         'web',
-        '--env-file',
-        envFile,
         '--config',
         configFile,
         '--',
@@ -316,18 +341,29 @@ test('launcher filters inherited and file secrets in an actual child and preserv
       { env: process.env, encoding: 'utf8' },
     );
     assert.equal(failed.status, 7, failed.stderr);
+    const unknown = spawnSync(
+      process.execPath,
+      [
+        join(repositoryRoot, 'scripts/run-scoped-env.mjs'),
+        'web',
+        '--bogus',
+        '--',
+        'node',
+        '-e',
+        '0',
+      ],
+      { env: process.env, encoding: 'utf8' },
+    );
+    assert.notEqual(unknown.status, 0);
+    assert.match(unknown.stderr, /Unknown launcher option: --bogus/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('config.yml overrides .env per variable and feeds the same scoped environment', () => {
+test('config.yml overrides inherited settings per variable and feeds the same scoped environment', () => {
   const root = mkdtempSync(join(tmpdir(), 'hiresense-config-'));
   try {
-    writeFileSync(
-      join(root, '.env'),
-      'API_PORT=4000\nDATABASE_URL=postgresql://env\nWORKER_QUEUE_CONCURRENCY=2\n',
-    );
     writeFileSync(
       join(root, 'config.yml'),
       [
@@ -348,9 +384,15 @@ test('config.yml overrides .env per variable and feeds the same scoped environme
         '',
       ].join('\n'),
     );
-    const api = loadScopedEnvironment('api', { inherited: { PATH: 'p' }, root });
+    const inherited = {
+      PATH: 'p',
+      API_PORT: '4000',
+      DATABASE_URL: 'postgresql://inherited',
+      WORKER_QUEUE_CONCURRENCY: '2',
+    };
+    const api = loadScopedEnvironment('api', { inherited, root });
     assert.equal(api.API_PORT, '4500');
-    assert.equal(api.DATABASE_URL, 'postgresql://env');
+    assert.equal(api.DATABASE_URL, 'postgresql://inherited');
     assert.equal(api.API_AUTH_JWT_ACCESS_SECRET, 'yaml-secret');
     assert.equal(api.BACKEND_AI_LLM_API_BUDGET_RATIO, '0.5');
     assert.equal(api.BACKEND_NOTIFICATIONS_ENABLED, 'true');
@@ -381,30 +423,33 @@ test('config.yml rejects unknown keys, misplaced shapes and missing explicit fil
   }
 });
 
-test('config schema covers exactly the variables in the env templates', () => {
-  const variables = schemaVariables();
-  assert.equal(new Set(variables).size, variables.length, 'duplicate schema leaf');
-  const declared = (file) => {
-    const text = readFileSync(join(repositoryRoot, file), 'utf8');
-    return [...text.matchAll(/^#? ?([A-Z][A-Z0-9_]+)=/gm)].map((match) => match[1]);
-  };
-  const known = new Set(variables);
-  for (const file of ['.env.example', '.env.production.example']) {
-    for (const name of declared(file)) assert.ok(known.has(name), `${file}: ${name} not in schema`);
-  }
-  const template = new Set(declared('.env.example'));
-  for (const name of variables) assert.ok(template.has(name), `${name} missing from .env.example`);
-});
+// Variables the development template only lists as commented-out optional keys.
+const optionalInDevTemplate = new Set([
+  'INFRA_PROMETHEUS_PUBLISHED_PORT',
+  'INFRA_GRAFANA_PUBLISHED_PORT',
+  'GF_SECURITY_ADMIN_PASSWORD',
+  'BACKEND_DATABASE_HOST',
+  'BACKEND_DATABASE_PORT',
+  'BACKEND_DATABASE_USER',
+  'BACKEND_DATABASE_PASSWORD',
+  'BACKEND_DATABASE_NAME',
+  'BACKEND_DATABASE_SCHEMA',
+  'BACKEND_VALKEY_URL',
+  'BACKEND_AI_LLM_API_REVISION',
+  'BACKEND_AI_EMBEDDING_API_REVISION',
+]);
 
-test('config.example.yml is valid and reproduces .env.example values', () => {
+test('config.example.yml only uses schema keys and covers the schema', () => {
   const read = (file) => readFileSync(join(repositoryRoot, file), 'utf8');
-  const fromYaml = configToEnvironment(parseYaml(read('config.example.yml'), { schema: 'core' }));
-  const fromEnv = parseEnv(read('.env.example'));
-  for (const [name, value] of Object.entries(fromYaml)) {
-    // Numeric spellings such as 25.0 normalize to 25; compare numerically in that case.
-    const same =
-      value === fromEnv[name] || (value !== '' && Number(value) === Number(fromEnv[name]));
-    assert.ok(same, `${name}: yaml=${value} env=${fromEnv[name]}`);
+  const schema = schemaVariables();
+  assert.equal(new Set(schema).size, schema.length, 'duplicate schema leaf');
+  const dev = configToEnvironment(parseYaml(read('config.example.yml'), { schema: 'core' }));
+  for (const name of schema) {
+    assert.ok(
+      name in dev || optionalInDevTemplate.has(name),
+      `${name} missing from config.example.yml`,
+    );
   }
-  for (const name of Object.keys(fromEnv)) assert.ok(name in fromYaml, `${name} absent in yaml`);
+  for (const name of optionalInDevTemplate)
+    assert.ok(!(name in dev), `${name} is no longer optional`);
 });

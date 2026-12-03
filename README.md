@@ -14,8 +14,8 @@ AI-assisted recruitment platform for candidate CVs and applications, recruiter c
 Prerequisites: **Node.js 24**, **pnpm 12.4.1**, **Docker**, **Python 3.14+**, and **uv 0.12.7**.
 
 ```bash
-# 1. Configure environment (copy .env.example → .env or config.example.yml → config.yml)
-#    Set distinct >=32-byte API_AUTH_JWT_ACCESS_SECRET and API_AUTH_JWT_REFRESH_SECRET.
+# 1. Configure: copy config.example.yml → config.yml (the only configuration file)
+#    Set distinct >=32-byte api.auth.jwt.accessSecret and api.auth.jwt.refreshSecret.
 
 # 2. Install workspace dependencies
 pnpm install --frozen-lockfile
@@ -39,8 +39,8 @@ For CPU-only AI development, start AI with `pnpm dev:ai:cpu`. For containerized 
 All project documentation is centralized under [`docs/`](./docs/README.md):
 
 - [Architecture](./docs/ARCHITECTURE.md) — system topology, monorepo layout, NestJS modules, queues, storage, notifications, realtime
-- [Development Guide](./docs/DEVELOPMENT.md) — scoped environment (`config.yml` / `.env`), scripts, ports, seeding & demo accounts
-- [Database](./docs/DATABASE.md) — PostgreSQL 18 + pgvector schema (60 models), 22 migrations, SQL-only invariants
+- [Development Guide](./docs/DEVELOPMENT.md) — scoped environment (`config.yml`), scripts, ports, seeding & demo accounts
+- [Database](./docs/DATABASE.md) — PostgreSQL 18 + pgvector schema (62 models), 34 migrations, SQL-only invariants
 - [API Reference](./docs/API.md) — NestJS `/api/*`, FastAPI `/v2/*`, and worker internal endpoints
 - [AI System & Lifecycle](./docs/AI_SYSTEM.md) — backend-owned AI orchestration, FastAPI `/v2` local runtime, worker recovery, `ResumeProfile`, grounded recommendations
 - [Scoring Formulas](./docs/SCORING_FORMULAS.md) — exact matching, resume-parsing, recommendation-ranking, and analytics formulas

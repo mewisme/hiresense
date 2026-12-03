@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { repoPosix, run, skip, withSandbox } from './ops-test-harness.mjs';
+import { repoNative, repoPosix, run, skip, withSandbox } from './ops-test-harness.mjs';
 
 // Failure-path and contract tests for tools/ops/restore-postgres.sh. Every database/Docker/pnpm
 // command is a controlled fake on a minimal PATH (see ops-test-harness.mjs). The script must
@@ -30,7 +30,7 @@ const externalEnv = {
 };
 const localEnv = (sandbox, extra = {}) => ({
   OPS_BACKUP_SOURCE: 'local',
-  OPS_COMPOSE_ENV_FILE: sandbox.composeEnv,
+  OPS_COMPOSE_CONFIG_FILE: sandbox.composeConfig,
   ...extra,
 });
 
@@ -130,9 +130,9 @@ test('local mode needs Docker and the explicit Compose env file', { skip }, () =
     assert.equal(sandbox.calls(), '');
   });
   withSandbox({ withFakes: FAKES }, (sandbox) => {
-    const result = restore(sandbox, localEnv(sandbox, { OPS_COMPOSE_ENV_FILE: '' }));
+    const result = restore(sandbox, localEnv(sandbox, { OPS_COMPOSE_CONFIG_FILE: '' }));
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /OPS_COMPOSE_ENV_FILE is required/);
+    assert.match(result.stderr, /OPS_COMPOSE_CONFIG_FILE is required/);
     assert.equal(sandbox.calls(), '');
   });
 });
@@ -302,7 +302,7 @@ test('local success uses the explicit Compose selection and the new database', {
     );
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Restore completed successfully/);
-    const selection = `compose -p hs-prod --project-directory ${repoPosix} --env-file \\S+/compose\\.env --profile prod -f ${repoPosix}/compose\\.yaml -f ${repoPosix}/compose\\.gpu\\.yaml`;
+    const selection = `compose -p hs-prod --project-directory ${repoNative} --profile prod -f ${repoNative}/compose\\.yaml -f ${repoNative}/compose\\.gpu\\.yaml`;
     const calls = sandbox.calls();
     assertNeverDrops(calls);
     assert.match(

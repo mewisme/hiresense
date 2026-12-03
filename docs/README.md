@@ -7,8 +7,8 @@ Authoritative technical documentation aligned with the current codebase. When do
 | Document                                             | Scope                                                                                                          |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | [ARCHITECTURE.md](./ARCHITECTURE.md)                 | System topology, monorepo layout, NestJS modules, BullMQ worker, storage, notifications, and realtime          |
-| [DEVELOPMENT.md](./DEVELOPMENT.md)                   | Prerequisites, scoped environment (`config.yml` and `.env`), local dev/build commands, and database seeding    |
-| [DATABASE.md](./DATABASE.md)                         | PostgreSQL 18 + pgvector schema (60 models), 22 migrations, SQL-only invariants, and migration/reset rules     |
+| [DEVELOPMENT.md](./DEVELOPMENT.md)                   | Prerequisites, scoped environment (`config.yml`), local dev/build commands, and database seeding               |
+| [DATABASE.md](./DATABASE.md)                         | PostgreSQL 18 + pgvector schema (62 models), 34 migrations, SQL-only invariants, and migration/reset rules     |
 | [API.md](./API.md)                                   | HTTP API surface for NestJS (`/api/*`) and FastAPI (`/v2/*`), auth/CSRF/rate-limit rules, and error format     |
 | [AI_SYSTEM.md](./AI_SYSTEM.md)                       | Backend-owned AI orchestration, FastAPI `/v2` local runtime, worker recovery, ResumeProfile, recommendations   |
 | [AI_RUST.md](./AI_RUST.md)                           | Rust rewrite of the local AI service (`apps/ai-rust`): `config.yml` keys, commands, design, differences        |

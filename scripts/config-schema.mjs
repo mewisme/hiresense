@@ -1,8 +1,8 @@
 /**
  * Shape of config.yml, the only configuration file. Every leaf is the environment variable it
  * feeds; keys are camelCase and groups are free-form. Adding a variable means adding exactly one
- * leaf here and the matching key to config.example.yml and config.production.example.yml (a test
- * compares the tree with both templates).
+ * leaf here and the matching key to config.example.yml (a test
+ * compares the tree with it).
  */
 export const configSchema = {
   compose: { profiles: 'COMPOSE_PROFILES' },

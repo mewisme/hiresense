@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { repoPosix, run, shell, skip, withSandbox } from './ops-test-harness.mjs';
+import { repoNative, repoPosix, run, shell, skip, withSandbox } from './ops-test-harness.mjs';
 
 const FAKES = ['pg_dump', 'docker'];
 const externalEnv = (sandbox, extra = {}) => ({
@@ -16,7 +16,7 @@ const externalEnv = (sandbox, extra = {}) => ({
 const localEnv = (sandbox, extra = {}) => ({
   OPS_BACKUP_SOURCE: 'local',
   OPS_BACKUP_DIR: sandbox.backupDir,
-  OPS_COMPOSE_ENV_FILE: sandbox.composeEnv,
+  OPS_COMPOSE_CONFIG_FILE: sandbox.composeConfig,
   ...extra,
 });
 const backup = (sandbox, env) => run('backup-postgres.sh', sandbox, env);
@@ -142,12 +142,12 @@ test('an empty dump publishes nothing', { skip }, () =>
 
 test('local mode requires the explicit Compose env file and Docker', { skip }, () => {
   withSandbox({ withFakes: FAKES }, (sandbox) => {
-    const result = backup(sandbox, localEnv(sandbox, { OPS_COMPOSE_ENV_FILE: '' }));
+    const result = backup(sandbox, localEnv(sandbox, { OPS_COMPOSE_CONFIG_FILE: '' }));
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /OPS_COMPOSE_ENV_FILE is required/);
+    assert.match(result.stderr, /OPS_COMPOSE_CONFIG_FILE is required/);
     const absent = backup(
       sandbox,
-      localEnv(sandbox, { OPS_COMPOSE_ENV_FILE: `${sandbox.root}/nope.env` }),
+      localEnv(sandbox, { OPS_COMPOSE_CONFIG_FILE: `${sandbox.root}/nope.yml` }),
     );
     assert.equal(absent.status, 1);
     assert.match(absent.stderr, /does not exist/);
@@ -171,7 +171,7 @@ test('local success dumps through the selected Compose postgres only', { skip },
     );
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Backup completed successfully/);
-    const selection = `compose -p hs-prod --project-directory ${repoPosix} --env-file \\S+/compose\\.env --profile prod -f ${repoPosix}/compose\\.yaml -f ${repoPosix}/compose\\.gpu\\.yaml`;
+    const selection = `compose -p hs-prod --project-directory ${repoNative} --profile prod -f ${repoNative}/compose\\.yaml -f ${repoNative}/compose\\.gpu\\.yaml`;
     const calls = sandbox.calls();
     assert.match(
       calls,
@@ -188,7 +188,8 @@ test('local success dumps through the selected Compose postgres only', { skip },
       ),
     );
     assert.doesNotMatch(calls, /^pg_dump /m);
-    assert.match(calls, /^UMASK 0?077$/m);
+    // docker runs behind the node launcher, which does not inherit the shell umask on Windows.
+    if (process.platform !== 'win32') assert.match(calls, /^UMASK 0?077$/m);
     assert.equal(sandbox.backupFiles().length, 3);
   }),
 );

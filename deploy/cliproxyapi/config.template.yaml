@@ -1,0 +1,31 @@
+# CLIProxyAPI (https://github.com/router-for-me/CLIProxyAPI) config template.
+# compose.yaml renders this file into /CLIProxyAPI/config.yaml at container start, replacing
+# __CLIPROXY_API_KEY__ with INFRA_CLIPROXY_API_KEY. Codex OAuth tokens live in the
+# `cliproxy_auth` volume (log in with `pnpm cliproxy:login`), never in this file.
+config-version: 8
+
+server:
+  host: ''
+  port: 8317
+
+# Management API and control panel stay disabled (empty secret-key).
+management:
+  allow-remote: false
+  secret-key: ''
+  disable-control-panel: true
+
+# Client authentication for the proxy: the API and worker send this key as the Bearer token
+# (BACKEND_AI_API_KEY).
+access:
+  api-keys:
+    - '__CLIPROXY_API_KEY__'
+
+# Multiple Codex logins (`pnpm cliproxy:login` per account) are rotated per request; a rate-limited
+# credential is retried on another one.
+routing:
+  strategy: 'round-robin'
+  retry:
+    request-retry: 3
+
+oauth:
+  auth-dir: '/root/.cli-proxy-api'

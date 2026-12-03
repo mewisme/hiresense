@@ -10,10 +10,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
+# config.yml is the only configuration file; .env* is never read, ignored only as a secret guard
 .env
 .env.*
-!.env.example
-!.env.production.example
 
 .vscode/
 .idea/
